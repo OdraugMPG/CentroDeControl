@@ -13,8 +13,10 @@ const TTL = 10 * 60 * 1000;
 let cacheV = { k: '', t: 0, rows: null, dias: 0 };
 let cacheS = { id: null, rows: null };
 
-async function cargaVigente() {
-  const { rows } = await q("SELECT id, fecha::text AS fecha, archivo FROM cargas WHERE tipo = 'INICIO' ORDER BY fecha DESC, id DESC LIMIT 1");
+// Base de la jornada (la de ese día o la última anterior); sin fecha, la última cargada
+async function cargaVigente(fecha) {
+  const f = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha || '')) ? fecha : '9999-12-31';
+  const { rows } = await q("SELECT id, fecha::text AS fecha, archivo FROM cargas WHERE tipo = 'INICIO' AND fecha <= $1 ORDER BY fecha DESC, id DESC LIMIT 1", [f]);
   return rows[0] || null;
 }
 
@@ -47,7 +49,7 @@ async function ventaDe(p) {
 export const olvidarVentaDispersion = () => { cacheV = { k: '', t: 0, rows: null, dias: 0 }; };
 
 async function calcular(params = {}) {
-  const carga = await cargaVigente();
+  const carga = await cargaVigente(params.fecha);
   if (!carga) return { sinBase: true };
   const pa = await leerParametros();
   const osr = up(pa.cdOsr);

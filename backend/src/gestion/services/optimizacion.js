@@ -2,7 +2,7 @@
 // consolidación, reasignación hacia el CD prioritario (el más cercano a OSR y empaque), stock unitario e inventario cíclico.
 import { q, tx } from '../db.js';
 import { leerParametros } from './parametros.js';
-import { filasDeCarga, ultimaCargaInicio } from './stock.js';
+import { filasDeCarga, cargaHasta, ultimaCargaInicio } from './stock.js';
 import { clasificacionActual } from './abcXyz.js';
 import { TODOS } from '../engine/abcXyz.js';
 import { up, cmp } from '../engine/util.js';
@@ -18,11 +18,12 @@ export const CLASES_LIBERAR = ['CZ'];
 
 const nuevo = () => ({ A: 0, B: 0, C: 0 });
 
-async function datos() {
-  const carga = await ultimaCargaInicio();
-  if (!carga) throw Object.assign(new Error('Carga primero una Base de stock en Asignación del día.'), { status: 400 });
+// fecha (jornada): usa la Base de ese día o la última anterior; sin fecha, la última cargada
+async function datos(fecha) {
+  const carga = await cargaHasta(fecha);
+  if (!carga) throw Object.assign(new Error(fecha ? `No hay una Base de stock cargada hasta el ${String(fecha).split('-').reverse().join('-')}.` : 'Carga primero una Base de stock en Asignación del día.'), { status: 400 });
   const p = await leerParametros();
-  const d = await clasificacionActual();
+  const d = await clasificacionActual(fecha);
   const clase = new Map(d.grupos.get(TODOS).map((x) => [x.sku, x]));
   const filas = (await filasDeCarga(carga.id)).filter((r) => r.cd && r.sku && r.ubic && r.qty > 0);
   return { carga, p, d, clase, filas };
@@ -49,8 +50,11 @@ function indexar(filas, clase) {
   return { sk, skuEnUb };
 }
 
-export async function optimizacion() {
-  const { carga, p, d, filas, clase } = await datos();
+export async function optimizacion(fecha) {
+  const { carga, p, d, filas, clase } = await datos(fecha);
+  // las tareas de reasignación se generan siempre con la Base vigente: con una Base anterior la vista es solo de consulta
+  const ult = await ultimaCargaInicio();
+  const vigente = !ult || ult.id === carga.id;
   const { sk, skuEnUb } = indexar(filas, clase);
   const cdPri = up(p.cdPrioritario);
   const cds = [...new Set(filas.map((r) => r.cd))].sort(cmp);
@@ -99,7 +103,7 @@ export async function optimizacion() {
 
   const { rows: cola } = await q("SELECT tipo, cd, count(*)::int AS n FROM sm_cola WHERE estado = 'EN COLA' GROUP BY tipo, cd ORDER BY tipo, cd");
   return {
-    carga, metodo: d.metodo, cdPri, existePri: porCd.has(cdPri), excluidos: [...p.excluidos], dias,
+    carga, vigente, fechaPedida: fecha || '', metodo: d.metodo, cdPri, existePri: porCd.has(cdPri), excluidos: [...p.excluidos], dias,
     clasesTraer: CLASES_TRAER, clasesLiberar: CLASES_LIBERAR,
     cds: [...porCd.values()], inventario, cola,
     reasignacion: {
@@ -270,8 +274,8 @@ export const ESTADOS_CONS = { CONSOLIDAR: 'Consolidar', ETQ: 'Llevar al CD de et
 export const TIPOS_PICK = { TAREA: 'Tarea', ETIQUETA: 'Etiqueta', MIXTO: 'Tarea y etiqueta', SIN: 'Sin picking' };
 const listaCds = (s) => String(s || '').split('|').map(up).filter(Boolean);
 
-async function calcularConsolidacionCds({ criterio = 'unidades', diasSS = 7, desde = '', hasta = '', soloEnDestino = true, tipo = '', cdEtiqueta, mixtoPct } = {}) {
-  const { carga, p, filas, clase } = await datos();
+async function calcularConsolidacionCds({ criterio = 'unidades', diasSS = 7, desde = '', hasta = '', soloEnDestino = true, tipo = '', cdEtiqueta, mixtoPct, fecha } = {}) {
+  const { carga, p, filas, clase } = await datos(fecha);
   const osr = up(p.cdOsr), cdPri = up(p.cdPrioritario);
   const D = Math.max(0, Number(diasSS) || 0);
   const crit = criterio in CRITERIOS_CONS ? criterio : 'unidades';
@@ -540,8 +544,8 @@ export async function archivoConsolidacionCds(params = {}) {
 // ---------------------------------------------------------------------------------------------
 export const ESTADOS_INT = { UNA: 'Queda en 1 ubicación', PARCIAL: 'Consolidación parcial', NO: 'No consolidable' };
 
-async function calcularConsolidacionInterna({ cd = '', piso = '' } = {}) {
-  const { carga, p, filas, clase } = await datos();
+async function calcularConsolidacionInterna({ cd = '', piso = '', fecha } = {}) {
+  const { carga, p, filas, clase } = await datos(fecha);
   const cdsDisp = [...new Set(filas.map((r) => r.cd))].filter((c) => !p.excluidos.has(c)).sort(cmp);
   if (!cdsDisp.length) throw Object.assign(new Error('No hay CD para consolidar (revisa "CD que no se consolidan" en Configuración).'), { status: 400 });
   const cdPri = up(p.cdPrioritario);

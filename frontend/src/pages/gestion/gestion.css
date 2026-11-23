@@ -403,3 +403,12 @@
 .gd .dp-sku td,.gd .dp-sku th{white-space:nowrap}
 .gd .dp-sku td.wrap{white-space:normal;min-width:220px}
 .gd .dp-sku td.dp-mal{background:color-mix(in srgb, var(--red) 12%, transparent)}
+/* Dashboard slow moving: barras horizontales y grilla de dos columnas */
+.gd .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:0 18px}
+.gd .hb{display:grid;gap:7px}
+.gd .hb-f{display:grid;grid-template-columns:minmax(80px,190px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.gd .hb-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gd .hb-t{height:12px;position:relative}
+.gd .hb-t i{position:absolute;inset:0 auto 0 0;min-width:2px;border-radius:0 4px 4px 0;background:var(--s1)}
+.gd .hb-v{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.gd .hb-v small{color:var(--muted);margin-left:8px;font-size:12px}

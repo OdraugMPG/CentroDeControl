@@ -9,8 +9,12 @@ import { leerParametros, guardarParametros, DEFAULTS } from '../gestion/services
 import { guardarCarga } from '../gestion/services/stock.js';
 import { generarAsignacion } from '../gestion/services/asignacion.js';
 import { listarTareas, actualizarTarea, cierreConStock, kpi, archivoTurno, archivoWms, importarAvances } from '../gestion/services/tareas.js';
-import { opciones, simularSlow, archivoSlow, generarColaSlow, colaSlow, vaciarColaSlow, cargarListadoSlow, borrarListadoSlow, validarListadoSlow, archivoListadoSlow } from '../gestion/services/slow.js';
+import { dashboardSlow, evolucionSlow, opciones, simularSlow, archivoSlow, generarColaSlow, colaSlow, vaciarColaSlow, cargarListadoSlow, borrarListadoSlow, validarListadoSlow, archivoListadoSlow } from '../gestion/services/slow.js';
 import { abcXyz, guardarAbcXyz, cargarHistoria, borrarHistoria } from '../gestion/services/abcXyz.js';
+import { historiaClases } from '../gestion/services/historiaClases.js';
+import { agendaOsr } from '../gestion/services/agendaOsr.js';
+import { opcionesLayout, simularLayout, archivoLayout, guardarExcluidos } from '../gestion/services/layout.js';
+import { cargarMaestro, infoMaestro } from '../gestion/services/ubicMaestro.js';
 import { optimizacion, generarReasignacion, simularOsr, generarIngresoOsr, consolidacionCds, archivoConsolidacionCds,
   consolidacionInterna, archivoConsolidacionInterna } from '../gestion/services/optimizacion.js';
 import { cargarProyeccion, borrarProyeccion, simularAbastecimiento, archivoAbastecimiento, versionesProyeccion, activarVersionProyeccion } from '../gestion/services/abastecimientoOsr.js';
@@ -119,6 +123,8 @@ app.get('/archivos/wms', r(async (req, res) => enviarXlsx(res, await archivoWms(
 // ---- slow moving
 app.get('/slow/opciones', r(() => opciones()));
 app.post('/slow/simular', r((req) => simularSlow(req.body || {})));
+app.post('/slow/dashboard', r((req) => dashboardSlow(req.body || {})));
+app.post('/slow/evolucion', r((req) => evolucionSlow(req.body || {})));
 // Excel del simulador: los filtros van en la URL (JSON) para descargarlo con un enlace
 app.get('/slow/excel', r(async (req, res) => { let f = {}; try { f = JSON.parse(req.query.filtros || '{}'); } catch { /* filtros inválidos: sin filtros */ } enviarXlsx(res, await archivoSlow(f)); }));
 app.post('/slow/generar', r((req) => generarColaSlow(req.body?.filtros || {}, req.body?.destino)));
@@ -134,15 +140,27 @@ app.delete('/slow/cola', r((req) => vaciarColaSlow(req.query.cd, req.query.tipo 
 
 // ---- ABC / XYZ y optimización
 app.get('/abcxyz', r((req) => abcXyz(req.query)));
-app.post('/abcxyz/guardar', r((req) => guardarAbcXyz(req.body?.criterio, req.body?.metodo)));
+app.post('/abcxyz/guardar', r((req) => guardarAbcXyz(req.body?.criterio, req.body?.metodo, req.body?.fuente, req.body?.tipo)));
 app.post('/abcxyz/historia', subir.single('archivo'), r(async (req) => {
   if (!req.file) throw Object.assign(new Error('Adjunta el archivo de ventas mensuales.'), { status: 400 });
   return cargarHistoria(req.file.buffer, nombreArchivo(req.file));
 }));
 app.delete('/abcxyz/historia', r(() => borrarHistoria()));
-app.get('/optimizacion', r(() => optimizacion()));
+app.get('/optimizacion', r((req) => optimizacion(req.query?.fecha)));
+app.get('/optimizacion/historia', r(() => historiaClases()));
+// ---- layout (Sloting): simulación de almacenamiento en SHELVING 3
+app.get('/layout/opciones', r((req) => opcionesLayout(req.query?.cd)));
+app.get('/layout/maestro', r(() => infoMaestro()));
+app.post('/layout/maestro', subir.single('archivo'), r(async (req) => {
+  if (!req.file) throw Object.assign(new Error('Adjunta el maestro de ubicaciones.'), { status: 400 });
+  return cargarMaestro(req.file.buffer, req.file.originalname);
+}));
+app.post('/layout/simular', r((req) => simularLayout(req.body || {})));
+app.get('/layout/excel', r(async (req, res) => { let o = {}; try { o = JSON.parse(req.query.p || '{}'); } catch { /* parámetros inválidos: por defecto */ } enviarXlsx(res, await archivoLayout(o)); }));
+app.post('/layout/excluidos', r((req) => guardarExcluidos(req.body?.deptos)));
 app.post('/optimizacion/osr/simular', r((req) => simularOsr(req.body || {})));
 app.post('/optimizacion/osr/potencial', r((req) => potencialOsr(req.body || {})));
+app.post('/optimizacion/osr/agenda', r((req) => agendaOsr(req.body || {})));
 app.post('/optimizacion/osr/totes', r((req) => totesOsr(req.body || {})));
 app.post('/optimizacion/osr/totes/distribucion', subir.single('archivo'), r(async (req) => {
   if (!req.file) throw Object.assign(new Error('Adjunta el archivo con la distribución de totes del OSR.'), { status: 400 });

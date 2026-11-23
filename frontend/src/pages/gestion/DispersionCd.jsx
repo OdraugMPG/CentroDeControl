@@ -17,21 +17,21 @@ function Par({ s, v }) {
   );
 }
 
-export default function DispersionCds() {
+export default function DispersionCds({ fecha }) {
   const [f, setF] = useState({ desde: '', hasta: '', n: '', cd: '', depto: '', buscar: '', sinVenta: false, orden: 'sinVentaU' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   useEffect(() => {
     setCargando(true);
-    const t = setTimeout(() => api.post('/api/optimizacion/dispersion', f).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 250);
+    const t = setTimeout(() => api.post('/api/optimizacion/dispersion', { ...f, fecha }).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 250);
     return () => clearTimeout(t);
-  }, [JSON.stringify(f)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(f), fecha]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const alt = (k, v) => set(k)(f[k] === v ? '' : v);
   if (!r) return <div className="sec"><h2 style={{ marginTop: 0 }}>Dispersión de stock y venta por CD</h2><p className="note">{cargando ? 'Cruzando la Base con el picking por CD…' : ''}</p></div>;
   if (r.sinBase) return <div className="sec"><h2 style={{ marginTop: 0 }}>Dispersión de stock y venta por CD</h2><div className="alert warn">No hay Base de stock cargada.</div></div>;
   const t = r.tot;
-  const excel = urlApi('/api/optimizacion/dispersion/excel' + qs({ ...f, sinVenta: f.sinVenta ? '1' : '' }));
+  const excel = urlApi('/api/optimizacion/dispersion/excel' + qs({ ...f, fecha, sinVenta: f.sinVenta ? '1' : '' }));
   return (
     <div className="sec">
       <div className="row spread" style={{ alignItems: 'flex-start', marginBottom: 6, gap: 10 }}>

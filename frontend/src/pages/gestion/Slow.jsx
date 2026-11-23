@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, fmt, fFecha, urlApi, qs } from './api.js';
 import { toast, useCarga, IrACarga } from './ui.jsx';
+import SlowDashboard from './SlowDashboard.jsx';
 
 /** Desplegable que se cierra al hacer clic fuera o con Escape. */
 function Desplegable({ titulo, resumen, activo, ancho = 280, children }) {
@@ -171,22 +172,53 @@ function ValidarListado() {
   );
 }
 
-const PESTANAS_SM = [['sim', 'Simulador'], ['val', 'Validar listado']];
+const PESTANAS_SM = [['sim', 'Simulador'], ['dash', 'Dashboard'], ['val', 'Validar listado']];
+const F0 = { cds: [], deptos: [], temporadas: [], meses: [], tramos: [], ventas: '=0', unidades: { min: '', max: '' } };
+export const nombresTramo = (t) => ({ 1: `Activo (0-${t[0]} d)`, 2: `Lento (${t[0] + 1}-${t[1]} d)`, 3: `Muy lento (${t[1] + 1}-${t[2]} d)`, 4: `Sin movimiento (> ${t[2]} d)`, 5: 'Sin dato' });
 
-/** Vista Slow moving: simulador de extracción y validación de listados de SKU. */
+/** Filtros del slow moving: los comparten el simulador y el dashboard. */
+function BarraFiltros({ op, f, setF, TR }) {
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  return (
+    <div className="sec flt-bar">
+      <FiltroMulti titulo="CD" opciones={op.cds} valor={f.cds} onCambio={set('cds')} ancho={200} />
+      <FiltroMulti titulo="Temporada" opciones={op.temporadas} valor={f.temporadas} onCambio={set('temporadas')} ancho={240} />
+      <FiltroMulti titulo="Depto" opciones={op.deptos} valor={f.deptos} onCambio={set('deptos')} ancho={320} />
+      <FiltroMeses meses={op.meses} valor={f.meses} onCambio={set('meses')} />
+      <FiltroMulti titulo="Tramo" opciones={[1, 2, 3, 4, 5]} valor={f.tramos} onCambio={set('tramos')} etiqueta={(x) => TR[x]} ancho={240} />
+      <label className="flt-campo">Ventas
+        <select value={typeof f.ventas === 'string' ? f.ventas : '*'} onChange={(e) => set('ventas')(e.target.value)}><option value="=0">= 0 (sin venta)</option><option value=">0">&gt; 0 (con venta)</option><option value="*">Todas</option></select></label>
+      <label className="flt-campo">Unidades
+        <input className="w70" type="number" min="0" placeholder="mín." value={f.unidades.min} onChange={(e) => set('unidades')({ ...f.unidades, min: e.target.value })} />
+        <input className="w70" type="number" min="0" placeholder="máx." value={f.unidades.max} onChange={(e) => set('unidades')({ ...f.unidades, max: e.target.value })} /></label>
+      {(f.cds.length + f.temporadas.length + f.deptos.length + f.meses.length + f.tramos.length > 0 || f.unidades.min !== '' || f.unidades.max !== '' || f.ventas !== '=0') && (
+        <button type="button" className="btn sm" onClick={() => setF(F0)}>Limpiar filtros</button>)}
+    </div>
+  );
+}
+
+/** Vista Slow moving: simulador de extracción, dashboard gerencial y validación de listados de SKU. */
 export default function SlowVista() {
   const [vista, setVista] = useState('sim');
+  const [op, err] = useCarga(() => api.get('/api/slow/opciones'), []);
+  const [f, setF] = useState(F0);
+  const pestanas = <div className="chips" style={{ marginBottom: 10 }}>{PESTANAS_SM.map(([k, t]) => <button key={k} className="chip" aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>)}</div>;
+  if (vista === 'val') return <>{pestanas}<div className="top"><h1>Slow moving · validar listado</h1></div><ValidarListado /></>;
+  const titulo = vista === 'dash' ? 'Dashboard slow moving' : 'Simulador slow moving';
+  if (err) return <>{pestanas}<div className="top"><h1>{titulo}</h1></div><div className="alert warn">{err}</div></>;
+  if (!op) return <>{pestanas}<p className="muted">Calculando slow moving…</p></>;
+  const TR = nombresTramo(op.tramos);
   return (
     <>
-      <div className="chips" style={{ marginBottom: 10 }}>{PESTANAS_SM.map(([k, t]) => <button key={k} className="chip" aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>)}</div>
-      {vista === 'sim' ? <Slow /> : <><div className="top"><h1>Slow moving · validar listado</h1></div><ValidarListado /></>}
+      {pestanas}
+      <div className="top"><div><h1>{titulo}</h1><div className="sub">Base del {fFecha(op.carga.fecha)} · ventas &gt; 0 = activo; sin venta, el tramo sale de los días desde la fecha de último almacenamiento. Valor = unidades × costo.</div></div></div>
+      <BarraFiltros op={op} f={f} setF={setF} TR={TR} />
+      {vista === 'dash' ? <SlowDashboard f={f} TR={TR} hayCosto={op.hayCosto} /> : <Slow op={op} f={f} TR={TR} />}
     </>
   );
 }
 
-function Slow() {
-  const [op, err] = useCarga(() => api.get('/api/slow/opciones'), []);
-  const [f, setF] = useState({ cds: [], deptos: [], temporadas: [], meses: [], tramos: [], ventas: '=0', unidades: { min: '', max: '' } });
+function Slow({ op, f, TR }) {
   const [r, setR] = useState(null);
   const [destino, setDestino] = useState('');
   const [confirmar, setConfirmar] = useState(false);
@@ -194,11 +226,9 @@ function Slow() {
   useEffect(() => { if (op && !destino) setDestino(op.destino); }, [op]);
   useEffect(() => {
     setConfirmar(false);
-    if (!op) return;
     const t = setTimeout(() => api.post('/api/slow/simular', f).then(setR).catch((e) => toast(e.message, true)), 200);
     return () => clearTimeout(t);
-  }, [op, JSON.stringify(f)]);
-  const set = (k) => (v) => setF({ ...f, [k]: v });
+  }, [JSON.stringify(f)]);
   const generar = async () => {
     if (r.total.ubicaciones > 300 && !confirmar) { setConfirmar(true); return; }
     setConfirmar(false);
@@ -209,27 +239,8 @@ function Slow() {
     } catch (e) { toast(e.message, true); }
   };
   const vaciar = async () => { await api.del('/api/slow/cola'); recCola(); toast('Cola de slow moving vaciada.'); };
-  if (err) return <><div className="top"><h1>Simulador slow moving</h1></div><div className="alert warn">{err}</div></>;
-  if (!op) return <p className="muted">Calculando slow moving…</p>;
-  const t = op.tramos;
-  const TR = { 1: `Activo (0-${t[0]} d)`, 2: `Lento (${t[0] + 1}-${t[1]} d)`, 3: `Muy lento (${t[1] + 1}-${t[2]} d)`, 4: `Sin movimiento (> ${t[2]} d)`, 5: 'Sin dato' };
   return (
     <>
-      <div className="top"><div><h1>Simulador slow moving</h1><div className="sub">Base del {fFecha(op.carga.fecha)} · ventas &gt; 0 = activo; sin venta, el tramo sale de los días desde la fecha de último almacenamiento. Valor = unidades × costo.</div></div></div>
-      <div className="sec flt-bar">
-        <FiltroMulti titulo="CD" opciones={op.cds} valor={f.cds} onCambio={set('cds')} ancho={200} />
-        <FiltroMulti titulo="Temporada" opciones={op.temporadas} valor={f.temporadas} onCambio={set('temporadas')} ancho={240} />
-        <FiltroMulti titulo="Depto" opciones={op.deptos} valor={f.deptos} onCambio={set('deptos')} ancho={320} />
-        <FiltroMeses meses={op.meses} valor={f.meses} onCambio={set('meses')} />
-        <FiltroMulti titulo="Tramo" opciones={[1, 2, 3, 4, 5]} valor={f.tramos} onCambio={set('tramos')} etiqueta={(x) => TR[x]} ancho={240} />
-        <label className="flt-campo">Ventas
-          <select value={typeof f.ventas === 'string' ? f.ventas : '*'} onChange={(e) => set('ventas')(e.target.value)}><option value="=0">= 0 (sin venta)</option><option value=">0">&gt; 0 (con venta)</option><option value="*">Todas</option></select></label>
-        <label className="flt-campo">Unidades
-          <input className="w70" type="number" min="0" placeholder="mín." value={f.unidades.min} onChange={(e) => set('unidades')({ ...f.unidades, min: e.target.value })} />
-          <input className="w70" type="number" min="0" placeholder="máx." value={f.unidades.max} onChange={(e) => set('unidades')({ ...f.unidades, max: e.target.value })} /></label>
-        {(f.cds.length + f.temporadas.length + f.deptos.length + f.meses.length + f.tramos.length > 0 || f.unidades.min !== '' || f.unidades.max !== '' || f.ventas !== '=0') && (
-          <button type="button" className="btn sm" onClick={() => setF({ cds: [], deptos: [], temporadas: [], meses: [], tramos: [], ventas: '=0', unidades: { min: '', max: '' } })}>Limpiar filtros</button>)}
-      </div>
       {r && (
         <>
           <div className="grid-kpi">

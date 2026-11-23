@@ -3,13 +3,13 @@
 // Una vista puede tener un 4.º elemento: permisos que la abren desde un enlace de otro módulo sin mostrarla en el menú.
 // Datos, Cargas sale en el menú solo con da.cargas; quien pueda cargar algún archivo de su módulo la abre desde el botón
 // "(en Datos)" de ese módulo y ve solo sus tarjetas (cada tarjeta pide el suyo).
-const CARGAS = ['da.cargas', 'gd.asignacion.base', 'gd.conciliacion', 'gd.abc', 'gd.config', 'gd.osr', 'gd.participacion', 'gd.slow', 'co.inventario.cargar'];
+const CARGAS = ['da.cargas', 'gd.asignacion.base', 'gd.conciliacion', 'gd.abc', 'gd.config', 'gd.osr', 'gd.participacion', 'gd.slow', 'gd.layout', 'op.agendamiento', 'co.inventario.cargar'];
 export const MODULOS = [
   ['ger', 'Dashboard gerencial', [['/gerencial', 'Dashboard gerencial', 'ge.dashboard']]],
   ['ctl', 'Operación', [
     ['/', 'Resumen', 'op.resumen'], ['/almacenamiento', 'Por almacenar', 'op.almacenamiento'], ['/recepcion', 'Almacenado', 'op.recepcion'],
     ['/pedidos', 'Flujo de pedidos', 'op.pedidos'], ['/control', 'Control por hora', 'op.control'], ['/cierre', 'Cierre de turno', 'op.cierre'],
-    ['/mapa', 'Pedidos por región', 'op.mapa'], ['/olas', 'Simulador de olas', 'op.olas']]],
+    ['/mapa', 'Pedidos por región', 'op.mapa'], ['/olas', 'Simulador de olas', 'op.olas'], ['/agendamiento', 'Agendamiento', 'op.agendamiento']]],
   ['gd', 'Gestión diaria', [
     ['/gestion', 'Asignación del día', 'gd.asignacion'], ['/gestion/tareas', 'Tareas', 'gd.tareas'], ['/gestion/conciliacion', 'Conciliación', 'gd.conciliacion'],
     ['/gestion/turno', 'Mi turno', 'gd.turno'], ['/gestion/cierre', 'Cierre por tareas', 'gd.cierre']]],
@@ -17,7 +17,7 @@ export const MODULOS = [
   ['slot', 'Sloting', [
     ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
     ['/gestion/osr', 'Abastecimiento OSR', 'gd.osr'], ['/gestion/osr-historia', 'Evolución OSR', 'gd.osr'], ['/gestion/participacion', 'Participación por CD', 'gd.participacion'],
-    ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'],
+    ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'], ['/gestion/layout', 'Layout', 'gd.layout'],
     // Movimientos de SKU: su ruta sigue en /inventario y con su permiso de Gestión de inventario
     ['/inventario/movimientos', 'Movimientos de SKU', 'co.inventario.movimientos']]],
   ['cont', 'Continuidad', [

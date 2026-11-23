@@ -77,7 +77,10 @@ export async function cargarSlotsOsr(buffer, archivo, fechaPedida) {
     });
   }
   if (!filas.length) throw err('El archivo no trae compartimentos con PRODUCT_CODE y LOAD_UNIT.');
-  const fecha = valida(fechaPedida) || fArch || fAct || valida(fechaTxt(archivo)) || hoyIso();
+  // la fecha elegida al cargar manda; si no viene, la del archivo (FILE_DATE, INFORMACION_ACTUALIZADA o el nombre)
+  const fechaArchivo = fArch || fAct || null;
+  const fecha = valida(fechaPedida) || fechaArchivo || valida(fechaTxt(archivo)) || hoyIso();
+  const { rows: prev } = await q('SELECT archivo FROM osr_slots_carga WHERE fecha = $1', [fecha]);
   const resumen = resumenDe(filas);
   await tx(async (cn) => {
     await cn.query('DELETE FROM osr_slots WHERE fecha = $1', [fecha]);
@@ -95,7 +98,7 @@ export async function cargarSlotsOsr(buffer, archivo, fechaPedida) {
   });
   cache.delete(fecha);
   const t = resumen.ocup.tot;
-  return { archivo, hoja, fecha, compartimentos: filas.length, totes: t.totes, skus: new Set(filas.map((x) => x.sku)).size, unidades: t.qty,
+  return { archivo, hoja, fecha, fechaArchivo, origen: valida(fechaPedida) ? 'elegida' : fechaArchivo ? 'archivo' : 'otra', reemplazo: prev[0]?.archivo || null, compartimentos: filas.length, totes: t.totes, skus: new Set(filas.map((x) => x.sku)).size, unidades: t.qty,
     porTipo: resumen.ocup.porTipo.map((p) => ({ tipo: p.tipo, nom: p.nom, totes: p.totes })), otrosTipos, recall: resumen.recall };
 }
 

@@ -309,7 +309,7 @@ function Historia({ sku, desde, hasta, cerrar }) {
 }
 
 export default function InventarioMovimientos() {
-  const [filtro, setFiltro] = useState({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '' });
+  const [filtro, setFiltro] = useState({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '' });
   const [busca, setBusca] = useState('');
   const [sku, setSku] = useState('');
   const [clase, setClase] = useState('');
@@ -339,14 +339,17 @@ export default function InventarioMovimientos() {
           <label className="field" style={{ width: 'auto' }}><span>Desde</span><input type="date" value={filtro.desde || r.desde || ''} onChange={set('desde')} /></label>
           <label className="field" style={{ width: 'auto' }}><span>Hasta</span><input type="date" value={filtro.hasta || r.hasta || ''} onChange={set('hasta')} /></label>
           <label className="field" style={{ width: 'auto' }}><span>CD</span><select value={filtro.cd} onChange={set('cd')}><option value="">Todos</option>{r.cds.map((c) => <option key={c}>{c}</option>)}</select></label>
+          <label className="field" style={{ width: 'auto' }}><span>Movimiento</span><select value={filtro.alcance} onChange={set('alcance')} title="Solo cambios de ubicación de un CD a otro, o solo dentro del mismo CD">
+            <option value="">Todos</option><option value="entre">Entre CD</option><option value="mismo">Dentro del mismo CD</option></select></label>
           <label className="field" style={{ width: 'auto' }}><span>Zona</span><select value={filtro.zona} onChange={set('zona')} title="Las 3 primeras letras de la ubicación"><option value="">Todas</option>{r.zonas.map((z) => <option key={z}>{z}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Depto</span><select value={filtro.depto} onChange={set('depto')} style={{ maxWidth: 240 }}><option value="">Todos</option>{r.deptos.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>SKU o descripción</span>
             <input type="search" placeholder="Enter para buscar" value={busca} style={{ width: 190 }}
               onChange={(e) => { setBusca(e.target.value); if (!e.target.value) setFiltro({ ...filtro, buscar: '' }); }}
               onKeyDown={(e) => e.key === 'Enter' && setFiltro({ ...filtro, buscar: busca.trim() })} /></label>
-          {(filtro.desde || filtro.cd || filtro.zona || filtro.depto || filtro.buscar) && <button type="button" className="ghost" onClick={() => { setBusca(''); setFiltro({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '' }); }}>Quitar filtros</button>}
+          {(filtro.desde || filtro.cd || filtro.zona || filtro.depto || filtro.buscar || filtro.alcance) && <button type="button" className="ghost" onClick={() => { setBusca(''); setFiltro({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '' }); }}>Quitar filtros</button>}
         </div>
+        {r.alcance && <p className="hint">Mostrando solo cambios de ubicación {r.alcance === 'entre' ? 'de un CD a otro' : 'dentro del mismo CD'}: los almacenamientos y las ubicaciones vaciadas no se cuentan con este filtro.</p>}
         {r.saltos.length > 0 && <p className="hint">Días sin foto de stock: {r.saltos.map((s) => `${dm(s.desde)} → ${dm(s.hasta)}`).join(' · ')}. Los cambios de esos días se ven juntos en la foto siguiente.</p>}
 
         {!T || !(T.traslado + T.almacenamiento + T.vaciada) ? <p className="empty">Sin movimientos entre el {dmy(r.desde)} y el {dmy(r.hasta)} con estos filtros.</p> : <>

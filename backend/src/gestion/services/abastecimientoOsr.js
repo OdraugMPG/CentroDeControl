@@ -335,9 +335,14 @@ async function reabasto(params = {}) {
   const listaOSR = deptosPrioritarios(p.deptosOsr);
   const soloOSR = up(p.soloDeptosOsr) !== 'NO';
   const clA = listaClases(p.osrClasesAbc, 'ABC'), clX = listaClases(p.osrClasesXyz, 'XYZ');
-  // Logística OSR: por defecto participan los SKU con Y o con stock en OSR; con SOLO_Y, solo los que tienen la marca Y
-  const soloY = up(params.logOsr) === 'SOLO_Y';
-  const conf = { pctG, colchon, olas, minPri, soloY, soloOSR, listaOSR: p.deptosOsr, clases: `${[...clA].join(',')} / ${[...clX].join(',')}`, pesos: { X: p.osrPesoX, Y: p.osrPesoY, Z: p.osrPesoZ } };
+  // Logística OSR: por defecto participan los SKU con Y o con stock en OSR; con SOLO_Y, solo los que tienen la marca Y;
+  // con Y_FUERA, solo los de marca Y que tienen stock fuera de OSR (los que se pueden subir)
+  const modoLog = up(params.logOsr);
+  const yFuera = modoLog === 'Y_FUERA';
+  // presencia en OSR: SIN = solo SKU que hoy no tienen stock en OSR (mismo universo que Potencial fuera de OSR)
+  const sinOsr = up(params.enOsr) === 'SIN';
+  const soloY = modoLog === 'SOLO_Y' || yFuera;
+  const conf = { pctG, colchon, olas, minPri, soloY, yFuera, sinOsr, soloOSR, listaOSR: p.deptosOsr, clases: `${[...clA].join(',')} / ${[...clX].join(',')}`, pesos: { X: p.osrPesoX, Y: p.osrPesoY, Z: p.osrPesoZ } };
   if (!proy) return { carga, osr, hayCol, conf, sinProyeccion: true };
 
   // departamentos de la base (DESC_DEPTO) indexados por nombre y por código
@@ -364,10 +369,27 @@ async function reabasto(params = {}) {
 
   // aptitud por SKU
   for (const x of skus) {
-    x.motivo = !x.cat.osr ? 'DEPTO FUERA DE OSR' : x.log === 'Y' ? 'APTO (LOGISTICA_OSR=Y)' : x.osr > 0 && !soloY ? 'CON STOCK EN OSR' : 'NO APTO OSR';
-    x.eleg = x.motivo !== 'NO APTO OSR' && x.motivo !== 'DEPTO FUERA DE OSR';
+    x.motivo = !x.cat.osr ? 'DEPTO FUERA DE OSR' : x.log === 'Y' ? (yFuera && !(x.fuera > 0) ? 'Y SIN STOCK FUERA DE OSR' : 'APTO (LOGISTICA_OSR=Y)')
+      : x.osr > 0 && !soloY ? 'CON STOCK EN OSR' : 'NO APTO OSR';
+    if (sinOsr && x.osr > 0 && x.motivo !== 'DEPTO FUERA DE OSR' && x.motivo !== 'NO APTO OSR') x.motivo = 'YA TIENE STOCK EN OSR';
+    x.eleg = !['NO APTO OSR', 'DEPTO FUERA DE OSR', 'Y SIN STOCK FUERA DE OSR', 'YA TIENE STOCK EN OSR'].includes(x.motivo);
     if (x.eleg && !clA.has(x.abc)) { x.eleg = false; x.motivo = `CLASE ${x.abc} EXCLUIDA`; }
     if (x.eleg && !clX.has(x.xyz)) { x.eleg = false; x.motivo = `CLASE ${x.xyz} EXCLUIDA`; }
+  }
+
+  // stock fuera de OSR que cumple la condición de Logística OSR (y de presencia en OSR), en los deptos OSR del evento
+  const fueraLog = { skus: 0, uni: 0, ubic: 0, conVenta: { skus: 0, uni: 0 }, sinVenta: { skus: 0, uni: 0 }, clase: { skus: 0, uni: 0 }, porCd: {} };
+  for (const c of proyectados) {
+    if (!c.osr) continue;
+    for (const x of c.skus) {
+      const cumple = (yFuera || soloY ? x.log === 'Y' : x.log === 'Y' || x.osr > 0) && (!sinOsr || !(x.osr > 0));
+      if (!cumple || !(x.fuera > 0)) continue;
+      fueraLog.skus++; fueraLog.uni += x.fuera; fueraLog.ubic += x.origen.length;
+      const k = x.vta > 0 ? fueraLog.conVenta : fueraLog.sinVenta;
+      k.skus++; k.uni += x.fuera;
+      if (x.eleg) { fueraLog.clase.skus++; fueraLog.clase.uni += x.fuera; }
+      for (const o of x.origen) fueraLog.porCd[o.cd] = (fueraLog.porCd[o.cd] || 0) + o.qty;
+    }
   }
 
   const detalle = [], noAptos = [];
@@ -481,7 +503,7 @@ async function reabasto(params = {}) {
   if (g.nDO > 0) {
     lectura.push(`Meta OSR: ${pc(pctG)} de lo proyectado en deptos OSR = ${f0(g.tM)} unid. Con el stock y la habilitación actual se cubren ${f0(g.tA)} unid. (${pc(g.cob, 1)} de la meta; ${pc(g.pHoyO, 1)} de lo proyectado en deptos OSR; ${pc(g.pHoy, 1)} del total del evento).`);
     lectura.push(g.brecha > 0 ? `Faltan ${f0(g.brecha)} unid. para cumplir la meta OSR.` : 'La meta OSR se cubre completa con el stock actual de SKU aptos.');
-    lectura.push(`La meta OSR es demanda del evento (lo que el OSR debe despachar), no capacidad: el stock en OSR de estos deptos (${f0(g.tOsr)} unid.) se reparte en ${f0(g.osrUsa)} que cubren meta, ${f0(g.osrExced)} de excedente en SKU que ya tienen su meta completa y ${f0(g.osrSinMeta)} en SKU sin meta (sin venta, clase excluida${conf.soloY ? ' o sin marca Y' : ''}). La meta de cada depto se reparte según la venta de sus SKU, por eso el stock de SKU sin venta no la cubre.`);
+    lectura.push(`La meta OSR es demanda del evento (lo que el OSR debe despachar), no capacidad: el stock en OSR de estos deptos (${f0(g.tOsr)} unid.) se reparte en ${f0(g.osrUsa)} que cubren meta, ${f0(g.osrExced)} de excedente en SKU que ya tienen su meta completa y ${f0(g.osrSinMeta)} en SKU sin meta (sin venta, clase excluida${conf.yFuera ? ', sin marca Y o sin stock fuera de OSR' : conf.soloY ? ' o sin marca Y' : ''}). La meta de cada depto se reparte según la venta de sus SKU, por eso el stock de SKU sin venta no la cubre.`);
     lectura.push(`Hoy hay ${f0(g.tOsr)} unid. en OSR de estos deptos. Plan de carga: subir ${f0(g.tAn)} unid. antes del evento${olas > 1 ? ` y reponer ${f0(g.tD)} unid. durante el evento (${olas} cargas)` : ''}.`);
     if (g.tNoV > 0) lectura.push(`${g.tNoV} SKU con venta en deptos OSR no tienen la Y pero se pueden habilitar (no son N) y representan ${f0(g.tUnNo)} unid. del proyectado. Habilitarlos subiría la cobertura de la meta a ${pc(g.tM ? g.tPot / g.tM : 0, 1)}.`);
     if (g.tMarcaN > 0) lectura.push(`${g.tMarcaN} SKU con venta en deptos OSR tienen marca N (no pueden ingresar a OSR) y representan ${f0(g.tUnMarcaN)} unid. del proyectado: se pickean desde otro CD y no cuentan en el potencial.`);
@@ -490,7 +512,7 @@ async function reabasto(params = {}) {
     if (g.peorNom && g.peorCob < 0.999) lectura.push(`Departamento OSR más crítico: ${g.peorNom} (cubre el ${pc(g.peorCob)} de su meta).`);
   } else lectura.push('Ningún depto proyectado está en la lista de deptos OSR: el evento no tiene meta OSR.');
 
-  return { carga, osr, hayCol, conf, proy, noEnc, deptos: proyectados, detalle, noAptos, g, lectura };
+  return { carga, osr, hayCol, conf, proy, noEnc, deptos: proyectados, detalle, noAptos, g, lectura, fueraLog };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -611,7 +633,7 @@ export async function simularAbastecimiento(params = {}) {
   return {
     carga: r.carga, osr: r.osr, hayCol: r.hayCol, conf: { ...r.conf, olas: r.conf.olas }, incluirNoAptos: incluir,
     proy: { evento: r.proy.evento, archivo: r.proy.archivo, hoja: r.proy.hoja || "", version: r.proy.version || "", cargado: r.proy.cargado, filas: r.proy.filas.length }, noEnc: r.noEnc,
-    g: r.g, lectura: r.lectura, deptos: r.deptos.map(filaDep),
+    g: r.g, lectura: r.lectura, fueraLog: r.fueraLog, deptos: r.deptos.map(filaDep),
     estadosDet: cuenta(r.detalle, 'estado'), estadosNo: cuenta(r.noAptos, 'impacto'),
     detalle: { total: det.length, filas: det.slice(0, 500).map(filaSku) },
     noAptos: { total: no.length, filas: no.slice(0, 500).map(filaNo) },

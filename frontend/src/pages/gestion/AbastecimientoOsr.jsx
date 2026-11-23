@@ -530,9 +530,10 @@ function SugeridoTotes({ cuerpo, osr }) {
 }
 
 function ReabastoProyeccion() {
-  const [f, setF] = useState({ pctOsr: '', colchon: '', olas: '', minimo: '', logOsr: '', ssFuera: '', minTras: '', umbralRecall: '', incluirNoAptos: false, estado: '', depto: '' });
+  const [f, setF] = useState({ pctOsr: '', colchon: '', olas: '', minimo: '', logOsr: '', enOsr: '', ssFuera: '', minTras: '', umbralRecall: '', incluirNoAptos: false, estado: '', depto: '' });
   const [rec, setRec] = useState(0);
   const [vista, setVista] = useState('det');
+  const [estDep, setEstDep] = useState('');
   const [thD, ordenarD] = useOrden();
   const cuerpo = { ...f, umbralRecall: f.umbralRecall === '' ? '' : Number(f.umbralRecall) / 100, pctOsr: f.pctOsr === '' ? '' : Number(f.pctOsr) / 100, colchon: f.colchon === '' ? '' : Number(f.colchon) / 100 };
   const [r, cargando] = useSimulacion('/api/optimizacion/abastecimiento/simular', cuerpo, [JSON.stringify(f), rec]);
@@ -541,7 +542,7 @@ function ReabastoProyeccion() {
   const quitar = async () => { try { await api.post('/api/optimizacion/abastecimiento/proyeccion/borrar'); setRec(rec + 1); } catch (e) { toast(e.message, true); } };
   const osr = r?.osr || 'OSR';
   const g = r?.g, c = r?.conf;
-  const excel = urlApi('/api/optimizacion/abastecimiento/excel' + qs({ pctOsr: cuerpo.pctOsr, colchon: cuerpo.colchon, olas: f.olas, minimo: f.minimo, logOsr: f.logOsr, ssFuera: f.ssFuera, minTras: f.minTras, umbralRecall: f.umbralRecall === '' ? '' : Number(f.umbralRecall) / 100, incluirNoAptos: f.incluirNoAptos ? '1' : '' }));
+  const excel = urlApi('/api/optimizacion/abastecimiento/excel' + qs({ pctOsr: cuerpo.pctOsr, colchon: cuerpo.colchon, olas: f.olas, minimo: f.minimo, logOsr: f.logOsr, enOsr: f.enOsr, ssFuera: f.ssFuera, minTras: f.minTras, umbralRecall: f.umbralRecall === '' ? '' : Number(f.umbralRecall) / 100, incluirNoAptos: f.incluirNoAptos ? '1' : '' }));
   const estados = !r?.proy ? [] : vista === 'det' ? r.estadosDet.map((x) => [x.e, x.n]) : vista === 'no' ? r.estadosNo.map((x) => [x.e, x.n]) : vista === 'esp' || vista === 'totes' ? [] : r.ab.porEstado.filter((x) => x.skus).map((x) => [x.estado, x.skus]);
   const cambiarVista = (v) => { setVista(v); if (f.estado) setF({ ...f, estado: '' }); };
   // participación del depto en la proyección total y en el stock actual del OSR (de los deptos proyectados)
@@ -573,7 +574,10 @@ function ReabastoProyeccion() {
             <div><label className="lbl" htmlFor="rp-min">Mínimo por SKU</label><input id="rp-min" type="number" className="w90" min="0" placeholder={c.minPri} value={f.minimo} onChange={(e) => set('minimo')(e.target.value)} /></div>
             <div><label className="lbl" htmlFor="rp-log">Logística OSR</label>
               <select id="rp-log" value={f.logOsr} onChange={(e) => setF({ ...f, logOsr: e.target.value, estado: '' })}>
-                <option value="">Y o con stock en {osr}</option><option value="SOLO_Y">Solo con marca Y</option></select></div>
+                <option value="">Y o con stock en {osr}</option><option value="SOLO_Y">Solo con marca Y</option><option value="Y_FUERA">Marca Y con stock fuera de {osr}</option></select></div>
+            <div><label className="lbl" htmlFor="rp-en">Presencia en {osr}</label>
+              <select id="rp-en" value={f.enOsr} onChange={(e) => setF({ ...f, enOsr: e.target.value, estado: '' })} title={`Solo SKU sin stock en ${osr}: el mismo universo de Potencial fuera de ${osr}`}>
+                <option value="">Todos los SKU</option><option value="SIN">Solo SKU sin stock en {osr}</option></select></div>
           </>
         )}
         {cargando && <span className="note">Calculando…</span>}
@@ -592,21 +596,51 @@ function ReabastoProyeccion() {
             {tile('Meta cubierta', pct(g.cob, 1), g.cob >= 0.9995 ? 'good' : g.cob >= 0.85 ? 'warn' : 'bad', g.brecha > 0 ? `brecha ${fmt(g.brecha)} u.: SKU con venta sin stock suficiente` : 'sin brecha')}
             {tile(`Subir al ${osr} antes`, fmt(g.tAn), 'warn', `meta en SKU ${fmt(g.metaSku)} = ${fmt(g.osrUsa)} ya en ${osr} + ${fmt(g.tAn)} a subir${c.olas > 1 ? ` + ${fmt(g.tD)} durante` : ''}`)}
           </div>
+          {r.fueraLog && (() => {
+            const fl = r.fueraLog;
+            const cond = `${f.logOsr === 'SOLO_Y' ? 'marca Y' : f.logOsr === 'Y_FUERA' ? 'marca Y con stock fuera' : `marca Y o con stock en ${osr}`}${f.enOsr === 'SIN' ? ` · sin stock en ${osr}` : ''}`;
+            const cds = Object.entries(fl.porCd).sort((a, b) => b[1] - a[1]);
+            return (
+              <>
+                <h3 style={{ margin: '14px 0 6px' }}>Stock fuera de {osr} que cumple Logística {osr} <span className="note" style={{ fontWeight: 400 }}>· {cond} · deptos {osr} del evento</span></h3>
+                <div className="grid-kpi kpi-fila">
+                  {tile('Stock fuera que cumple', fmt(fl.uni), '', `${fmt(fl.skus)} SKU · ${fmt(fl.ubic)} ubicaciones fuera de ${osr}`)}
+                  {tile('Con venta', fmt(fl.conVenta.uni), 'good', `${fmt(fl.conVenta.skus)} SKU · ${pct(fl.uni ? fl.conVenta.uni / fl.uni : 0)} del stock que cumple`)}
+                  {tile('Sin venta', fmt(fl.sinVenta.uni), fl.sinVenta.uni ? 'warn' : '', `${fmt(fl.sinVenta.skus)} SKU: no reciben meta`)}
+                  {tile('En clases configuradas', fmt(fl.clase.uni), '', `${fmt(fl.clase.skus)} SKU que participan en la meta`)}
+                  {tile('Se usa en el plan', fmt(g.tAn), '', `${pct(fl.uni ? g.tAn / fl.uni : 0)} del stock que cumple sube antes del evento`)}
+                  {tile('Por CD de origen', cds.slice(0, 3).map(([cd]) => cd).join(' · ') || '—', '', cds.map(([cd, u]) => `${cd} ${fmt(u)}`).join(' · ') || 'sin stock fuera')}
+                </div>
+              </>
+            );
+          })()}
           <ul className="lista-lectura">{r.lectura.map((l, i) => <li key={i}>{l}</li>)}</ul>
 
+          {(() => {
+            const cuenta = depPart.reduce((m, x) => m.set(x.estado, (m.get(x.estado) || 0) + 1), new Map());
+            return cuenta.size > 1 && (
+              <div className="row" style={{ gap: 8, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
+                <span className="lbl" style={{ margin: 0 }}>Estado</span>
+                <div className="chips">
+                  <button className="chip" aria-pressed={!estDep} onClick={() => setEstDep('')}>Todos · {fmt(depPart.length)}</button>
+                  {[...cuenta].map(([e, n]) => <button key={e} className="chip" aria-pressed={estDep === e} onClick={() => setEstDep(estDep === e ? '' : e)}><span className={'pill ' + (TONO_RP[e] || '')} style={{ marginRight: 4 }}>{e}</span>{fmt(n)}</button>)}
+                </div>
+              </div>);
+          })()}
           <div className="tbl" style={{ maxHeight: 380, marginTop: 12 }}>
             <table>
               <thead><tr>{thD('nom', 'Depto', '')}{thD('proy', 'Unidades proyectadas')}{thD('partProy', '% participación')}{thD('osrStock', `Stock en ${osr}`)}{thD('partOsr', `% del stock ${osr}`)}
                 {thD('meta', 'Meta')}
                 {thD('antes', 'Subir antes')}{thD('asig', 'Cubierta con stock total')}{thD('cob', 'Cobertura')}{thD('brecha', 'Brecha')}{c.olas > 1 && thD('durante', 'Reponer durante')}{thD('estado', 'Estado', '')}</tr></thead>
               <tbody>
-                {ordenarD(depPart).map((x) => (
+                {ordenarD(depPart.filter((x) => !estDep || x.estado === estDep)).map((x) => (
                   <tr key={x.nom} className={f.depto === x.nom ? 'sel' : ''} style={{ cursor: 'pointer' }} onClick={() => alt('depto', x.nom)} title="Filtrar por este depto">
                     <td>{x.nom}</td><td className="num">{fmt(x.proy)}</td><td className="num"><b>{pct(x.partProy, 1)}</b></td><td className="num">{fmt(x.osrStock)}</td><td className="num"><b>{pct(x.partOsr, 1)}</b></td>
                     <td className="num">{fmt(x.meta)}</td>                    <td className="num">{fmt(x.antes)}</td><td className="num">{fmt(x.asig)}</td><td className="num">{pct(x.cob, 1)}</td>
                     <td className="num">{x.brecha ? <b style={{ color: 'var(--bad)' }}>{fmt(x.brecha)}</b> : '—'}</td>{c.olas > 1 && <td className="num">{fmt(x.durante)}</td>}
                     <td><span className={'pill ' + TONO_RP[x.estado]}>{x.estado}</span></td></tr>
                 ))}
+                {estDep && <tr className="note"><td colSpan={c.olas > 1 ? 12 : 11} style={{ fontSize: 12 }}>Filtrado por estado "{estDep}": {fmt(depPart.filter((x) => x.estado === estDep).length)} de {fmt(depPart.length)} deptos. El total es de todos los deptos.</td></tr>}
                 <tr className="tot"><td>Total</td><td className="num">{fmt(g.tP)}</td><td className="num">100%</td><td className="num">{fmt(totOsrDep)}</td><td className="num">100%</td><td className="num">{fmt(g.tM)}</td>
                   <td className="num">{fmt(g.tAn)}</td><td className="num">{fmt(g.tA)}</td><td className="num">{pct(g.cob, 1)}</td><td className="num">{fmt(g.brecha)}</td>{c.olas > 1 && <td className="num">{fmt(g.tD)}</td>}<td /></tr>
               </tbody>
@@ -711,9 +745,9 @@ function ReabastoProyeccion() {
   );
 }
 
-const MOTIVO_CORTO = { 'APTO (LOGISTICA_OSR=Y)': 'Y', 'CON STOCK EN OSR': 'Stock en OSR' };
+const MOTIVO_CORTO = { 'APTO (LOGISTICA_OSR=Y)': 'Y', 'CON STOCK EN OSR': 'Stock en OSR', 'Y SIN STOCK FUERA DE OSR': 'Y sin stock fuera', 'YA TIENE STOCK EN OSR': 'Ya en OSR' };
 
-function Tabla({ enc, num, filas, total, n, compacta = false }) {
+function Tabla({ enc, num, filas, total, n, compacta = false, nota = 'El Excel trae todas.' }) {
   return (
     <>
       <div className={'tbl' + (compacta ? ' tbl-compacta' : '')} style={{ maxHeight: 440 }}>
@@ -722,7 +756,7 @@ function Tabla({ enc, num, filas, total, n, compacta = false }) {
           <tbody>{filas.map((f, i) => <tr key={i}>{f.map((v, j) => <td key={j} className={num.includes(j) ? 'num' : j === (compacta ? 2 : 3) ? 'wrap' : ''}>{v}</td>)}</tr>)}</tbody>
         </table>
       </div>
-      {total > n && <p className="note">Se muestran {fmt(n)} de {fmt(total)} filas. El Excel trae todas.</p>}
+      {total > n && <p className="note">Se muestran {fmt(n)} de {fmt(total)} filas. {nota}</p>}
       {!total && <p className="note">Sin filas para este filtro.</p>}
     </>
   );
@@ -1311,7 +1345,104 @@ function PestanaTotes() {
   );
 }
 
-const PESTANAS = [['eventos', 'Simulador de eventos'], ['reabasto', 'Reabasto por proyección'], ['potencial', 'Potencial fuera de OSR'], ['totes', 'Optimización de totes'], ['rotacion', 'Ingreso de alta rotación']];
+/** Abastecimiento del OSR desde el agendamiento de recepción: de lo que llega, qué va directo al OSR al recibirlo. */
+const MOTIVO_TONO = { 'Al OSR': 'm-0', 'Al OSR (parcial)': 'm-1', 'Nuevo al OSR': 'm-1', 'OSR ya cubierto': 'm-2', 'Sin marca Y': 'm-4', 'Depto no OSR': 'm-n', 'Clase excluida': 'm-3', 'Bajo el mínimo': 'm-3', 'Nuevo (no está en la Base)': 'm-n', 'Sin venta': 'm-n' };
+function AgendaOsr() {
+  const [f, setF] = useState({ carga: '', desde: '', hasta: '', dias: '', clases: ['AX', 'AY', 'BX', 'BY'], aptitud: 'Y', soloDeptosOsr: true, nuevos: false, topeNuevo: '', minUnid: '', motivo: '' });
+  const [r, cargando] = useSimulacion('/api/optimizacion/osr/agenda', f, [JSON.stringify(f)]);
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const alt = (c) => set('clases')(f.clases.includes(c) ? f.clases.filter((x) => x !== c) : [...f.clases, c]);
+  const tile = (k, v, cls = '', n = '') => <div className={'kpi ' + cls}><div className="k">{k}</div><div className="v">{v}</div>{n && <div className="n">{n}</div>}</div>;
+  if (!r) return <div className="sec"><p className="muted">Calculando…</p></div>;
+  if (r.sinAgenda) return <div className="sec"><h2>Abastecimiento desde el agendamiento</h2><div className="alert">No hay agendamientos cargados. Cárgalo en Datos → Cargas (Agendamiento de recepción).</div></div>;
+  const t = r.tot, osr = r.osr || 'OSR', cap = r.capacidad;
+  const graf = {
+    labels: r.porDia.map((d) => fFecha(d.fecha).slice(0, 5)),
+    datasets: [{ label: `Al ${osr}`, data: r.porDia.map((d) => d.aOsr), backgroundColor: css('--teal'), borderRadius: 3, borderSkipped: false, maxBarThickness: 36 },
+      { label: 'A otros CD', data: r.porDia.map((d) => d.llegan - d.aOsr), backgroundColor: css('--slate'), borderRadius: 3, borderSkipped: false, maxBarThickness: 36 }],
+  };
+  const pc = (a, b) => (b ? `${fmt((100 * a) / b, 1)}%` : '—');
+  return (
+    <div className="sec">
+      <div className="row spread" style={{ marginBottom: 6 }}>
+        <h2 style={{ margin: 0 }}>Abastecimiento del {osr} desde el agendamiento</h2>
+        {cargando && <span className="note">Calculando…</span>}
+      </div>
+      <p className="note" style={{ marginTop: -2 }}>De lo que llega en las citas, qué SKU conviene llevar directo al {osr} al recibirlos. Va al {osr} un SKU apto (Logística OSR), de un depto que se trabaja en {osr}, de las clases elegidas y al que le falta stock en {osr} para cubrir los días de venta indicados: va lo que falta (tope: lo que llega). Lo demás llega a los otros CD. Venta y clase según la Base de stock del {fFecha(String(r.base).slice(0, 10))}.</p>
+
+      <div className="row cons-ctrl" style={{ margin: '10px 0 14px', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
+        <div><label className="lbl" htmlFor="ag-v">Versión del agendamiento</label>
+          <select id="ag-v" value={f.carga || r.carga.id} onChange={(e) => set('carga')(e.target.value)} style={{ maxWidth: 280 }}>{r.versiones.map((v, i) => <option key={v.id} value={v.id}>{new Date(v.corte).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · {v.archivo}{i === 0 ? ' (última)' : ''}</option>)}</select></div>
+        <div><label className="lbl" htmlFor="ag-d">Citas desde</label><input id="ag-d" type="date" value={f.desde || r.desde} onChange={(e) => set('desde')(e.target.value)} /></div>
+        <div><label className="lbl" htmlFor="ag-h">Hasta</label><input id="ag-h" type="date" value={f.hasta || r.hasta} onChange={(e) => set('hasta')(e.target.value)} /></div>
+        <div><label className="lbl" htmlFor="ag-c">Días de venta a cubrir en {osr}</label><input id="ag-c" type="number" className="w90" min="0" placeholder={r.conf.dias} value={f.dias} onChange={(e) => set('dias')(e.target.value)} /></div>
+        <div><label className="lbl" htmlFor="ag-m">Mínimo por SKU (u.)</label><input id="ag-m" type="number" className="w90" min="0" placeholder="sin mínimo" value={f.minUnid} onChange={(e) => set('minUnid')(e.target.value)} /></div>
+        <div><label className="lbl" htmlFor="ag-a">Logística OSR</label>
+          <select id="ag-a" value={f.aptitud} onChange={(e) => set('aptitud')(e.target.value)}><option value="Y">Solo marca Y</option><option value="REV">Y y REVISION</option><option value="TODOS">Todos</option></select></div>
+        <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={f.soloDeptosOsr} onChange={(e) => set('soloDeptosOsr')(e.target.checked)} /> Solo deptos que se trabajan en {osr}</label>
+      </div>
+      <div className="row" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <span className="lbl" style={{ margin: 0 }}>Clases</span>
+        <div className="chips">{['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'].map((c) => <button key={c} className="chip" aria-pressed={f.clases.includes(c)} onClick={() => alt(c)}><span className={'pill ' + tono(c)}>{c}</span></button>)}</div>
+        <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={f.nuevos} onChange={(e) => set('nuevos')(e.target.checked)} /> Incluir SKU nuevos ({fmt(t.nuevos)} no están en la Base)</label>
+        {f.nuevos && <div><label className="lbl" htmlFor="ag-n" style={{ display: 'inline', marginRight: 6 }}>Tope por SKU nuevo (u.)</label><input id="ag-n" type="number" className="w90" min="0" placeholder="1 tote" value={f.topeNuevo} onChange={(e) => set('topeNuevo')(e.target.value)} /></div>}
+      </div>
+
+      <div className="grid-kpi kpi-fila">
+        {tile('Llegan en el rango', fmt(t.llegan), '', `${fmt(t.skus)} SKU · citas del ${fFecha(r.desde)} al ${fFecha(r.hasta)}`)}
+        {tile(`Al ${osr} al recibir`, fmt(t.aOsr), 'good', `${fmt(t.skusOsr)} SKU · ${pc(t.aOsr, t.llegan)} de lo que llega`)}
+        {tile('A otros CD', fmt(t.resto), '', `${pc(t.resto, t.llegan)} de lo que llega`)}
+        {tile(`Totes de ${osr}`, fmt(t.totes), cap && t.totes > cap.libre ? 'bad' : '', `empaque automático (enteros + half / quarter), capacidad por depto`)}
+        {cap ? tile(`Posiciones libres en ${osr}`, fmt(cap.libre), cap.hastaTarget < t.totes ? 'warn' : 'good',
+          cap.hastaTarget >= 0 ? `${fmt(cap.hastaTarget)} hasta el target de ${fmt(cap.target * 100, 0)}% · ocupación ${fmt(cap.ocup * 100, 1)}%` : `ya sobre el target de ${fmt(cap.target * 100, 0)}% (ocupación ${fmt(cap.ocup * 100, 1)}%)`)
+          : tile(`Capacidad de ${osr}`, '—', '', 'carga la capacidad (rack lines) en Datos para comparar')}
+        {tile('SKU nuevos en el rango', fmt(t.nuevos), t.nuevos ? 'warn' : '', f.nuevos ? 'incluidos con su tope' : 'sin datos en la Base: no se evalúan')}
+      </div>
+
+      <div className="viz-row" style={{ marginTop: 14 }}>
+        <div className="sec">
+          <h3 style={{ marginTop: 0 }}>Por día de cita</h3>
+          {r.porDia.length ? <Grafico apilado alto={240} label={`Al ${osr} y a otros CD por día`} datos={graf} /> : <p className="muted">Sin citas en el rango.</p>}
+          <div className="tbl" style={{ maxHeight: 220, marginTop: 8 }}><table>
+            <thead><tr><th>Día</th><th className="num">Llegan</th><th className="num">Al {osr}</th><th className="num">SKU al {osr}</th><th className="num">Totes</th></tr></thead>
+            <tbody>{r.porDia.map((d) => <tr key={d.fecha}><td>{fFecha(d.fecha)}</td><td className="num">{fmt(d.llegan)}</td><td className="num"><b>{fmt(d.aOsr)}</b></td><td className="num">{fmt(d.skusOsr)}</td><td className="num">{fmt(d.totes)}</td></tr>)}</tbody>
+          </table></div>
+        </div>
+        <div className="sec">
+          <h3 style={{ marginTop: 0 }}>Por qué va o no al {osr}</h3>
+          <div className="tbl"><table>
+            <thead><tr><th>Motivo</th><th className="num">SKU</th><th className="num">Llegan</th><th className="num">Al {osr}</th></tr></thead>
+            <tbody>{r.porMotivo.map((m) => <tr key={m.motivo} className={f.motivo === m.motivo ? 'sel' : ''} style={{ cursor: 'pointer' }} onClick={() => set('motivo')(f.motivo === m.motivo ? '' : m.motivo)} title="Filtrar el detalle">
+              <td><span className={'pill ' + (MOTIVO_TONO[m.motivo] || '')}>{m.motivo}</span></td><td className="num">{fmt(m.skus)}</td><td className="num">{fmt(m.llegan)}</td><td className="num">{m.aOsr ? <b>{fmt(m.aOsr)}</b> : '—'}</td></tr>)}</tbody>
+          </table></div>
+          <p className="note">Clic en un motivo para filtrar el detalle de SKU.</p>
+        </div>
+      </div>
+
+      <h3>Por departamento</h3>
+      <div className="tbl" style={{ maxHeight: 320 }}><table>
+        <thead><tr><th>Depto</th><th className="num">SKU</th><th className="num">Llegan</th><th className="num">SKU al {osr}</th><th className="num">Al {osr}</th><th className="num">%</th><th className="num">Totes</th></tr></thead>
+        <tbody>{r.porDepto.map((d) => <tr key={d.depto}><td>{d.depto}{d.osr && <span className="tag" style={{ marginLeft: 6 }}>{osr}</span>}</td><td className="num">{fmt(d.skus)}</td><td className="num">{fmt(d.llegan)}</td>
+          <td className="num">{fmt(d.skusOsr)}</td><td className="num"><b>{d.aOsr ? fmt(d.aOsr) : '—'}</b></td><td className="num">{pc(d.aOsr, d.llegan)}</td><td className="num">{d.totes ? fmt(Math.ceil(d.totes)) : '—'}</td></tr>)}</tbody>
+      </table></div>
+
+      <div className="row spread" style={{ margin: '16px 0 8px' }}>
+        <h3 style={{ margin: 0 }}>SKU que llegan{f.motivo ? ` · ${f.motivo}` : ''} ({fmt(r.nDetalle)})</h3>
+        {f.motivo && <button className="chip" aria-pressed onClick={() => set('motivo')('')}>{f.motivo} ✕</button>}
+      </div>
+      <Tabla total={r.nDetalle} n={r.detalle.length} nota="Filtra por motivo para ver el resto."
+        enc={['Clase', 'SKU', 'Descripción', 'Logística', 'Llegan', `Al ${osr}`, 'A otros CD', `Stock ${osr} hoy`, 'Venta/día', 'Cobertura', 'Totes', 'Primera cita', 'OC', 'Motivo']}
+        num={[4, 5, 6, 7, 8, 9, 10]}
+        filas={r.detalle.map((x) => [x.matriz ? <span className={'pill ' + tono(x.matriz)}>{x.matriz}</span> : '—', <span className="mono">{x.sku}</span>,
+          <>{x.desc || <span className="muted">sin descripción</span>}<div className="note" style={{ margin: 0 }}>{x.depto}</div></>, x.log,
+          fmt(x.llegan), x.aOsr ? <b>{fmt(x.aOsr)}</b> : '—', x.resto ? fmt(x.resto) : '—', fmt(x.osrStock), x.ventaDia ? fmt(x.ventaDia, 1) : '—',
+          x.cobertura === null ? '—' : `${fmt(x.cobertura, 0)} d`, x.totes ? <span title={x.almac}>{fmt(x.totes, 2)}</span> : '—', fFecha(x.primera), <span className="note">{x.oc}</span>,
+          <span className={'pill ' + (MOTIVO_TONO[x.motivo] || '')}>{x.motivo}</span>])} />
+    </div>
+  );
+}
+
+const PESTANAS = [['eventos', 'Simulador de eventos'], ['reabasto', 'Reabasto por proyección'], ['agenda', 'Desde el agendamiento'], ['potencial', 'Potencial fuera de OSR'], ['totes', 'Optimización de totes'], ['rotacion', 'Ingreso de alta rotación']];
 
 export default function AbastecimientoOsrVista() {
   const [vista, setVista] = useState('reabasto');
@@ -1323,6 +1454,7 @@ export default function AbastecimientoOsrVista() {
       </div>
       {vista === 'eventos' && <SimuladorEventos />}
       {vista === 'reabasto' && <ReabastoProyeccion />}
+      {vista === 'agenda' && <AgendaOsr />}
       {vista === 'potencial' && <PotencialOsr />}
       {vista === 'totes' && <PestanaTotes />}
       {vista === 'rotacion' && <IngresoOsr />}

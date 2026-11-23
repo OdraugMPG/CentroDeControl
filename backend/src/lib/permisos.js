@@ -6,12 +6,12 @@ export const PERMISOS = [
   ['Operación', [
     ['op.resumen', 'Resumen'], ['op.almacenamiento', 'Por almacenar'], ['op.recepcion', 'Almacenado'],
     ['op.pedidos', 'Flujo de pedidos'], ['op.control', 'Control por hora'], ['op.cierre', 'Cierre de turno (ver)'],
-    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas']]],
+    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda']]],
   ['Gestión diaria', [
     ['gd.asignacion', 'Asignación del día (ver)'], ['gd.asignacion.config', 'Asignación del día: ver configuración (CD activos y reservadas)'],
     ['gd.asignacion.base', 'Asignación del día: cargar Base del inicio de la jornada'], ['gd.asignacion.generar', 'Asignación del día: generar y regenerar la asignación'], ['gd.tareas', 'Tareas'], ['gd.conciliacion', 'Conciliación'],
     ['gd.turno', 'Mi turno'], ['gd.cierre', 'Cierre por tareas'], ['gd.slow', 'Slow moving'], ['gd.abc', 'ABC / XYZ'],
-    ['gd.optimizacion', 'Optimización ABC'], ['gd.osr', 'Abastecimiento OSR'], ['gd.participacion', 'Participación por CD']]],
+    ['gd.optimizacion', 'Optimización ABC'], ['gd.layout', 'Layout: simulación de almacenamiento en SHELVING 3'], ['gd.osr', 'Abastecimiento OSR'], ['gd.participacion', 'Participación por CD']]],
   ['Continuidad', [
     ['co.panel', 'Panel'], ['co.turno', 'Mi turno'], ['co.calendario', 'Calendario'], ['co.asignar', 'Asignar y gestionar tareas'],
     ['co.equipo', 'Equipo'], ['co.dotacion', 'Dotación'], ['co.indicadores', 'Indicadores']]],
@@ -50,6 +50,7 @@ export const REGLAS = [
   R('POST', '/cierres/[^/]+/[^/]+/cerrar', 'op.cierre.registrar'),
   R('POST', '/cierres/[^/]+/[^/]+/reabrir', 'op.cierre.reabrir'),
   R('POST', '/cargas/olas', 'da.cargas', 'op.olas'),
+  R('POST', '/cargas/agenda', 'da.cargas', 'op.agendamiento'),
   R('POST', '/cargas/[^/]+', 'da.cargas'),
   R('DELETE', '/cargas/[^/]+', 'da.cargas'),
   R('POST', '/olas/(pivot|detalle|consumo)', 'op.olas'),          // consultas con filtros en el cuerpo
@@ -66,7 +67,7 @@ export const REGLAS = [
   R('PUT', '/continuidad/asistencia', 'co.turno', 'co.dotacion'),
   R('POST', '/continuidad/inventario/importar', 'co.inventario.cargar'),
   R('PUT', '/continuidad/inventario/asignacion', 'co.inventario.asignar'),
-  R('POST', '/continuidad/inventario/(reprogramar|quitar|restaurar|asignar-pasillos|repartir-turnos|turno-pasillo)', 'co.inventario.planificar'),
+  R('POST', '/continuidad/inventario/(reprogramar|quitar|restaurar|asignar-pasillos|repartir-turnos|turno-pasillo|calendario/pdf|calendario/pdf/aplicar|calendario/pdf/deshacer)', 'co.inventario.planificar'),
   // Gestión diaria
   R('POST', '/gestion/cargas/inicio', 'gd.asignacion.base', 'da.cargas'),
   R('POST', '/gestion/asignaciones', 'gd.asignacion.generar'),
@@ -78,6 +79,7 @@ export const REGLAS = [
   R('POST', '/gestion/participacion/.*', 'gd.participacion'),
   R('POST', '/gestion/optimizacion/(osr|abastecimiento|eventos)/.*', 'gd.osr'),
   R('POST', '/gestion/optimizacion/.*', 'gd.optimizacion'),
+  R('POST', '/gestion/layout/.*', 'gd.layout'),
   R('(POST|PUT|DELETE)', '/gestion/config/.*', 'gd.config')
 ];
 

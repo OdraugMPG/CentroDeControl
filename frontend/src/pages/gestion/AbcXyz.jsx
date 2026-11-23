@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api, qs, fmt, fFecha, hora } from './api.js';
 import { IrACarga, toast, useCarga } from './ui.jsx';
 
@@ -153,7 +153,7 @@ function Matriz({ celdas, total, lectura, celda, setCelda, metodo }) {
           {['A', 'B', 'C'].map((a) => <div key={a} className="mtx-h"><b>{a}</b><small>({ABC[a]})</small></div>)}
         </div>
         <div className="mtx-eje-x">Volumen de demanda (ABC)</div>
-        {metodo === 'historia' && sinHist && <p className="note">La fila "—" son SKU que no están en el archivo de ventas mensuales.</p>}
+        {metodo !== 'rotacion' && sinHist && <p className="note">La fila "—" son SKU {metodo === 'semanal' ? 'sin picking en el período' : 'que no están en el archivo de ventas mensuales'}.</p>}
       </div>
     </div>
   );
@@ -372,24 +372,37 @@ export default function AbcXyz() {
   const [cd, setCd] = useState(TODOS);
   const [criterio, setCriterio] = useState('unidades');
   const [metodo, setMetodo] = useState('rotacion');
+  const [fuente, setFuente] = useState('picking');
+  const [tipo, setTipo] = useState('');
   const [celda, setCelda] = useState('');
   const [depto, setDepto] = useState('');
-  const [d, err, rec] = useCarga(() => api.get('/api/abcxyz' + qs({ cd, criterio, metodo, celda, depto })), [cd, criterio, metodo, celda, depto]);
+  const [skuTxt, setSkuTxt] = useState('');
+  const [sku, setSku] = useState('');
+  // la búsqueda se aplica al dejar de escribir
+  useEffect(() => { const t = setTimeout(() => setSku(skuTxt.trim()), 400); return () => clearTimeout(t); }, [skuTxt]);
+  const [d, err, rec] = useCarga(() => api.get('/api/abcxyz' + qs({ cd, criterio, metodo, celda, depto, sku, fuente, tipo })), [cd, criterio, metodo, celda, depto, sku, fuente, tipo]);
 
   const borrarHist = async () => { await api.del('/api/abcxyz/historia'); toast('Historia de ventas borrada.'); setMetodo('rotacion'); rec(); };
   const guardar = async () => {
-    try { const r = await api.post('/api/abcxyz/guardar', { criterio, metodo }); toast(`Clasificación guardada: ${fmt(r.skus)} SKU en ${r.cds} CD (XYZ por ${r.metodo === 'historia' ? 'variabilidad' : 'rotación'}).`); rec(); } catch (e) { toast(e.message, true); }
+    try { const r = await api.post('/api/abcxyz/guardar', { criterio, metodo, fuente, tipo }); toast(`Clasificación guardada: ${fmt(r.skus)} SKU en ${r.cds} CD (demanda: ${r.fuente === 'picking' ? `picking por CD${r.tipoPicking ? ' · ' + r.tipoPicking.toLowerCase() : ''}` : 'venta de la Base'}; XYZ por ${r.metodo === 'historia' ? 'variabilidad mensual' : r.metodo === 'semanal' ? 'variabilidad semanal' : 'rotación'}). Los demás módulos usan esta clasificación.`); rec(); } catch (e) { toast(e.message, true); }
   };
 
   if (err) return <><div className="top"><h1>Análisis ABC / XYZ</h1></div><div className="alert warn">{err}</div></>;
   if (!d) return <p className="muted">Calculando clasificación…</p>;
   const { celdas, abc, total, porCd } = d.resumen;
   const u = d.umbrales;
-  const lectura = LECTURA[d.metodo];
+  const lectura = d.metodo === 'semanal' ? { ...LECTURA.historia, eje: 'Variabilidad semanal del picking' } : LECTURA[d.metodo];
+  const pick = d.fuente === 'picking', dm = d.demanda;
+  const conVar = d.metodo !== 'rotacion';
+  const promTxt = d.metodo === 'semanal' ? 'Prom. semana' : 'Prom. mes';
+  const demTxt = pick ? 'Picking 2m' : 'Ventas 2m';
+  const marcaBase = (x) => (pick && x.fuente === 'base' ? <span className="muted" title="Sin picking en el período: se usa la venta de la Base (en cada CD, según su stock)"> *</span> : null);
   const ambitoCd = d.cd === TODOS ? 'todos los CD' : d.cd;
-  const ambito = ambitoCd + (d.depto ? ' · ' + d.depto : '');
-  const met = (x) => (criterio === 'valor' ? '$' + fmt(x) : fmt(x) + ' u.');
-  const xyzTxt = d.metodo === 'historia'
+  const ambito = ambitoCd + (d.depto ? ' · ' + d.depto : '') + (d.sku ? ` · SKU "${d.sku}"` : '');
+  const met = (x) => (criterio === 'valor' ? '$' + fmt(x) : criterio === 'lineas' ? fmt(x) + ' líneas' : fmt(x) + ' u.');
+  const xyzTxt = d.metodo === 'semanal'
+    ? `XYZ por variabilidad semanal del picking, ${dm?.semanas} semanas (X ≤ ${u.sx}, Y ≤ ${u.sy} de coeficiente de variación)`
+    : d.metodo === 'historia'
     ? `XYZ por variabilidad de la venta mensual (X ≤ ${u.x}, Y ≤ ${u.y} de coeficiente de variación)`
     : `XYZ por rotación ventas / stock (X ≥ ${u.r}, Y > 0, Z sin venta o sin stock)`;
   const cambiar = (f) => (v) => { f(v); setCelda(''); };
@@ -399,7 +412,7 @@ export default function AbcXyz() {
       <div className="top">
         <div>
           <h1>Análisis ABC / XYZ</h1>
-          <div className="sub">Base del {fFecha(d.carga.fecha)} · ABC por {criterio === 'valor' ? 'valor (ventas × costo)' : 'unidades vendidas'} de los últimos 2 meses (A hasta {u.a}%, B hasta {u.b}%) · {xyzTxt}.</div>
+          <div className="sub">Base del {fFecha(d.carga.fecha)} · demanda: {pick ? `picking por CD${d.tipoPicking ? ` (${d.tipoPicking.toLowerCase()})` : ''} del ${fFecha(dm.desde)} al ${fFecha(dm.hasta)}${dm.dias < 60 ? ` (${dm.dias} días, llevados a 60)` : ' (60 días)'}` : 'venta de la Base (2 meses)'} · ABC por {criterio === 'valor' ? 'valor (unidades × costo)' : criterio === 'lineas' ? 'líneas de picking (frecuencia)' : 'unidades'} (A hasta {u.a}%, B hasta {u.b}%) · {xyzTxt}.</div>
         </div>
         <div className="row">
           {d.guardado && <span className="note">Guardada el {fFecha(d.guardado.en.slice(0, 10))} {hora(d.guardado.en)}</span>}
@@ -408,6 +421,8 @@ export default function AbcXyz() {
       </div>
 
       {!d.hayVentas && <div className="alert warn">La Base no trae columna VENTAS: todos los SKU quedan en C.</div>}
+      {pick && dm.atraso > 0 && <div className="alert warn">El picking por CD está cargado hasta el {fFecha(dm.hasta)}: faltan {dm.atraso} {dm.atraso === 1 ? 'día' : 'días'} hasta la Base del {fFecha(d.carga.fecha)}. Carga el archivo de Picking por CD para tener la clasificación al día.</div>}
+      {fuente === 'picking' && !d.picking && <div className="alert warn">No hay picking por CD cargado antes de la Base del {fFecha(d.carga.fecha)}: se usa la venta de la Base.</div>}
 
       <div className="sec flt">
         <div>
@@ -418,21 +433,43 @@ export default function AbcXyz() {
           </div>
           <label className="lbl" htmlFor="abc-depto" style={{ marginTop: 12, display: 'block' }}>Departamento</label>
           <select id="abc-depto" value={d.depto} onChange={(e) => cambiar(setDepto)(e.target.value)}>
-            <option value="">Todos los deptos ({fmt(d.deptos.length)})</option>
-            {[...d.deptos].sort((a, b) => a.depto.localeCompare(b.depto, 'es', { numeric: true })).map((x) => <option key={x.depto} value={x.depto}>{x.depto} · {fmt(x.skus)} SKU</option>)}
+            <option value="">Todos los deptos ({fmt(d.listaDeptos.length)})</option>
+            {[...d.listaDeptos].sort((a, b) => a.depto.localeCompare(b.depto, 'es', { numeric: true })).map((x) => <option key={x.depto} value={x.depto}>{x.depto} · {fmt(x.skus)} SKU</option>)}
           </select>
+          <label className="lbl" htmlFor="abc-sku" style={{ marginTop: 12, display: 'block' }}>SKU</label>
+          <div className="row" style={{ alignItems: 'center', gap: 6 }}>
+            <input id="abc-sku" type="search" value={skuTxt} placeholder="Código o parte de la descripción" onChange={(e) => setSkuTxt(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') setSku(skuTxt.trim()); }} style={{ flex: 1 }} />
+            {skuTxt && <button className="btn sm" onClick={() => { setSkuTxt(''); setSku(''); }}>Limpiar</button>}
+          </div>
         </div>
         <div>
+          <span className="lbl">Demanda</span>
+          <div className="chips">
+            <button className="chip" aria-pressed={pick} disabled={!d.picking} title={d.picking ? 'Lo pickeado desde cada CD (Participación por CD)' : 'Carga primero el archivo de Picking por CD'} onClick={() => cambiar(setFuente)('picking')}>Picking por CD</button>
+            <button className="chip" aria-pressed={!pick} onClick={() => { setFuente('base'); setTipo(''); setCelda(''); if (criterio === 'lineas') setCriterio('unidades'); if (metodo === 'semanal') setMetodo('rotacion'); }}>Venta de la Base</button>
+          </div>
+          {pick && <div className="chips" style={{ marginTop: 8 }} role="group" aria-label="Tipo de picking">
+            <span className="lbl" style={{ margin: '0 4px 0 0', alignSelf: 'center' }}>Tipo</span>
+            {[['', 'Todos'], ['TAREA', 'Tarea'], ['ETIQUETA', 'Etiqueta']].map(([k, t]) => <button key={k} className="chip" aria-pressed={(d.tipoPicking || '') === k} onClick={() => cambiar(setTipo)(k)}>{t}</button>)}
+          </div>}
+          <p className="note" style={{ marginBottom: 12 }}>{pick
+            ? (d.tipoPicking
+              ? `Solo el picking por ${d.tipoPicking.toLowerCase()} de cada CD (sin VE ni fechas futuras). Un SKU sin picking de este tipo queda sin demanda.`
+              : `Cada CD con lo que se despacha desde él (tarea y etiqueta; sin VE ni fechas futuras). ${fmt(dm.skusPicking)} SKU con picking${dm.skusBase ? `; ${fmt(dm.skusBase)} sin picking usan la venta de la Base (*)` : ''}.`)
+            : 'La venta de 2 meses del SKU que trae la Base: es la misma en todos los CD, así que la clase por CD es aproximada.'}</p>
           <span className="lbl">ABC por</span>
           <div className="chips">
-            <button className="chip" aria-pressed={criterio === 'unidades'} onClick={() => cambiar(setCriterio)('unidades')}>Unidades vendidas</button>
-            <button className="chip" aria-pressed={criterio === 'valor'} disabled={!d.hayCosto} title={d.hayCosto ? '' : 'La Base no trae COSTO'} onClick={() => cambiar(setCriterio)('valor')}>Valor (ventas × costo)</button>
+            <button className="chip" aria-pressed={criterio === 'unidades'} onClick={() => cambiar(setCriterio)('unidades')}>Unidades</button>
+            <button className="chip" aria-pressed={criterio === 'valor'} disabled={!d.hayCosto} title={d.hayCosto ? '' : 'La Base no trae COSTO'} onClick={() => cambiar(setCriterio)('valor')}>Valor (unidades × costo)</button>
+            <button className="chip" aria-pressed={criterio === 'lineas'} disabled={!pick} title={pick ? 'Líneas de picking: cuántas veces se pickea el SKU' : 'Solo con la demanda del picking por CD'} onClick={() => cambiar(setCriterio)('lineas')}>Frecuencia (líneas)</button>
           </div>
         </div>
         <div>
           <span className="lbl">XYZ por</span>
           <div className="chips">
             <button className="chip" aria-pressed={d.metodo === 'rotacion'} onClick={() => cambiar(setMetodo)('rotacion')}>Rotación (ventas / stock)</button>
+            <button className="chip" aria-pressed={d.metodo === 'semanal'} disabled={!pick} title={pick ? 'Coeficiente de variación del picking semana a semana' : 'Solo con la demanda del picking por CD'} onClick={() => cambiar(setMetodo)('semanal')}>Variabilidad semanal (picking)</button>
             <button className="chip" aria-pressed={d.metodo === 'historia'} disabled={!d.historia} title={d.historia ? '' : 'Carga primero las ventas mensuales'} onClick={() => cambiar(setMetodo)('historia')}>Variabilidad mensual</button>
           </div>
           <div className="row" style={{ alignItems: 'center', marginTop: 8 }}>
@@ -446,6 +483,33 @@ export default function AbcXyz() {
           </p>
         </div>
       </div>
+
+      {d.sku && <div className="sec">
+        <div className="row spread" style={{ marginBottom: 10 }}>
+          <h2 style={{ margin: 0 }}>{d.skuCds ? <>SKU <span className="mono">{d.detalle[0].sku}</span> · {d.detalle[0].desc}</> : <>Búsqueda "{d.sku}"</>}</h2>
+          <button className="btn sm" onClick={() => { setSkuTxt(''); setSku(''); }}>Quitar filtro de SKU</button>
+        </div>
+        {!d.skusBusqueda && <p className="muted" style={{ margin: 0 }}>No hay SKU que coincidan con "{d.sku}" en {ambitoCd}{d.depto ? ' · ' + d.depto : ''} (Base del {fFecha(d.carga.fecha)}).</p>}
+        {d.skusBusqueda > 1 && <p className="note" style={{ margin: 0 }}>{fmt(d.skusBusqueda)} SKU coinciden: todos los reportes de la página muestran solo esos SKU. Escribe el código completo para ver la clase de uno en cada CD.</p>}
+        {d.skuCds && <>
+          <p className="note" style={{ marginTop: 0 }}>Depto {d.detalle[0].depto}. Clase del SKU en la vista consolidada (todos los CD) y en cada CD donde aparece; en cada CD la clase se calcula solo con {pick ? 'el picking' : 'la venta'} y el stock de ese CD.</p>
+          <div className="tbl">
+            <table>
+              <thead><tr><th>Ámbito</th><th>Clase</th><th>Significado</th><th className="num">Posición</th><th className="num">{demTxt}</th>{pick && <th className="num">Líneas 2m</th>}{criterio === 'valor' && <th className="num">Valor</th>}<th className="num">% acum.</th><th className="num">Stock</th><th className="num">Rotación</th>{conVar && <><th className="num">{promTxt}</th><th className="num">CV</th></>}</tr></thead>
+              <tbody>{d.skuCds.map((x) => (
+                <tr key={x.cd} aria-selected={x.cd === d.cd} style={{ cursor: 'pointer' }} title="Clic para ver este ámbito" onClick={() => cambiar(setCd)(x.cd)}>
+                  <td>{x.cd === TODOS ? <b>Todos los CD</b> : x.cd}</td>
+                  <td><span className={'pill ' + tono(x.matriz)}>{x.xyz ? x.matriz : x.abc + ' —'}</span></td>
+                  <td className="wrap muted">{lectura[x.matriz]?.[0] || 'Sin historia de ventas'}</td>
+                  <td className="num">{fmt(x.posicion)}</td><td className="num">{fmt(x.ventas)}{marcaBase(x)}</td>{pick && <td className="num">{x.lineas == null ? '—' : fmt(x.lineas)}</td>}{criterio === 'valor' && <td className="num">${fmt(x.metrica)}</td>}
+                  <td className="num">{fmt(x.pctAcum, 1)}%</td><td className="num">{fmt(x.stock)}</td><td className="num">{x.rot === null ? '—' : fmt(x.rot, 2)}</td>
+                  {conVar && <><td className="num">{x.promMes == null ? '—' : fmt(x.promMes, 1)}</td><td className="num">{x.cv == null ? '—' : fmt(x.cv, 2)}</td></>}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </>}
+      </div>}
 
       <div className="grid-kpi">
         <div className="kpi"><div className="k">SKU · {ambito}</div><div className="v">{fmt(total.skus)}</div><div className="n">{fmt(d.sinVenta)} sin venta en 2 meses</div></div>
@@ -488,22 +552,22 @@ export default function AbcXyz() {
         <p className="note">Haz clic en una celda o una fila para filtrar el detalle.</p>
       </div>
 
-      <PorDepto deptos={d.deptos} depto={d.depto} setDepto={cambiar(setDepto)} ambito={ambitoCd} criterio={criterio} />
+      <PorDepto deptos={d.deptos} depto={d.depto} setDepto={cambiar(setDepto)} ambito={ambitoCd + (d.sku ? ` · SKU "${d.sku}"` : '')} criterio={criterio} />
 
       {d.cd === TODOS && <PorCd porCd={porCd} cds={d.cds} />}
 
       <div className="sec">
-        <h2>Detalle {celda ? `· ${celda[1] === '-' ? 'clase ' + celda[0] + ' sin historia' : celda}` : ''}</h2>
+        <h2>Detalle {celda ? `· ${celda[1] === '-' ? 'clase ' + celda[0] + ' sin historia' : celda}` : ''}{d.sku ? ` · SKU "${d.sku}"` : ''}</h2>
         <div className="tbl" style={{ maxHeight: 520 }}>
           <table>
-            <thead><tr><th className="num">#</th><th>SKU</th><th>Descripción</th><th>Depto</th><th className="num">Ventas 2m</th>{criterio === 'valor' && <th className="num">Valor</th>}<th className="num">% venta</th><th className="num">% acum.</th><th className="num">Stock</th><th className="num">Rotación</th>{d.historia && <><th className="num">Prom. mes</th><th className="num">CV</th></>}<th>Clase</th></tr></thead>
+            <thead><tr><th className="num">#</th><th>SKU</th><th>Descripción</th><th>Depto</th><th className="num">{demTxt}</th>{pick && <th className="num">Líneas 2m</th>}{criterio === 'valor' && <th className="num">Valor</th>}<th className="num">% {criterio === 'lineas' ? 'líneas' : 'venta'}</th><th className="num">% acum.</th><th className="num">Stock</th><th className="num">Rotación</th>{conVar && <><th className="num">{promTxt}</th><th className="num">CV</th></>}<th>Clase</th></tr></thead>
             <tbody>{d.detalle.map((x) => (
               <tr key={x.sku}>
                 <td className="num">{x.posicion}</td><td className="mono">{x.sku}</td><td className="wrap">{x.desc}</td><td>{x.depto}</td>
-                <td className="num">{fmt(x.ventas)}</td>{criterio === 'valor' && <td className="num">${fmt(x.metrica)}</td>}
+                <td className="num">{fmt(x.ventas)}{marcaBase(x)}</td>{pick && <td className="num">{x.lineas == null ? '—' : fmt(x.lineas)}</td>}{criterio === 'valor' && <td className="num">${fmt(x.metrica)}</td>}
                 <td className="num">{fmt(x.pctMetrica, 2)}%</td><td className="num">{fmt(x.pctAcum, 1)}%</td>
                 <td className="num">{fmt(x.stock)}</td><td className="num">{x.rot === null ? '—' : fmt(x.rot, 2)}</td>
-                {d.historia && <><td className="num">{x.promMes === null ? '—' : fmt(x.promMes, 1)}</td><td className="num">{x.cv === null ? '—' : fmt(x.cv, 2)}</td></>}
+                {conVar && <><td className="num">{x.promMes == null ? '—' : fmt(x.promMes, 1)}</td><td className="num">{x.cv == null ? '—' : fmt(x.cv, 2)}</td></>}
                 <td><span className={'pill ' + tono(x.matriz)}>{x.xyz ? x.matriz : x.abc + ' —'}</span></td>
               </tr>
             ))}</tbody>

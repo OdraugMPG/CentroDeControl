@@ -5,7 +5,7 @@ import { q, tx } from '../db.js';
 import { soloFecha, txt } from '../import/excel.js';
 import { fechaOperacion, paramsInv } from './inventarioCe.js';
 import { cat } from '../lib/catalogos.js';
-import { fechaOperativa } from '../lib/turnos.js';
+import { fechaOperativa, addDias } from '../lib/turnos.js';
 import { SIN_CD } from './inventarioTurnos.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -13,7 +13,11 @@ const CAMPO = { ce: 'fecha_ce', op: 'fecha_op' };
 // primera toma de la ubicación en el resultado (CD de almacenamiento), como en Inventario CD: cuenta desde N días antes
 // de la fecha de operación y hasta 30 días después (después de la operación, con demora)
 const TOMA = (cds, dias) => `LEFT JOIN LATERAL (SELECT min(r.fecha) AS ft FROM inv_resultado r
-    WHERE r.cd = ANY(${cds}::text[]) AND r.ubicacion = p.ubicacion AND r.fecha BETWEEN p.fecha_op - ${dias}::int AND p.fecha_op + 30) t ON NOT p.excluida`;
+    WHERE r.cd = ANY(${cds}::text[]) AND r.ubicacion = p.ubicacion AND r.fecha BETWEEN p.fecha_op - ${dias}::int AND p.fecha_op + 30) t ON NOT p.excluida
+  LEFT JOIN LATERAL (SELECT c.fecha AS fc FROM inv_ce_toma c WHERE c.ubicacion = p.ubicacion AND c.fecha BETWEEN p.fecha_ce - ${VENTANA_CE} AND p.fecha_ce + ${VENTANA_CE}
+    ORDER BY abs(c.fecha - p.fecha_ce), c.fecha LIMIT 1) ce ON NOT p.excluida`;
+// toma oficial de CE: la más cercana a la fecha de CE vigente, dentro de ±30 días (como en Toma CE vs operación)
+const VENTANA_CE = 30;
 
 /** Grupos (día, CD, zona-pasillo) entre desde y hasta, por fecha de CE o de operación */
 export async function calendario({ desde, hasta, cd, ver = 'ce' } = {}) {
@@ -22,9 +26,10 @@ export async function calendario({ desde, hasta, cd, ver = 'ce' } = {}) {
   const f = CAMPO[ver] || 'fecha_ce';
   const cdF = txt(cd) ? txt(cd).toUpperCase() : null;
   const param = await paramsInv();
-  const [g, cds, aj] = await Promise.all([
+  const [g, cds, aj, dce] = await Promise.all([
     q(`SELECT ${f}::text AS fecha, coalesce(cd_op, '${SIN_CD}') AS cd, zona, pasillo, max(piso) AS piso,
          count(t.ft)::int AS tomadas, count(*) FILTER (WHERE t.ft > fecha_op)::int AS tarde, max(t.ft)::text AS ult_toma,
+         count(ce.fc)::int AS ce_tomadas, count(*) FILTER (WHERE ce.fc <> fecha_ce)::int AS ce_otro_dia, max(ce.fc)::text AS ce_ult,
          count(*) FILTER (WHERE NOT excluida)::int AS ubicaciones, count(*) FILTER (WHERE excluida)::int AS quitadas,
          count(*) FILTER (WHERE fecha_reprog IS NOT NULL AND NOT excluida)::int AS reprog, count(*) FILTER (WHERE ajustada)::int AS ajustadas,
          count(*) FILTER (WHERE archivo = '${ARCHIVO_WEB}' AND NOT excluida)::int AS web,
@@ -38,10 +43,12 @@ export async function calendario({ desde, hasta, cd, ver = 'ce' } = {}) {
     q(`SELECT DISTINCT coalesce(cd_op, '${SIN_CD}') AS cd FROM inv_programa WHERE ${f} BETWEEN $1::date - 60 AND $2::date + 60 ORDER BY 1`, [desde, hasta]),
     q(`SELECT a.accion, a.fecha_nueva::text, a.usuario, a.creado_en, a.fecha_prog::text, count(*)::int AS ubicaciones, min(p.pasillo) AS pasillo, min(coalesce(p.cd_op, '${SIN_CD}')) AS cd
        FROM inv_ajuste a LEFT JOIN inv_programa p ON p.cd = a.cd AND p.ubicacion = a.ubicacion AND p.fecha_prog = a.fecha_prog
-       GROUP BY a.accion, a.fecha_nueva, a.usuario, a.creado_en, a.fecha_prog ORDER BY a.creado_en DESC LIMIT 30`)
+       GROUP BY a.accion, a.fecha_nueva, a.usuario, a.creado_en, a.fecha_prog ORDER BY a.creado_en DESC LIMIT 30`),
+    // días con toma de CE cargada: sin archivo de ese día no se puede decir que CE no tomó el pasillo
+    q(`SELECT array_agg(DISTINCT fecha::text) AS dias FROM inv_ce_toma WHERE fecha BETWEEN $1::date - ${VENTANA_CE} AND $2::date + ${VENTANA_CE}`, [desde, hasta])
   ]);
   const c = await cat();
-  return { desde, hasta, ver: f === 'fecha_op' ? 'op' : 'ce', cds: cds.rows.map((x) => x.cd), grupos: g.rows, ajustes: aj.rows, param,
+  return { desde, hasta, ver: f === 'fecha_op' ? 'op' : 'ce', cds: cds.rows.map((x) => x.cd), grupos: g.rows, ajustes: aj.rows, param, diasCe: dce.rows[0]?.dias || [],
     turnos: c.turnos.map((t) => ({ id: t.id, nombre: t.nombre, hora_inicio: t.hora_inicio })) };
 }
 
@@ -50,7 +57,7 @@ export async function ubicacionesGrupo({ ver = 'ce', fecha, cd, pasillo }) {
   const f = CAMPO[ver] || 'fecha_ce';
   const { cds, diasPrevios } = await paramsInv();
   const { rows } = await q(`SELECT id, ubicacion, zona, pasillo, seccion, vuelta, lado, seteo, fecha_prog::text, fecha_reprog::text, fecha_ce::text, fecha_op::text,
-      fecha_toma::text, excluida, ajustada, archivo = '${ARCHIVO_WEB}' AS web, t.ft::text AS inventariada FROM inv_programa p ${TOMA('$4', '$5')}
+      fecha_toma::text, excluida, ajustada, op_manual IS TRUE AS op_manual, archivo = '${ARCHIVO_WEB}' AS web, t.ft::text AS inventariada, ce.fc::text AS toma_ce FROM inv_programa p ${TOMA('$4', '$5')}
     WHERE ${f} = $1 AND coalesce(cd_op, '${SIN_CD}') = $2 AND pasillo = $3 ORDER BY ubicacion`, [soloFecha(fecha), cd, pasillo, cds, diasPrevios]);
   return rows;
 }
@@ -67,6 +74,7 @@ async function ids(b) {
 
 /** Reprograma ubicaciones a una nueva fecha de CE (la fecha de operación se recalcula) */
 export async function reprogramar(b, usuario) {
+  if (b.ver === 'op') return reprogramarOp(b, usuario);
   const nueva = soloFecha(b.fecha);
   if (!nueva) throw bad('Indica la nueva fecha de Control de Existencia.');
   if (new Date(`${nueva}T12:00:00`).getDay() === 0) throw bad('Control de Existencia no programa los domingos: elige otra fecha.');
@@ -77,10 +85,12 @@ export async function reprogramar(b, usuario) {
     await c.query(`INSERT INTO inv_ajuste (cd, ubicacion, fecha_prog, accion, fecha_nueva, fecha_op_nueva, reprog_orig, usuario)
       SELECT cd, ubicacion, fecha_prog, 'REPROG', $2, $3, CASE WHEN ajustada THEN NULL ELSE fecha_reprog END, $4 FROM inv_programa WHERE id = ANY($1)
       ON CONFLICT (cd, ubicacion, fecha_prog) DO UPDATE SET accion = 'REPROG', fecha_nueva = EXCLUDED.fecha_nueva, fecha_op_nueva = EXCLUDED.fecha_op_nueva,
-        usuario = EXCLUDED.usuario, creado_en = now()`, [lista, nueva, op, usuario]);
-    await c.query('UPDATE inv_programa SET fecha_reprog = $2, fecha_ce = $2, fecha_op = $3, ajustada = true, excluida = false WHERE id = ANY($1)', [lista, nueva, op]);
+        op_manual = false, usuario = EXCLUDED.usuario, creado_en = now()`, [lista, nueva, op, usuario]);
+    await c.query('UPDATE inv_programa SET fecha_reprog = $2, fecha_ce = $2, fecha_op = $3, ajustada = true, excluida = false, op_manual = false WHERE id = ANY($1)', [lista, nueva, op]);
   });
-  return { ubicaciones: lista.length, fecha_ce: nueva, fecha_op: op };
+  await ajustarFechasOp(usuario, { desde: op, hasta: op });
+  const { rows: [fo] } = await q('SELECT min(fecha_op)::text AS op FROM inv_programa WHERE id = ANY($1)', [lista]);
+  return { ubicaciones: lista.length, fecha_ce: nueva, fecha_op: fo?.op || op };
 }
 
 /** Quita ubicaciones del calendario (no se planifican ni se miden). Las asignadas en la web (sin Excel) se eliminan. */
@@ -97,6 +107,8 @@ export async function quitar(b, usuario) {
       ON CONFLICT (cd, ubicacion, fecha_prog) DO UPDATE SET accion = 'QUITAR', usuario = EXCLUDED.usuario, creado_en = now()`, [lista, usuario]);
     await c.query('UPDATE inv_programa SET excluida = true, ajustada = true WHERE id = ANY($1)', [lista]);
   });
+  // si se quitó la toma del lunes de un CD, cambia la fecha de operación de su semana
+  await ajustarFechasOp(usuario);
   return { ubicaciones: total };
 }
 
@@ -112,22 +124,26 @@ export async function restaurar(b) {
   for (const r of rows) { const ce = r.reprog || r.prog; if (!porCe.has(ce)) porCe.set(ce, { reprog: r.reprog, ids: [] }); porCe.get(ce).ids.push(r.id); }
   await tx(async (c) => {
     for (const [ce, g] of porCe) {
-      await c.query('UPDATE inv_programa SET fecha_reprog = $2, fecha_ce = $3, fecha_op = $4, ajustada = false, excluida = false WHERE id = ANY($1)',
+      await c.query('UPDATE inv_programa SET fecha_reprog = $2, fecha_ce = $3, fecha_op = $4, ajustada = false, excluida = false, op_manual = false WHERE id = ANY($1)',
         [g.ids, g.reprog, ce, fechaOperacion(ce, diasAntes)]);
     }
     await c.query(`DELETE FROM inv_ajuste a USING inv_programa p WHERE p.id = ANY($1) AND a.cd = p.cd AND a.ubicacion = p.ubicacion AND a.fecha_prog = p.fecha_prog`,
       [rows.map((r) => r.id)]);
   });
+  await ajustarFechasOp();
   return { ubicaciones: rows.length };
 }
 
 /** Vuelve a aplicar los ajustes de la web a las fechas programadas recién cargadas desde el Excel (dentro de la transacción de la carga) */
 export async function aplicarAjustes(c, fechas) {
-  const r = await c.query(`UPDATE inv_programa p SET fecha_reprog = a.fecha_nueva, fecha_ce = a.fecha_nueva, fecha_op = a.fecha_op_nueva, ajustada = true
+  const r = await c.query(`UPDATE inv_programa p SET fecha_reprog = a.fecha_nueva, fecha_ce = a.fecha_nueva, fecha_op = a.fecha_op_nueva, ajustada = true, op_manual = a.op_manual
     FROM inv_ajuste a WHERE a.accion = 'REPROG' AND p.cd = a.cd AND p.ubicacion = a.ubicacion AND p.fecha_prog = a.fecha_prog AND p.fecha_prog = ANY($1::date[])`, [fechas]);
   const s = await c.query(`UPDATE inv_programa p SET excluida = true, ajustada = true
     FROM inv_ajuste a WHERE a.accion = 'QUITAR' AND p.cd = a.cd AND p.ubicacion = a.ubicacion AND p.fecha_prog = a.fecha_prog AND p.fecha_prog = ANY($1::date[])`, [fechas]);
-  return r.rowCount + s.rowCount;
+  // fecha de operación elegida a mano (la fecha de CE es la del Excel)
+  const o = await c.query(`UPDATE inv_programa p SET fecha_op = a.fecha_op_nueva, op_manual = true, ajustada = true
+    FROM inv_ajuste a WHERE a.accion = 'OP' AND p.cd = a.cd AND p.ubicacion = a.ubicacion AND p.fecha_prog = a.fecha_prog AND p.fecha_prog = ANY($1::date[])`, [fechas]);
+  return r.rowCount + s.rowCount + o.rowCount;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -207,8 +223,10 @@ export async function asignarPasillos(b, usuario) {
     [col('loc'), col('ubicacion'), col('seteo'), col('zona'), col('pasillo'), col('seccion'), nuevas.map(() => vuelta), col('lado'), col('piso'), col('cd'), fecha, op]);
   }
   // turno de cada pasillo en su fecha de operación (reparto parejo; hoy, solo los turnos que aún no empiezan)
-  const rep = await repartirTurnos({ desde: op, hasta: op }, usuario).catch(() => null);
-  return { fecha_ce: fecha, fecha_op: op, vuelta, turnos: rep?.dias || [], pasillos: lista.length, creadas: nuevas.length, movidas, desdeBase: nuevas.filter((x) => !x.seccion && !x.seteo).length };
+  // fecha de operación según la semana del CD (con o sin toma el lunes) y turno de cada pasillo por carga de trabajo
+  const aj = await ajustarFechasOp(usuario, { desde: op, hasta: op });
+  const { rows: [fo] } = await q(`SELECT min(fecha_op)::text AS op FROM inv_programa p JOIN unnest($1::text[], $2::text[]) AS l(cd, pasillo) ON l.cd = coalesce(p.cd_op, '${SIN_CD}') AND l.pasillo = p.pasillo WHERE NOT p.excluida AND p.fecha_ce = $3`, [cdsL, pasL, fecha]);
+  return { fecha_ce: fecha, fecha_op: fo?.op || op, vuelta, turnos: aj.rep?.dias || [], pasillos: lista.length, creadas: nuevas.length, movidas, desdeBase: nuevas.filter((x) => !x.seccion && !x.seteo).length };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -223,7 +241,7 @@ const inicioTurno = (fecha, t) => { const [y, m, d] = fecha.split('-').map(Numbe
 /** Turnos de inventario de una fecha de operación (ids en orden) y los que ya empezaron */
 function turnosInv(fecha, c, ahora) {
   const operan = c.calendario[new Date(`${fecha}T12:00:00`).getDay()] || [];
-  const todos = c.turnos.filter((t) => operan.includes(t.id));
+  const todos = c.turnos.filter((t) => operan.includes(t.id)).sort((a, b) => a.hora_inicio - b.hora_inicio);
   return { disp: todos.filter((t) => inicioTurno(fecha, t) > ahora).map((t) => t.id), empezados: todos.filter((t) => inicioTurno(fecha, t) <= ahora).map((t) => t.id) };
 }
 
@@ -236,8 +254,12 @@ export async function repartirTurnos({ desde, hasta, cd, forzar = false } = {}, 
   if (hasta < desde) return { dias: [] };
   const cdF = txt(cd) ? txt(cd).toUpperCase() : null;
   const [{ rows: gs }, { rows: ex }] = await Promise.all([
-    q(`SELECT fecha_op::text AS fecha, coalesce(cd_op, '${SIN_CD}') AS cd, pasillo, count(*)::int AS ub FROM inv_programa
-      WHERE NOT excluida AND fecha_op BETWEEN $1 AND $2 AND ($3::text IS NULL OR coalesce(cd_op, '${SIN_CD}') = $3) GROUP BY 1, 2, 3`, [desde, hasta, cdF]),
+    // carga de trabajo de cada pasillo según la última Base de stock: líneas SKU-ubicación y unidades
+    q(`SELECT p.fecha_op::text AS fecha, coalesce(p.cd_op, '${SIN_CD}') AS cd, p.pasillo, count(DISTINCT p.id)::int AS ub,
+        count(s.sku)::int AS lineas, coalesce(sum(s.qty), 0)::float AS unidades
+      FROM inv_programa p
+      LEFT JOIN gestion.stock s ON s.carga_id = (SELECT id FROM gestion.cargas WHERE tipo = 'INICIO' ORDER BY fecha DESC, id DESC LIMIT 1) AND s.ubicacion = p.ubicacion AND s.qty > 0
+      WHERE NOT p.excluida AND p.fecha_op BETWEEN $1 AND $2 AND ($3::text IS NULL OR coalesce(p.cd_op, '${SIN_CD}') = $3) GROUP BY 1, 2, 3`, [desde, hasta, cdF]),
     q(`SELECT fecha_op::text AS fecha, cd, pasillo, turno, manual FROM inv_turno_pasillo WHERE fecha_op BETWEEN $1 AND $2 AND ($3::text IS NULL OR cd = $3)`, [desde, hasta, cdF]),
   ]);
   const previo = new Map(ex.map((x) => [`${x.fecha}|${x.cd}|${x.pasillo}`, x]));
@@ -248,24 +270,35 @@ export async function repartirTurnos({ desde, hasta, cd, forzar = false } = {}, 
     const [fecha, cdD] = k.split('|');
     const { disp, empezados } = turnosInv(fecha, c, ahora);
     const carga = Object.fromEntries(disp.map((t) => [t, 0]));
+    // peso de cada pasillo en el día del CD: promedio de su parte de las líneas SKU-ubicación y de las unidades (sin stock, por ubicaciones)
+    const tL = l.reduce((s, g) => s + g.lineas, 0), tU = l.reduce((s, g) => s + g.unidades, 0), tB = l.reduce((s, g) => s + g.ub, 0);
+    const peso = (g) => {
+      const p = [];
+      if (tL > 0) p.push(g.lineas / tL);
+      if (tU > 0) p.push(g.unidades / tU);
+      if (!p.length && tB > 0) p.push(g.ub / tB);
+      return p.length ? p.reduce((a, b) => a + b, 0) / p.length : 0;
+    };
+    const trabajo = Object.fromEntries(disp.map((t) => [t, 0]));
     const libres = [];
     for (const g of l) {
       const p = previo.get(`${fecha}|${cdD}|${g.pasillo}`);
       // se mantienen: lo de un turno que ya empezó y lo elegido a mano (salvo forzar)
       if (p && (empezados.includes(p.turno) || (p.manual && !forzar && (disp.includes(p.turno) || !disp.length)))) {
         filas.push({ fecha, cd: cdD, pasillo: g.pasillo, turno: p.turno, manual: p.manual });
-        if (p.turno in carga) carga[p.turno] += g.ub;
+        if (p.turno in carga) { carga[p.turno] += g.ub; trabajo[p.turno] += peso(g); }
       } else libres.push(g);
     }
     let sinTurno = 0;
-    // de mayor a menor, cada pasillo al turno con menos ubicaciones (a igualdad, el más temprano)
-    for (const g of libres.sort((a, b) => b.ub - a.ub || a.pasillo.localeCompare(b.pasillo))) {
+    // por carga de trabajo, de mayor a menor: cada pasillo al turno con menos trabajo; a igualdad, el más tardío
+    // (el pasillo más pesado del día queda en el turno noche, o en PM si el día no tiene noche)
+    for (const g of libres.sort((a, b) => peso(b) - peso(a) || b.ub - a.ub || a.pasillo.localeCompare(b.pasillo))) {
       if (!disp.length) { sinTurno++; continue; }
-      const t = disp.reduce((a, x) => (carga[x] < carga[a] ? x : a), disp[0]);
-      carga[t] += g.ub;
+      const t = disp.reduce((a, x) => (trabajo[x] <= trabajo[a] ? x : a), disp[0]);
+      carga[t] += g.ub; trabajo[t] += peso(g);
       filas.push({ fecha, cd: cdD, pasillo: g.pasillo, turno: t, manual: false });
     }
-    dias.push({ fecha, cd: cdD, turnos: disp, carga, sinTurno });
+    dias.push({ fecha, cd: cdD, turnos: disp, carga, trabajo: Object.fromEntries(Object.entries(trabajo).map(([k, v]) => [k, Math.round(v * 100)])), sinTurno });
   }
   await tx(async (cn) => {
     await cn.query('DELETE FROM inv_turno_pasillo WHERE fecha_op BETWEEN $1 AND $2 AND ($3::text IS NULL OR cd = $3)', [desde, hasta, cdF]);
@@ -291,4 +324,62 @@ export async function turnoPasillo(b, usuario) {
   await q(`INSERT INTO inv_turno_pasillo (fecha_op, cd, pasillo, turno, manual, usuario) VALUES ($1,$2,$3,$4,true,$5)
     ON CONFLICT (fecha_op, cd, pasillo) DO UPDATE SET turno = $4, manual = true, usuario = $5, creado_en = now()`, [fecha, cdP, pasillo, turno, usuario]);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fecha de operación de cada zona-pasillo. Por defecto, `diasAntes` días hábiles antes de la toma de CE (con 2, la operación
+// usa el viernes y el sábado para ir adelante de Control de Existencia). Si un CD no tiene toma de CE el lunes de esa semana,
+// la operación de ese CD parte el día hábil anterior a cada toma. Solo se mueven fechas de operación posteriores a la jornada
+// de hoy; después se reparten de nuevo los turnos de los días afectados.
+// ---------------------------------------------------------------------------------------------
+export async function ajustarFechasOp(usuario = null, extra = null) {
+  const c = await cat();
+  const hoy = fechaOperativa(Date.now(), c);
+  const { diasAntes } = await paramsInv();
+  const { rows } = await q(`SELECT coalesce(cd_op, '${SIN_CD}') AS cd, fecha_ce::text AS ce, fecha_op::text AS op, op_manual IS TRUE AS manual FROM inv_programa
+    WHERE NOT excluida AND fecha_ce >= $1::date - 7 GROUP BY 1, 2, 3, 4`, [hoy]);
+  const dia = (f) => new Date(`${f}T12:00:00`).getDay();
+  const lunesDe = (f) => addDias(f, -((dia(f) + 6) % 7));
+  const conLunes = new Set(rows.filter((r) => dia(r.ce) === 1).map((r) => `${r.cd}|${r.ce}`));
+  const cambios = [];
+  for (const r of rows) {
+    if (r.manual) continue;   // fecha de operación elegida a mano: no se mueve
+    const nueva = fechaOperacion(r.ce, conLunes.has(`${r.cd}|${lunesDe(r.ce)}`) ? diasAntes : Math.min(1, diasAntes));
+    if (nueva !== r.op && r.op > hoy && nueva > hoy) cambios.push({ ...r, nueva });
+  }
+  if (cambios.length) {
+    await q(`UPDATE inv_programa p SET fecha_op = t.nueva FROM unnest($1::text[], $2::date[], $3::date[], $4::date[]) AS t(cd, ce, op, nueva)
+      WHERE NOT p.excluida AND coalesce(p.cd_op, '${SIN_CD}') = t.cd AND p.fecha_ce = t.ce AND p.fecha_op = t.op AND p.op_manual IS NOT TRUE`,
+    [cambios.map((x) => x.cd), cambios.map((x) => x.ce), cambios.map((x) => x.op), cambios.map((x) => x.nueva)]);
+  }
+  const fechas = [...cambios.flatMap((x) => [x.op, x.nueva]), ...(extra ? [extra.desde, extra.hasta] : [])].filter(Boolean).sort();
+  const rep = fechas.length ? await repartirTurnos({ desde: fechas[0], hasta: fechas[fechas.length - 1] }, usuario).catch(() => null) : null;
+  return { movidas: cambios.length, cambios, rep };
+}
+
+/** Cambia solo la fecha de operación (vista Operación): la fecha de CE se mantiene y la operación queda fija (elegida a mano). */
+async function reprogramarOp(b, usuario) {
+  const nueva = soloFecha(b.fecha);
+  if (!nueva) throw bad('Indica la nueva fecha de operación.');
+  if (new Date(`${nueva}T12:00:00`).getDay() === 0) throw bad('La operación no inventaría los domingos: elige otra fecha.');
+  const hoy = fechaOperativa(Date.now(), await cat());
+  if (nueva < hoy) throw bad('La nueva fecha de operación no puede ser anterior a hoy.');
+  const lista = await ids(b);
+  if (!lista.length) throw bad('No hay ubicaciones para reprogramar.');
+  const { rows } = await q('SELECT id, fecha_ce::text AS ce, fecha_op::text AS op FROM inv_programa WHERE id = ANY($1) AND NOT excluida', [lista]);
+  if (!rows.length) throw bad('Las ubicaciones elegidas están quitadas del calendario.');
+  const ceMin = rows.reduce((m, r) => (r.ce < m ? r.ce : m), rows[0].ce);
+  if (nueva > ceMin) throw bad(`La operación tiene que ir antes o el mismo día de la toma de Control de Existencia (${ceMin.split('-').reverse().join('-')}). Para mover la toma de CE, usa la vista Control de Existencia.`);
+  const activos = rows.map((r) => r.id);
+  await tx(async (c) => {
+    await c.query(`INSERT INTO inv_ajuste (cd, ubicacion, fecha_prog, accion, fecha_op_nueva, reprog_orig, op_manual, usuario)
+      SELECT cd, ubicacion, fecha_prog, 'OP', $2, CASE WHEN ajustada THEN NULL ELSE fecha_reprog END, true, $3 FROM inv_programa WHERE id = ANY($1)
+      ON CONFLICT (cd, ubicacion, fecha_prog) DO UPDATE SET fecha_op_nueva = EXCLUDED.fecha_op_nueva, op_manual = true, usuario = EXCLUDED.usuario, creado_en = now()`,
+    [activos, nueva, usuario]);
+    await c.query('UPDATE inv_programa SET fecha_op = $2, op_manual = true, ajustada = true WHERE id = ANY($1)', [activos, nueva]);
+  });
+  // turnos de la fecha de operación anterior y de la nueva
+  const fechas = [...rows.map((r) => r.op), nueva].sort();
+  await ajustarFechasOp(usuario, { desde: fechas[0] < hoy ? hoy : fechas[0], hasta: fechas[fechas.length - 1] });
+  return { ubicaciones: activos.length, fecha_ce: ceMin, fecha_op: nueva, soloOp: true };
 }

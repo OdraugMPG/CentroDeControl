@@ -45,6 +45,13 @@ export async function cargaInicio(fecha) {
   return rows[0] || null;
 }
 
+/** Base de inicio vigente en una jornada: la de ese día o, si no hay, la última anterior. Sin fecha válida = la última cargada. */
+export async function cargaHasta(fecha) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha || ''))) return ultimaCargaInicio();
+  const { rows } = await q("SELECT * FROM cargas WHERE tipo = 'INICIO' AND fecha <= $1 ORDER BY fecha DESC, id DESC LIMIT 1", [fecha]);
+  return rows[0] || null;
+}
+
 export async function ultimaCargaInicio() {
   const { rows } = await q("SELECT * FROM cargas WHERE tipo = 'INICIO' ORDER BY fecha DESC, id DESC LIMIT 1");
   return rows[0] || null;

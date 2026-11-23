@@ -13,6 +13,8 @@ import { importarRecepcion } from '../import/recepcion.js';
 import { importarAlmacenamiento } from '../import/almacenamiento.js';
 import { importarOlas } from '../import/olas.js';
 import { importarAlmacenado } from '../import/almacenado.js';
+import { importarAgenda } from '../import/agenda.js';
+import { agenda, variacionAgenda, cumplimientoAgenda, versionesAgenda } from '../services/agenda.js';
 import { analisisAlmacenado } from '../services/almacenado.js';
 import { analisisPendiente } from '../services/pendiente.js';
 import { dashboardGerencial } from '../services/dashboardGerencial.js';
@@ -110,7 +112,13 @@ r.get('/cierres/pareto', ah(async (req, res) => {
 }));
 
 // ---------- Cargas de extracciones ----------
-const IMPORT = { pedidos: importarPedidos, recepcion: importarRecepcion, almacenamiento: importarAlmacenamiento, olas: importarOlas, almacenado: importarAlmacenado };
+const IMPORT = { pedidos: importarPedidos, recepcion: importarRecepcion, almacenamiento: importarAlmacenamiento, olas: importarOlas, almacenado: importarAlmacenado, agenda: importarAgenda };
+
+// ---------- Agendamiento de recepción (cada carga es una versión) ----------
+r.get('/agenda', ah(async (req, res) => { res.json(await agenda(req.query)); }));
+r.get('/agenda/versiones', ah(async (req, res) => { res.json(await versionesAgenda()); }));
+r.get('/agenda/variacion', ah(async (req, res) => { res.json(await variacionAgenda(req.query)); }));
+r.get('/agenda/cumplimiento', ah(async (req, res) => { res.json(await cumplimientoAgenda(req.query)); }));
 r.get('/cargas', ah(async (req, res) => {
   const { rows } = await q('SELECT * FROM cargas ORDER BY id DESC LIMIT 60');
   res.json(rows);

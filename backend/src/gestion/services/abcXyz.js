@@ -1,13 +1,13 @@
 import { q, tx } from '../db.js';
 import { leerParametros } from './parametros.js';
-import { filasDeCarga, ultimaCargaInicio } from './stock.js';
+import { filasDeCarga, cargaHasta } from './stock.js';
 import { leerHistorico, mesesHasta, clasificar, resumir, curvaPareto, TODOS } from '../engine/abcXyz.js';
-import { cmp } from '../engine/util.js';
+import { cmp, txt } from '../engine/util.js';
 
 const cache = new Map();
 let versionHist = 0;
 
-const umbrales = (p) => ({ a: p.abcA, b: p.abcB, x: p.xyzX, y: p.xyzY, r: p.xyzRotX });
+const umbrales = (p) => ({ a: p.abcA, b: p.abcB, x: p.xyzX, y: p.xyzY, r: p.xyzRotX, sx: p.xyzSemX, sy: p.xyzSemY });
 
 async function infoHistoria() {
   const { rows } = await q("SELECT min(mes) AS desde, max(mes) AS hasta, count(DISTINCT mes)::int AS meses, count(DISTINCT sku)::int AS skus, bool_or(cd = '') AS sin_cd FROM ventas_hist");
@@ -29,37 +29,92 @@ async function historia(n) {
   return { info, meses, hist, total };
 }
 
-/** Clasificación por CD y consolidada (TODOS), con caché por carga, criterio, método y umbrales. */
-async function calcular(criterio, metodoPedido) {
-  const carga = await ultimaCargaInicio();
-  if (!carga) throw Object.assign(new Error('Carga primero una Base de stock en Asignación del día.'), { status: 400 });
+/** Criterio de la clase ABC: unidades, valor (unidades x costo) o líneas de picking (frecuencia). */
+const normCriterio = (c) => (c === 'valor' || c === 'lineas' ? c : 'unidades');
+// SKU como lo guarda el picking por CD (sin ".0" ni ceros a la izquierda)
+const skuKey = (s) => txt(s).replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+const DIAS_DEMANDA = 60;   // igual que la VENTAS de la Base: 2 meses
+const masDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const entreDias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+
+/** Período del picking por CD para una Base: hasta 60 días antes del día de la Base (no cuentan el picking de ese día ni las fechas futuras). */
+async function periodoPicking(carga) {
+  const base = String(carga.fecha).slice(0, 10);
+  const { rows: [r] } = await q('SELECT min(fecha)::text AS min, max(fecha)::text AS hasta, count(*)::int AS n FROM venta_cd WHERE fecha < $1', [base]);
+  if (!r?.hasta) return null;
+  const ini = masDias(r.hasta, -(DIAS_DEMANDA - 1));
+  const desde = r.min > ini ? r.min : ini;
+  const dias = entreDias(desde, r.hasta) + 1;
+  return { base, desde, hasta: r.hasta, dias, escala: DIAS_DEMANDA / dias, semanas: Math.max(1, Math.floor(dias / 7)), atraso: entreDias(r.hasta, base) - 1, version: `${r.hasta}|${r.n}` };
+}
+
+/** Tipo de picking: 'TAREA', 'ETIQUETA' o null (todos). */
+const normTipo = (t) => (['TAREA', 'ETIQUETA'].includes(String(t || '').toUpperCase()) ? String(t).toUpperCase() : null);
+
+/** Demanda del picking por CD en el período (solo los CD de la Base: VE y otros quedan fuera), total por SKU y por semana.
+ *  Con un tipo de picking, solo ese tipo; `presentes` son los SKU con picking de cualquier tipo (los demás usan la Base). */
+async function demandaPicking(per, cds, tipo = null) {
+  const [{ rows }, { rows: sem }] = await Promise.all([
+    q('SELECT cd, sku, tipo, sum(unidades)::float AS u, sum(lineas)::float AS l FROM venta_cd WHERE fecha BETWEEN $1 AND $2 AND cd = ANY($3) GROUP BY 1, 2, 3', [per.desde, per.hasta, cds]),
+    q(`SELECT cd, sku, (($2::date - fecha) / 7)::int AS b, sum(unidades)::float AS u FROM venta_cd
+       WHERE fecha > $2::date - $1::int * 7 AND fecha <= $2 AND cd = ANY($3) AND ($4::text IS NULL OR tipo = $4) GROUP BY 1, 2, 3`, [per.semanas, per.hasta, cds, tipo]),
+  ]);
+  const porCd = new Map(), total = new Map(), semM = new Map(), presentes = new Set();
+  for (const r of rows) {
+    presentes.add(r.sku);
+    if (tipo && r.tipo !== tipo) continue;
+    const c = porCd.get(r.cd + '|' + r.sku) || { u: 0, l: 0 };
+    c.u += r.u; c.l += r.l;
+    porCd.set(r.cd + '|' + r.sku, c);
+    const t = total.get(r.sku) || { u: 0, l: 0 };
+    t.u += r.u; t.l += r.l;
+    total.set(r.sku, t);
+  }
+  const add = (k, b, u) => { let a = semM.get(k); if (!a) { a = new Array(per.semanas).fill(0); semM.set(k, a); } a[per.semanas - 1 - b] += u; };
+  for (const r of sem) { add(r.cd + '|' + r.sku, r.b, r.u); add(TODOS + '|' + r.sku, r.b, r.u); }
+  return { ...per, porCd, total, sem: semM, presentes, fallback: !tipo, key: skuKey };
+}
+
+/** Clasificación por CD y consolidada (TODOS), con caché por carga, criterio, método, umbrales y fuente de la demanda.
+ *  Fuente 'picking' (por defecto): el picking por CD de los últimos 60 días; si no hay picking cargado, la VENTAS de la Base. */
+async function calcular(criterio, metodoPedido, fecha, fuentePedida = 'picking', tipoPedido = null) {
+  const carga = await cargaHasta(fecha);
+  if (!carga) throw Object.assign(new Error(fecha ? `No hay una Base de stock cargada hasta el ${String(fecha).split('-').reverse().join('-')}.` : 'Carga primero una Base de stock en Asignación del día.'), { status: 400 });
   const p = await leerParametros();
   const u = umbrales(p);
   const n = Math.max(3, Math.round(p.xyzMeses) || 6);
   const h = await historia(n);
-  // sin historia cargada, XYZ siempre por rotación
-  const metodo = metodoPedido === 'historia' && h.info ? 'historia' : 'rotacion';
-  const key = [carga.id, criterio, metodo, JSON.stringify(u), n, versionHist].join('|');
+  const per = await periodoPicking(carga);
+  const fuente = fuentePedida === 'base' || !per ? 'base' : 'picking';
+  const tipo = fuente === 'picking' ? normTipo(tipoPedido) : null;
+  // sin historia cargada, XYZ por rotación; la variabilidad semanal sale del picking
+  const metodo = metodoPedido === 'historia' && h.info ? 'historia' : metodoPedido === 'semanal' && fuente === 'picking' ? 'semanal' : 'rotacion';
+  const key = [carga.id, criterio, metodo, JSON.stringify(u), n, versionHist, fuente, fuente === 'picking' ? per.version : '', tipo || ''].join('|');
   if (!cache.has(key)) {
     const filasBase = await filasDeCarga(carga.id);
-    const opt = { criterio, metodo, meses: h.meses, u };
+    const demanda = fuente === 'picking' ? await demandaPicking(per, [...new Set(filasBase.map((r) => r.cd).filter(Boolean))], tipo) : null;
+    const opt = { criterio, metodo, meses: h.meses, u, demanda };
     const filas = [...clasificar(filasBase, { ...opt, hist: h.total, consolidado: true }), ...clasificar(filasBase, { ...opt, hist: h.hist })];
     const grupos = new Map();
     for (const x of filas) { if (!grupos.has(x.cd)) grupos.set(x.cd, []); grupos.get(x.cd).push(x); }
-    cache.clear();
+    const todos = grupos.get(TODOS) || [];
+    // hasta 3 clasificaciones (la Base vigente y las de jornadas anteriores que se estén consultando)
+    if (cache.size >= 3) cache.delete(cache.keys().next().value);
     cache.set(key, {
-      carga, metodo, grupos, historia: h.info ? { ...h.info, ventana: h.meses } : null, umbrales: u,
-      hayVentas: filasBase.some((r) => r.ventas !== null && r.ventas !== undefined),
+      carga, metodo, grupos, historia: h.info ? { ...h.info, ventana: h.meses } : null, umbrales: u, fuente, tipoPicking: tipo,
+      demanda: demanda && { desde: per.desde, hasta: per.hasta, dias: per.dias, escala: per.escala, semanas: per.semanas, atraso: per.atraso,
+        skusPicking: todos.filter((x) => x.fuente === 'picking').length, skusBase: todos.filter((x) => x.fuente === 'base' && x.ventas > 0).length },
+      hayVentas: fuente === 'picking' || filasBase.some((r) => r.ventas !== null && r.ventas !== undefined),
       hayCosto: filasBase.some((r) => r.costo > 0),
     });
   }
-  return cache.get(key);
+  return { ...cache.get(key), picking: per };
 }
 
-/** Clasificación vigente para otros módulos: el criterio y método de la última guardada, o unidades + rotación. */
-export async function clasificacionActual() {
-  const { rows } = await q('SELECT criterio, xyz_metodo FROM abc_xyz LIMIT 1');
-  return calcular(rows[0]?.criterio === 'valor' ? 'valor' : 'unidades', rows[0]?.xyz_metodo || 'rotacion');
+/** Clasificación vigente para otros módulos: el criterio, método y fuente de la última guardada, o unidades + rotación con el picking. */
+export async function clasificacionActual(fecha) {
+  const { rows } = await q('SELECT criterio, xyz_metodo, fuente, tipo_picking FROM abc_xyz LIMIT 1');
+  return calcular(normCriterio(rows[0]?.criterio), rows[0]?.xyz_metodo || 'rotacion', fecha, rows[0]?.fuente || 'picking', rows[0]?.tipo_picking);
 }
 
 /** Resumen por departamento: SKU, unidades, venta, clases ABC y celdas ABC-XYZ de cada depto (la clase es la del ámbito). */
@@ -79,26 +134,48 @@ function porDepto(filas) {
 }
 
 /** Clasificación de un CD (o TODOS), con matriz, curva de Pareto, apertura por CD, resumen por depto y detalle filtrable por depto y celda. */
-export async function abcXyz({ cd, criterio = 'unidades', metodo, celda, depto, limite = 1000 }) {
-  const d = await calcular(criterio === 'valor' ? 'valor' : 'unidades', metodo);
+export async function abcXyz({ cd, criterio = 'unidades', metodo, celda, depto, sku, fuente, tipo, limite = 1000 }) {
+  criterio = normCriterio(criterio);
+  const d = await calcular(criterio, metodo, undefined, fuente, tipo);
   const cds = [...d.grupos.keys()].filter((c) => c !== TODOS).sort(cmp);
   const cdSel = d.grupos.has(cd) ? cd : TODOS;
   const todoCd = d.grupos.get(cdSel);
-  // el depto filtra lo que se muestra; la clase de cada SKU sigue siendo la del ámbito completo
-  const delCd = depto ? todoCd.filter((x) => x.depto === depto) : todoCd;
+  // filtro por SKU (código exacto o, si no hay, parte del código o de la descripción): se aplica a todos los reportes.
+  // La clase de cada SKU sigue siendo la del ámbito completo.
+  const buscar = String(sku || '').trim().toUpperCase();
+  let delSku = todoCd;
+  if (buscar) {
+    const exacto = todoCd.filter((x) => String(x.sku).toUpperCase() === buscar);
+    delSku = exacto.length ? exacto : todoCd.filter((x) => String(x.sku).toUpperCase().includes(buscar) || String(x.desc || '').toUpperCase().includes(buscar));
+  }
+  // el depto filtra lo que se muestra
+  const delCd = depto ? delSku.filter((x) => x.depto === depto) : delSku;
   const sel = celda ? delCd.filter((x) => x.matriz === celda) : delCd;
-  const { rows: g } = await q('SELECT count(*)::int AS n, max(actualizado_en) AS en, max(criterio) AS criterio, max(xyz_metodo) AS metodo FROM abc_xyz');
+  // con un solo SKU encontrado, su clase en la vista consolidada y en cada CD donde aparece
+  let skuCds = null;
+  if (buscar && delCd.length === 1) {
+    const s = String(delCd[0].sku);
+    skuCds = [TODOS, ...cds].map((c) => {
+      const x = (d.grupos.get(c) || []).find((r) => String(r.sku) === s);
+      return x && { cd: c, abc: x.abc, xyz: x.xyz, matriz: x.matriz, ventas: x.ventas, lineas: x.lineas, fuente: x.fuente, metrica: x.metrica, stock: x.stock, rot: x.rot, posicion: x.posicion, pctAcum: x.pctAcum, promMes: x.promMes, cv: x.cv };
+    }).filter(Boolean);
+  }
+  // lista del selector de depto: siempre todos los deptos del ámbito
+  const cuenta = new Map();
+  for (const x of todoCd) cuenta.set(x.depto, (cuenta.get(x.depto) || 0) + 1);
+  const { rows: g } = await q('SELECT count(*)::int AS n, max(actualizado_en) AS en, max(criterio) AS criterio, max(xyz_metodo) AS metodo, max(fuente) AS fuente FROM abc_xyz');
   return {
-    carga: d.carga, cds, cd: cdSel, criterio, metodo: d.metodo, historia: d.historia, umbrales: d.umbrales, hayVentas: d.hayVentas, hayCosto: d.hayCosto,
-    depto: depto || '', deptos: porDepto(todoCd),
+    carga: d.carga, cds, cd: cdSel, criterio, metodo: d.metodo, fuente: d.fuente, tipoPicking: d.tipoPicking, demanda: d.demanda, picking: d.picking, historia: d.historia, umbrales: d.umbrales, hayVentas: d.hayVentas, hayCosto: d.hayCosto,
+    depto: depto || '', deptos: porDepto(delSku), listaDeptos: [...cuenta].map(([depto, skus]) => ({ depto, skus })), sku: buscar, skuCds, skusBusqueda: delCd.length,
     resumen: resumir(delCd), pareto: curvaPareto(delCd), sinVenta: delCd.filter((x) => !(x.ventas > 0)).length,
     filas: sel.length, detalle: sel.slice(0, limite).map(({ stockCd, stockPiso, ...x }) => x), guardado: g[0].n ? g[0] : null,
   };
 }
 
 /** Guarda la clasificación de todos los CD y la consolidada (cd = 'TODOS'), reemplazando la anterior. */
-export async function guardarAbcXyz(criterio = 'unidades', metodo) {
-  const d = await calcular(criterio === 'valor' ? 'valor' : 'unidades', metodo);
+export async function guardarAbcXyz(criterio = 'unidades', metodo, fuente, tipo) {
+  criterio = normCriterio(criterio);
+  const d = await calcular(criterio, metodo, undefined, fuente, tipo);
   const filas = [...d.grupos.values()].flat();
   const cols = ['cd', 'sku', 'abc', 'xyz', 'matriz', 'metrica', 'pct_acum', 'cv', 'rotacion'];
   const tipos = ['text', 'text', 'text', 'text', 'text', 'numeric', 'numeric', 'numeric', 'numeric'];
@@ -109,11 +186,11 @@ export async function guardarAbcXyz(criterio = 'unidades', metodo) {
       const lote = filas.slice(i, i + 5000);
       const arrays = [lote.map((x) => x.cd), lote.map((x) => x.sku), lote.map((x) => x.abc), lote.map((x) => x.xyz), lote.map((x) => x.matriz),
         lote.map((x) => x.metrica), lote.map((x) => Math.round(x.pctAcum * 100) / 100), lote.map((x) => x.cv), lote.map((x) => x.rot)];
-      await c.query(`INSERT INTO abc_xyz (${cols.join(',')}, criterio, xyz_metodo, carga_id) SELECT *, $${n + 1}::text, $${n + 2}::text, $${n + 3}::int FROM unnest(${tipos.map((t, j) => `$${j + 1}::${t}[]`).join(',')})`,
-        [...arrays, criterio, d.metodo, d.carga.id]);
+      await c.query(`INSERT INTO abc_xyz (${cols.join(',')}, criterio, xyz_metodo, carga_id, fuente, tipo_picking) SELECT *, $${n + 1}::text, $${n + 2}::text, $${n + 3}::int, $${n + 4}::text, $${n + 5}::text FROM unnest(${tipos.map((t, j) => `$${j + 1}::${t}[]`).join(',')})`,
+        [...arrays, criterio, d.metodo, d.carga.id, d.fuente, d.tipoPicking]);
     }
   });
-  return { skus: d.grupos.get(TODOS).length, cds: d.grupos.size - 1, metodo: d.metodo };
+  return { skus: d.grupos.get(TODOS).length, cds: d.grupos.size - 1, metodo: d.metodo, fuente: d.fuente, tipoPicking: d.tipoPicking };
 }
 
 /** Carga (o completa) la historia de ventas mensuales: un mes ya cargado para el mismo CD y SKU se reemplaza. */

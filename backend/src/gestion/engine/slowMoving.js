@@ -33,7 +33,7 @@ export function detalleSlowMoving(filas, { corte, tramos }) {
       idx.set(k, x); det.push(x);
     }
     x.uni += r.qty;
-    x.filas.push({ ubic: r.ubic, qty: r.qty, piso: r.piso, zp: r.zp });
+
     if (!vistos.has('L|' + r.cd + '|' + r.ubic + '|' + r.sku)) { vistos.add('L|' + r.cd + '|' + r.ubic + '|' + r.sku); locN.set(r.cd + '|' + r.ubic, (locN.get(r.cd + '|' + r.ubic) || 0) + 1); }
     if (!x.ubic.includes(r.ubic)) x.ubic.push(r.ubic);
     x.pisos.add(r.piso); x.zonas.add(r.zp);
@@ -41,6 +41,8 @@ export function detalleSlowMoving(filas, { corte, tramos }) {
     if (r.falm) d = corteN - diaNum(r.falm);
     else if (r.dias !== null && r.dias !== undefined) d = r.dias;
     if (d !== null && d >= 0 && (x.dias === null || d < x.dias)) x.dias = d;
+    // antigüedad de cada ubicación: días desde su último almacenamiento (tiempo de ocupación)
+    x.filas.push({ ubic: r.ubic, qty: r.qty, piso: r.piso, zp: r.zp, dias: d !== null && d >= 0 ? d : null });
     if (r.ventas !== null && r.ventas !== undefined) { hayVentas = true; if (r.ventas > x.ventas) x.ventas = r.ventas; }
     if (r.costo !== null && r.costo !== undefined) { hayCosto = true; x.valor += r.costo * r.qty; }
   }

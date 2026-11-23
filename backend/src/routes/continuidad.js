@@ -12,7 +12,8 @@ import { dashboardInventario } from '../services/inventarioDashboard.js';
 import { validacionToma } from '../services/inventarioValidacion.js';
 import { comparacionCe, precisionProgramacion } from '../services/inventarioComparacion.js';
 import { movimientosSku, historiaSku } from '../services/movimientosSku.js';
-import { calendario, ubicacionesGrupo, reprogramar, quitar, restaurar, pasillosAsignables, asignarPasillos, repartirTurnos, turnoPasillo } from '../services/inventarioCalendario.js';
+import { previaPdf, aplicarPdf, cargasPdf, deshacerPdf } from '../services/inventarioPdf.js';
+import { calendario, ubicacionesGrupo, reprogramar, quitar, restaurar, pasillosAsignables, asignarPasillos, repartirTurnos, turnoPasillo, ajustarFechasOp } from '../services/inventarioCalendario.js';
 import { ah, bad, fecha, turno, texto, usuarioDe } from './util.js';
 
 const r = Router();
@@ -233,7 +234,10 @@ r.get('/inventario', ah(async (req, res) => {
 // Programación de Control de Existencia y resultado de la toma (se reconoce solo cuál archivo es)
 r.post('/inventario/importar', upload.single('archivo'), ah(async (req, res) => {
   if (!req.file) throw bad('Adjunta el archivo.');
-  res.status(201).json(await importarInventario(await leerLibro(req.file.buffer, req.file.originalname), req.file.originalname, { todo: req.body?.reemplazar === 'todo' }));
+  const out = await importarInventario(await leerLibro(req.file.buffer, req.file.originalname), req.file.originalname, { todo: req.body?.reemplazar === 'todo' });
+  // programación de CE: fecha de operación según la semana de cada CD y turnos por carga de trabajo
+  if (out?.tipo === 'programa') out.fechasOp = (await ajustarFechasOp(usuarioDe(req)).catch(() => null))?.movidas ?? null;
+  res.status(201).json(out);
 }));
 r.get('/inventario/analisis', ah(async (req, res) => { res.json(await analisisInventario(req.query)); }));
 // dashboard: SKU y unidades, ERI / ERU histórico por CD, resultado neto y absoluto, top de SKU y matriz ABC / XYZ
@@ -256,6 +260,14 @@ r.post('/inventario/reprogramar', ah(async (req, res) => { res.json(await reprog
 r.post('/inventario/quitar', ah(async (req, res) => { res.json(await quitar(req.body || {}, usuarioDe(req))); }));
 r.post('/inventario/restaurar', ah(async (req, res) => { res.json(await restaurar(req.body || {})); }));
 r.get('/inventario/calendario/pasillos', ah(async (req, res) => { res.json(await pasillosAsignables(req.query)); }));
+// Programación semanal de CE en PDF: primero la vista previa (no guarda nada) y luego se aplica lo confirmado
+r.post('/inventario/calendario/pdf', upload.single('archivo'), ah(async (req, res) => {
+  if (!req.file) throw bad('Adjunta el PDF de la programación de Control de Existencia.');
+  res.json(await previaPdf(req.file.buffer, req.file.originalname, fechaOperativa(Date.now(), await cat())));
+}));
+r.post('/inventario/calendario/pdf/aplicar', ah(async (req, res) => { res.json(await aplicarPdf(req.body || {}, usuarioDe(req))); }));
+r.get('/inventario/calendario/pdf/cargas', ah(async (req, res) => { res.json(await cargasPdf()); }));
+r.post('/inventario/calendario/pdf/deshacer', ah(async (req, res) => { res.json(await deshacerPdf(req.body || {}, usuarioDe(req))); }));
 r.post('/inventario/asignar-pasillos', ah(async (req, res) => { res.json(await asignarPasillos(req.body || {}, usuarioDe(req))); }));
 r.post('/inventario/repartir-turnos', ah(async (req, res) => { res.json(await repartirTurnos(req.body || {}, usuarioDe(req))); }));
 r.post('/inventario/turno-pasillo', ah(async (req, res) => { res.json(await turnoPasillo(req.body || {}, usuarioDe(req))); }));

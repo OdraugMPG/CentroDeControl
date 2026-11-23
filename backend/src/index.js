@@ -1,5 +1,8 @@
 import './env.js';
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pool } from './db.js';
 import { aplicarRotacion } from './services/personal.js';
 import { seed } from './seed.js';
@@ -48,6 +51,14 @@ app.use('/api/continuidad', continuidad);
 app.use('/api/config', config);
 app.use('/api/olas', olas);
 app.use('/api/gestion', gestion);
+// Modo publicado (SERVIR_WEB=1): este mismo proceso entrega la web compilada (frontend/dist),
+// así los usuarios de la red entran a http://<IP de este equipo>:<puerto> sin otro servidor
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../frontend/dist');
+const servirWeb = process.env.SERVIR_WEB === '1' && fs.existsSync(path.join(WEB, 'index.html'));
+if (servirWeb) {
+  app.use(express.static(WEB, { index: false, maxAge: '7d', setHeaders: (res, f) => { if (f.endsWith('.html')) res.set('Cache-Control', 'no-cache'); } }));
+  app.get(/^\/(?!api(\/|$)).*/, (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(WEB, 'index.html')); });
+}
 app.use((req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
 
 // eslint-disable-next-line no-unused-vars
@@ -58,13 +69,31 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: status >= 500 ? 'Error interno del servidor' : msg });
 });
 
-const port = +process.env.PORT || 3000;
+// PUERTO_WEB manda sobre PORT (el .env fija PORT para desarrollo)
+const port = +process.env.PUERTO_WEB || +process.env.PORT || 3000;
+
+// Las tareas periódicas corren en un solo proceso aunque haya dos instancias sobre la misma base
+// (desarrollo y publicada): la que toma el candado de PostgreSQL es la que las ejecuta
+let lider = null;
+async function soyLider() {
+  if (lider) return true;
+  const c = await pool.connect();
+  try {
+    const { rows } = await c.query('SELECT pg_try_advisory_lock(7310421) AS ok');
+    if (rows[0].ok) { lider = c; c.on('error', () => { lider = null; }); return true; }
+  } catch { /* se reintenta en el siguiente ciclo */ }
+  c.release();
+  return false;
+}
 seed()   // aplica migraciones pendientes y catálogos base
   .then(() => {
-    app.listen(port, () => console.log(`API del centro de control en http://localhost:${port}/api (zona ${process.env.TZ}, CORS: ${origenes.join(', ')})`));
+    app.listen(port, () => console.log(servirWeb
+      ? `Centro de control publicado en http://localhost:${port} (y en la red: http://<IP de este equipo>:${port}, zona ${process.env.TZ})`
+      : `API del centro de control en http://localhost:${port}/api (zona ${process.env.TZ}, CORS: ${origenes.join(', ')})`));
     // Traspaso automático de tareas pendientes cada 5 minutos
     // y rotación semanal de turnos del personal (supervisores Paris y empresas externas)
-    const tick = () => {
+    const tick = async () => {
+      if (!(await soyLider().catch(() => false))) return;
       autoTraspaso().catch(e => console.error('Traspaso automático:', e.message));
       aplicarRotacion().catch(e => console.error('Rotación de turnos:', e.message));
     };

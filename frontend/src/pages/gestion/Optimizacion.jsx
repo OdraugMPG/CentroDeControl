@@ -46,14 +46,14 @@ const TONO_ESTADO = { 'Consolidar': '', 'Consolidar fuera de OSR': 'm-1', 'Sin s
 const TIPOS_PICK = [['', 'Todos'], ['TAREA', 'Tarea'], ['ETIQUETA', 'Etiqueta'], ['MIXTO', 'Tarea y etiqueta'], ['SIN', 'Sin picking']];
 
 /** SKU repartidos en varios CD: simulación para dejarlos en un solo CD, con stock de seguridad fuera de OSR, o de una ruta Desde → Hasta. */
-function ConsolidacionCds() {
+function ConsolidacionCds({ fecha }) {
   const [f, setF] = useState({ criterio: 'unidades', diasSS: 7, estado: '', abc: '', desde: '', hasta: '', soloEnDestino: true, tipo: '', cdEtiqueta: null, mixtoPct: '', depto: '', orden: '', dir: 'desc', top: '' });
   const [vista, setVista] = useState('sku');
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   // la ruta se simula solo con los dos CD elegidos; mientras falte uno, sigue la consolidación general
   const enRuta = !!(f.desde && f.hasta && f.desde !== f.hasta);
-  const cuerpo = { ...f, desde: enRuta ? f.desde : '', hasta: enRuta ? f.hasta : '', mixtoPct: f.mixtoPct === '' ? '' : Number(f.mixtoPct) / 100 };
+  const cuerpo = { ...f, fecha, desde: enRuta ? f.desde : '', hasta: enRuta ? f.hasta : '', mixtoPct: f.mixtoPct === '' ? '' : Number(f.mixtoPct) / 100 };
   React.useEffect(() => {
     setCargando(true);
     const t = setTimeout(() => api.post('/api/optimizacion/consolidacion/simular', cuerpo).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 250);
@@ -67,7 +67,7 @@ function ConsolidacionCds() {
   const ruta = r?.ruta;
   const buf = r?.buffer?.join(' / ') || '';
   const cdEtq = f.cdEtiqueta ?? r?.cdEtq ?? '';
-  const excel = urlApi('/api/optimizacion/consolidacion/excel' + qs({ criterio: f.criterio, diasSS: f.diasSS, desde: cuerpo.desde, hasta: cuerpo.hasta, soloEnDestino: f.soloEnDestino,
+  const excel = urlApi('/api/optimizacion/consolidacion/excel' + qs({ fecha, criterio: f.criterio, diasSS: f.diasSS, desde: cuerpo.desde, hasta: cuerpo.hasta, soloEnDestino: f.soloEnDestino,
     tipo: f.tipo, cdEtiqueta: f.cdEtiqueta === null ? '' : f.cdEtiqueta || '-', mixtoPct: cuerpo.mixtoPct }));
   return (
     <div className="sec">
@@ -323,15 +323,15 @@ function TablaDeptos({ r, osr, buf, top, onDepto }) {
 const TONO_INT = { 'Queda en 1 ubicación': 'm-0', 'Consolidación parcial': 'm-2', 'No consolidable': 'm-4' };
 
 /** SKU repartidos en varias ubicaciones de un mismo CD: simulación con el mismo motor de la asignación diaria. */
-function ConsolidacionInterna() {
+function ConsolidacionInterna({ fecha }) {
   const [f, setF] = useState({ cd: '', piso: '', estado: '', abc: '' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   React.useEffect(() => {
     setCargando(true);
-    const t = setTimeout(() => api.post('/api/optimizacion/interna/simular', f).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 250);
+    const t = setTimeout(() => api.post('/api/optimizacion/interna/simular', { ...f, fecha }).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 250);
     return () => clearTimeout(t);
-  }, [JSON.stringify(f)]);
+  }, [JSON.stringify(f), fecha]);
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const alt = (k, v) => set(k)(f[k] === v ? '' : v);
   const ambito = r ? `${r.cd}${r.piso ? ' · ' + r.piso : ''}` : '';
@@ -339,7 +339,7 @@ function ConsolidacionInterna() {
     <div className="sec">
       <div className="row spread" style={{ marginBottom: 6 }}>
         <h2 style={{ margin: 0 }}>Consolidación de SKU dentro del CD{r ? ` · ${ambito}` : ''}</h2>
-        <a className="btn primary" href={urlApi('/api/optimizacion/interna/excel' + qs({ cd: r?.cd || f.cd, piso: f.piso }))}>Exportar a Excel</a>
+        <a className="btn primary" href={urlApi('/api/optimizacion/interna/excel' + qs({ fecha, cd: r?.cd || f.cd, piso: f.piso }))}>Exportar a Excel</a>
       </div>
       <p className="note" style={{ marginTop: -2 }}>SKU con stock en 2 o más ubicaciones del mismo CD y simulación para juntarlos, con la misma regla de la asignación diaria: se mueve una ubicación completa que guarda un solo SKU a otra ubicación del mismo SKU, en la misma zona y con espacio (capacidad de referencia = la ubicación con más unidades). Cada movimiento libera una ubicación. Las ubicaciones reservadas{r ? ` (${fmt(r.reservadas)})` : ''} no se consideran. El Excel trae todos los SKU, los movimientos por ubicación y el balance por piso.</p>
       <div className="row cons-ctrl" style={{ margin: '10px 0 14px', alignItems: 'flex-end' }}>
@@ -418,8 +418,8 @@ function ConsolidacionInterna() {
   );
 }
 
-export default function Optimizacion({ irA }) {
-  const [d, err, rec] = useCarga(() => api.get('/api/optimizacion'), []);
+export default function Optimizacion({ irA, fecha }) {
+  const [d, err, rec] = useCarga(() => api.get('/api/optimizacion' + qs({ fecha })), [fecha]);
   const [ver, setVer] = useState('traer');
   if (err) return <><div className="top"><h1>Optimización ABC</h1></div><div className="alert warn">{err}</div></>;
   if (!d) return <p className="muted">Cruzando la clasificación ABC/XYZ con la Base…</p>;
@@ -445,7 +445,7 @@ export default function Optimizacion({ irA }) {
       <div className="top">
         <div>
           <h1>Optimización con ABC / XYZ</h1>
-          <div className="sub">Base del {fFecha(d.carga.fecha)} · clasificación consolidada por SKU (XYZ por {d.metodo === 'historia' ? 'variabilidad mensual' : 'rotación'}). Cruza la clase de cada SKU con dónde está almacenado para priorizar las tareas del día.</div>
+          <div className="sub">{(d.fechaPedida || '') !== (fecha || '') ? <b>Cargando la Base del {fFecha(fecha)}… · </b> : null}Base del {fFecha(String(d.carga.fecha).slice(0, 10))}{fecha && String(d.carga.fecha).slice(0, 10) !== fecha && (d.fechaPedida || '') === fecha ? ` (no hay Base del ${fFecha(fecha)}: se usa la última anterior)` : ''} · clasificación consolidada por SKU (XYZ por {d.metodo === 'historia' ? 'variabilidad mensual' : 'rotación'}). Cruza la clase de cada SKU con dónde está almacenado para priorizar las tareas del día.</div>
         </div>
         <button className="btn" onClick={() => irA('abc')}>Ver matriz ABC / XYZ</button>
       </div>
@@ -495,7 +495,7 @@ export default function Optimizacion({ irA }) {
           <>
             <div className="row spread" style={{ margin: '10px 0' }}>
               <p className="note" style={{ margin: 0 }}>Ordenados por venta. Cada ubicación de origen genera una tarea "Reubicación ABC" con destino {pri}, en el turno de slow moving del CD de origen.</p>
-              <Generar etiqueta={`Generar reubicaciones a ${pri}`} total={R.traer.skus} onGenerar={(n) => generar('traer', n)} />
+              {d.vigente ? <Generar etiqueta={`Generar reubicaciones a ${pri}`} total={R.traer.skus} onGenerar={(n) => generar('traer', n)} /> : <span className="note">Las tareas se generan solo con la Base vigente.</span>}
             </div>
             <div className="tbl" style={{ maxHeight: 380 }}>
               <table>
@@ -511,7 +511,7 @@ export default function Optimizacion({ irA }) {
           <>
             <div className="row spread" style={{ margin: '10px 0' }}>
               <p className="note" style={{ margin: 0 }}>Ordenados por ubicaciones que liberan. Cada ubicación genera una tarea de slow moving hacia la zona de slow moving.</p>
-              <Generar etiqueta={`Generar extracción CZ de ${pri}`} total={R.liberar.skus} onGenerar={(n) => generar('liberar', n)} />
+              {d.vigente ? <Generar etiqueta={`Generar extracción CZ de ${pri}`} total={R.liberar.skus} onGenerar={(n) => generar('liberar', n)} /> : <span className="note">Las tareas se generan solo con la Base vigente.</span>}
             </div>
             <div className="tbl" style={{ maxHeight: 380 }}>
               <table>
@@ -530,10 +530,10 @@ export default function Optimizacion({ irA }) {
         </div>
       </div>
 
-      <ConsolidacionCds />
-      <DispersionCds />
+      <ConsolidacionCds fecha={fecha} />
+      <DispersionCds fecha={fecha} />
 
-      <ConsolidacionInterna />
+      <ConsolidacionInterna fecha={fecha} />
 
       <div className="viz-row">
         <div className="sec">

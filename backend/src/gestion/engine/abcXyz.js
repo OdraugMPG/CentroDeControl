@@ -1,6 +1,7 @@
 // Clasificación ABC / XYZ por CD.
-// ABC: Pareto sobre la columna VENTAS de la Base (venta de los últimos 2 meses), en unidades o en valor (ventas x costo).
-// XYZ: coeficiente de variación de la venta mensual, con la historia cargada aparte (meses sin venta cuentan como 0).
+// Demanda: el picking por CD (Participación por CD) de los últimos 60 días, o la columna VENTAS de la Base (venta de 2 meses
+// del SKU, la misma en todos los CD). ABC: Pareto en unidades, en valor (unidades x costo) o en líneas de picking (frecuencia).
+// XYZ: rotación (demanda / stock), variabilidad semanal del picking o variabilidad de la venta mensual cargada aparte.
 import XLSX from 'xlsx';
 import { normTxt, txt, up, num, aIso, cmp } from './util.js';
 import { ALIAS, buscarCol } from './base.js';
@@ -96,14 +97,19 @@ export const claseRot = (rot, u) => (!(rot > 0) ? 'Z' : rot >= u.r ? 'X' : 'Y');
 /**
  * Clasifica los SKU de la Base por CD, o consolidados por SKU (cd = 'TODOS').
  * - criterio: 'unidades' (ventas) o 'valor' (ventas x costo);
- * - metodo: 'rotacion' (ventas / stock de la Base) o 'historia' (coeficiente de variación mensual);
+ * - criterio: también 'lineas' (líneas de picking: frecuencia);
+ * - metodo: 'rotacion' (ventas / stock de la Base), 'historia' (coeficiente de variación mensual) o 'semanal' (del picking);
+ * - demanda: picking por CD { porCd, total, sem, semanas, escala, key } (null = la VENTAS de la Base). Un SKU que no aparece
+ *   en el picking usa la VENTAS de la Base (en cada CD, repartida según su stock); con un tipo de picking elegido
+ *   (fallback = false) el SKU sin picking de ese tipo queda en 0;
  * - hist: Map 'cd|sku' -> Map(mes -> unidades), con cd '' para la historia sin CD (consolidado: '' = suma de los CD);
  * - meses: lista de meses de la ventana XYZ (vacía = sin historia);
  * - u: umbrales { a, b } en % acumulado, { x, y } en coeficiente de variación y { r } de rotación.
  * Devuelve las filas ordenadas por CD y métrica descendente.
  */
-export function clasificar(filasBase, { criterio = 'unidades', metodo = 'rotacion', hist = new Map(), meses = [], u, consolidado = false }) {
+export function clasificar(filasBase, { criterio = 'unidades', metodo = 'rotacion', hist = new Map(), meses = [], u, consolidado = false, demanda = null }) {
   const idx = new Map();
+  const stockSku = new Map();
   for (const r of filasBase) {
     if (!r.sku || !r.cd) continue;
     const cd = consolidado ? TODOS : r.cd;
@@ -112,6 +118,7 @@ export function clasificar(filasBase, { criterio = 'unidades', metodo = 'rotacio
     if (!x) { x = { cd, sku: r.sku, desc: r.desc, depto: r.depto || '(sin depto)', stock: 0, ventas: 0, costo: 0, stockCd: {}, stockPiso: {} }; idx.set(k, x); }
     const q = r.qty > 0 ? r.qty : 0;
     x.stock += q;
+    if (q) stockSku.set(r.sku, (stockSku.get(r.sku) || 0) + q);
     if (q) x.stockCd[r.cd] = (x.stockCd[r.cd] || 0) + q;
     // por piso: clave 'CD|PISO' (en la vista de un CD solo aparecen sus pisos)
     const kp = r.cd + '|' + (txt(r.piso) || '(sin piso)');
@@ -122,7 +129,25 @@ export function clasificar(filasBase, { criterio = 'unidades', metodo = 'rotacio
   }
   const porCd = new Map();
   for (const x of idx.values()) {
-    x.metrica = criterio === 'valor' ? x.ventas * x.costo : x.ventas;
+    x.lineas = null; x.fuente = 'base';
+    if (demanda) {
+      const k = demanda.key(x.sku);
+      if (demanda.presentes.has(k)) {
+        // picking del CD (o de todos los CD en la vista consolidada), llevado a 60 días
+        const d = consolidado ? demanda.total.get(k) : demanda.porCd.get(x.cd + '|' + k);
+        x.ventas = Math.round((d?.u || 0) * demanda.escala * 10) / 10;
+        x.lineas = Math.round((d?.l || 0) * demanda.escala * 10) / 10;
+        x.fuente = 'picking';
+      } else if (!demanda.fallback) {
+        x.ventas = 0; x.lineas = 0; x.fuente = 'picking';
+      } else {
+        // sin picking: la VENTAS de la Base; en cada CD, la parte que corresponde a su stock
+        const tot = stockSku.get(x.sku) || 0;
+        if (!consolidado) x.ventas = tot > 0 ? Math.round(((x.ventas * x.stock) / tot) * 10) / 10 : 0;
+        x.lineas = x.ventas;
+      }
+    }
+    x.metrica = criterio === 'valor' ? x.ventas * x.costo : criterio === 'lineas' ? (x.lineas ?? x.ventas) : x.ventas;
     if (!porCd.has(x.cd)) porCd.set(x.cd, []);
     porCd.get(x.cd).push(x);
   }
@@ -141,6 +166,21 @@ export function clasificar(filasBase, { criterio = 'unidades', metodo = 'rotacio
       x.abc = claseAbc(previo, x.metrica, u);
       x.rot = x.stock > 0 ? Math.round((x.ventas / x.stock) * 1000) / 1000 : null;
       x.cv = null; x.mesesVenta = null; x.promMes = null;
+      if (metodo === 'semanal' && demanda) {
+        // variabilidad semanal del picking (semanas sin picking cuentan como 0); sin picking, sin historia
+        const sem = x.fuente === 'picking' ? demanda.sem.get((consolidado ? TODOS : cd) + '|' + demanda.key(x.sku)) || new Array(demanda.semanas).fill(0) : null;
+        if (sem) {
+          const prom = sem.reduce((s, n) => s + n, 0) / sem.length;
+          const desv = Math.sqrt(sem.reduce((s, n) => s + (n - prom) ** 2, 0) / sem.length);
+          x.cv = prom > 0 ? Math.round((desv / prom) * 1000) / 1000 : null;
+          x.mesesVenta = sem.filter((n) => n > 0).length;
+          x.promMes = prom;
+        }
+        x.xyz = sem ? claseXyz(x.cv, { x: u.sx ?? u.x, y: u.sy ?? u.y }) : null;
+        x.matriz = x.abc + (x.xyz || '-');
+        out.push(x);
+        continue;
+      }
       const serie = meses.length ? hist.get(cd + '|' + x.sku) || hist.get('|' + x.sku) : null;
       if (serie) {
         const v = meses.map((m) => serie.get(m) || 0);

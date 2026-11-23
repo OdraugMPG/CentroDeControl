@@ -17,6 +17,7 @@ const TIPOS = [
   ['recepcion', 'Recepción: citas', 'Citas del día con sus horas de llegada, descarga y unidades. Volver a cargar el mismo día actualiza las citas.'],
   ['almacenamiento', 'Por almacenar y almacenados', 'Se reconoce solo cuál archivo es. Pendiente por almacenar: la foto del WMS con una fila por iLPN (ILPN_ID, QTY, ZONA, ORIGEN, FECHA_CREAC, CD…); cada carga reemplaza la anterior. Almacenados (ALM_USER): una fila por LPN ubicado (QUANTITY, F_MOD, TURNO, USUARIO, CD, OPERACION…); se reemplazan los días que trae. Lo pendiente se analiza en Operación, Por almacenar y los almacenados en Operación, Almacenado.'],
   ['pendiente', 'Pendiente por almacenar', '', true],
+  ['agenda', 'Agendamiento de recepción', 'El archivo de agendamiento (Fecha Cita, Lote, Nombre Proveedor, Rut Proveedor, OC, Departamento, Dpto, Cod Local Destino, SKU, Unidades, Monto, Tipo de Flujo, Tipo de Lote, Origen, LOCAL y LOTE CORREGIDO). Cada carga queda como una versión nueva para comparar la variación de la agenda; se analiza en Operación, Agendamiento.'],
   ['olas', 'Simulador de olas', 'El reporte del simulador de olas (ESTADO, OD, SKU, QTY, FECHA_SALIDA, TIPO_PICKING…). Cada carga reemplaza a la anterior y se analiza en Operación, Simulador de olas.']
 ];
 
@@ -24,6 +25,7 @@ const detalle = c => c.tipo === 'pedidos'
   ? `${N(c.resumen.unidades)} un. en flujo${c.resumen.primera ? ', primera carga (sin comparación)' : `, ${N(c.resumen.unidadesMovidas)} un. avanzaron de etapa`}`
   : c.tipo === 'pendiente' ? `${N(c.resumen.unidades)} un. pendientes en ${N(c.resumen.ilpns)} iLPN, ${N(c.resumen.skus)} SKU`
   : c.tipo === 'almacenado' ? `${N(c.resumen.unidades)} un. en ${N(c.resumen.lpns)} LPN, ${c.resumen.dias} días (${dmy(c.resumen.desde)} al ${dmy(c.resumen.hasta)})`
+  : c.tipo === 'agenda' ? `${N(c.resumen.lotes)} lotes, ${N(c.resumen.unidades)} un., citas del ${dmy(c.resumen.desde)} al ${dmy(c.resumen.hasta)}`
   : c.tipo === 'recepcion' ? `${c.resumen.citas} citas` : c.tipo === 'olas' ? `${N(c.resumen.unidades)} un., ${N(c.resumen.ods)} OD` : `${c.resumen.zonas || 0} zonas, ${c.resumen.lpns || 0} LPN, ${c.resumen.reposiciones || 0} reposiciones`;
 
 // Archivos de Gestión diaria y Continuidad: [id, título, ayuda, URL de carga, permisos, modelo, vista del módulo, resultado]
@@ -47,12 +49,15 @@ const ARCHIVOS = {
     ['osrtotes', 'Distribución de totes OSR', 'Una fila por SKU con Article number, Article name, Stock, Stock locations y los compartimentos que ocupa en FULL, HALF y QUARTER. Cada carga reemplaza la anterior.',
       '/gestion/optimizacion/osr/totes/distribucion', ['gd.osr'], 'osrtotes', ['/gestion/osr', 'Abastecimiento OSR'],
       r => `${N(r.skus)} SKU, ${N(r.stock)} u., ${N(r.ubicaciones)} compartimentos (${N(r.full)} full, ${N(r.half)} half, ${N(r.quarter)} quarter) = ${N(Math.ceil(r.totes))} totes${r.noCuadra ? ` · ${N(r.noCuadra)} SKU con Stock locations distinto de FULL + HALF + QUARTER` : ''}.`],
-    ['osrslots', 'Stock del OSR por compartimento (KiSoft)', 'Extracción de KiSoft con una fila por compartimento: PRODUCT_CODE, LOAD_UNIT, SLOT_INT, STOCK_LOCATION_TYPE (111 Full, 121 Half, 141 Quarter), QUANTITY_TOTAL_INT y CAPACITY_111 / 121 / 141. Es una foto por día (fecha de FILE_DATE): volver a cargar el mismo día la reemplaza y las de otros días se guardan para la evolución.',
+    ['osrslots', 'Stock del OSR por compartimento (KiSoft)', 'Extracción de KiSoft con una fila por compartimento: PRODUCT_CODE, LOAD_UNIT, SLOT_INT, STOCK_LOCATION_TYPE (111 Full, 121 Half, 141 Quarter), QUANTITY_TOTAL_INT y CAPACITY_111 / 121 / 141. Es una foto por día con la fecha que elijas abajo: volver a cargar la misma fecha la reemplaza y las de otros días se guardan para la evolución.',
       '/gestion/optimizacion/osr/recall/cargar', ['gd.osr'], 'osrslots', ['/gestion/osr', 'Abastecimiento OSR'],
-      r => `Foto del ${dmy(r.fecha)}: ${N(r.compartimentos)} compartimentos en ${N(r.totes)} totes (${r.porTipo.map(p => `${N(p.totes)} ${p.nom}`).join(', ')}), ${N(r.skus)} SKU, ${N(r.unidades)} u. Recall: ${N(r.recall.totesLlamar)} totes a llamar liberan ${N(Math.round(r.recall.ahorro))} totes.${r.otrosTipos ? ` ${N(r.otrosTipos)} compartimentos con un tipo distinto de 111 / 121 / 141.` : ''}`],
+      r => `Foto del ${dmy(r.fecha)}: ${N(r.compartimentos)} compartimentos en ${N(r.totes)} totes (${r.porTipo.map(p => `${N(p.totes)} ${p.nom}`).join(', ')}), ${N(r.skus)} SKU, ${N(r.unidades)} u. Recall: ${N(r.recall.totesLlamar)} totes a llamar liberan ${N(Math.round(r.recall.ahorro))} totes.${r.otrosTipos ? ` ${N(r.otrosTipos)} compartimentos con un tipo distinto de 111 / 121 / 141.` : ''}${r.fechaArchivo && r.fechaArchivo !== r.fecha ? ` Ojo: la fecha dentro del archivo (FILE_DATE) es el ${dmy(r.fechaArchivo)}; se guardó con la fecha elegida.` : ''}${r.reemplazo ? ` Reemplazó la foto que había del ${dmy(r.fecha)} (${r.reemplazo}).` : ''}`, 'fecha'],
     ['venta', 'Picking por CD (Participación por CD)', 'Archivo de picking con SKU, QTY_PICKING, CD_PICKING, TIPO_PICKING, FECHA_SALIDA y SOLICITUD (en una hoja o como origen de una tabla dinámica). Las unidades son solo QTY_PICKING. Se reemplazan los días que trae.',
       '/gestion/participacion/venta', ['gd.participacion'], 'venta', ['/gestion/participacion', 'Participación por CD'],
       r => `${N(r.filas)} líneas · ${r.dias} días${r.desde ? ` (${dmy(r.desde)} al ${dmy(r.hasta)})` : ''} · ${N(r.pedidos)} pedidos, ${N(r.pedidosMixtos)} mixtos · ${N(r.anuladas)} líneas CANCELLED excluidas.`],
+    ['ubicaciones', 'Maestro de ubicaciones (Layout)', 'Todas las ubicaciones de todos los CD con UBICACION, SETEO, POSN, PASILLO, ZONA, LVL, LOCATION_ID, BAHIA, ESTADO, QTY, CD, VALIDADA, USUARIO, FECHA_VALIDACION y OPERACION. Es el espacio de las simulaciones de Layout: PASILLO, BAHIA, LVL y POSN arman la vista 3D, OPERACION es el piso y en el Layout se eligen los ESTADO utilizables. Las unidades salen de la Base de stock (QTY no se usa). Cada carga reemplaza la anterior.',
+      '/gestion/layout/maestro', ['gd.layout'], 'ubicaciones', ['/gestion/layout', 'Layout'],
+      r => `${N(r.filas)} ubicaciones en ${N(r.cds.length)} CD (${r.cds.slice(0, 6).map((c) => `${c.cd} ${N(c.ubicaciones)}`).join(' · ')}${r.cds.length > 6 ? '…' : ''}).${r.repetidas ? ` ${N(r.repetidas)} filas repetidas (mismo CD y ubicación) se tomaron una vez.` : ''}${r.sinDatos ? ` ${N(r.sinDatos)} filas sin UBICACION o CD se omitieron.` : ''}`],
     ['slow', 'Listado a validar (Slow moving)', 'Listado de SKU y QTY para cruzar con la Base vigente: stock y ubicaciones por CD y diferencia contra el listado. Cada carga reemplaza el listado anterior.',
       '/gestion/slow/validar', ['gd.slow'], 'slow', ['/gestion/slow', 'Slow moving'],
       r => `${N(r.skus)} SKU, ${N(r.unidades)} unidades.`],
@@ -72,7 +77,7 @@ const ARCHIVOS = {
 function CargaArchivo({ id, titulo, ayuda, url, modeloTipo, ir, mensaje, campo }) {
   const [subiendo, setSubiendo] = useState(false);
   const [res, setRes] = useState(null);
-  const [valor, setValor] = useState('');
+  const [valor, setValor] = useState(() => (campo === 'fecha' ? ymd(new Date()) : ''));
   const [anterior, setAnterior] = useState(false);
   const subir = async f => {
     setSubiendo(true); setRes(null);
@@ -86,6 +91,8 @@ function CargaArchivo({ id, titulo, ayuda, url, modeloTipo, ir, mensaje, campo }
   return (
     <section id={`carga-${id}`} className="card s6">
       <h3>{titulo}</h3><p className="hint">{ayuda}</p>
+      {campo === 'fecha' && <label className="field" style={{ width: 'auto', marginBottom: 8 }}><span>Fecha de la foto</span>
+        <input type="date" value={valor} onChange={e => setValor(e.target.value || ymd(new Date()))} /></label>}
       {campo === 'evento' && <label className="field" style={{ width: 'auto', marginBottom: 8 }}><span>Nombre del evento (opcional)</span>
         <input type="text" value={valor} placeholder="Se toma del nombre del archivo" onChange={e => setValor(e.target.value)} /></label>}
       {campo === 'evento' && <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
@@ -166,6 +173,8 @@ const Grupo = ({ titulo }) => <h2 style={{ margin: '22px 0 0', fontSize: 18 }}>{
 export default function Cargas() {
   const { avisar, refrescar, puede } = useApp();
   const ops = puede('da.cargas');
+  // tarjetas de Operación que también ve quien tiene el permiso de su vista (sin da.cargas)
+  const opsVer = (tipo) => ops || (tipo === 'agenda' && puede('op.agendamiento'));
   // desde un módulo se llega con #carga-<archivo>: se baja a esa tarjeta y se resalta un momento
   const { hash } = useLocation();
   useEffect(() => {
@@ -197,10 +206,10 @@ export default function Cargas() {
   return (
     <>
       <PageHead title="Cargas de archivos" sub="Todos los archivos del sistema se cargan aquí. Cada carga tiene su modelo descargable con las columnas que se leen. Todos los usuarios ven la información apenas se carga." />
-      {ops && <>
+      {(ops || opsVer('agenda')) && <>
         <Grupo titulo="Operación (extracciones del WMS)" />
         <div className="grid">
-          {TIPOS.filter(([, , , oculto]) => !oculto).map(([tipo, titulo, ayuda]) => (
+          {TIPOS.filter(([tipo, , , oculto]) => !oculto && opsVer(tipo)).map(([tipo, titulo, ayuda]) => (
             <section key={tipo} id={`carga-${tipo}`} className="card s6">
               <h3>{titulo}</h3><p className="hint">{ayuda}</p>
               <SubirArchivo onFile={f => subir(tipo, f)} disabled={!!subiendo} texto={subiendo === tipo ? 'Procesando…' : 'Elegir archivo'} />

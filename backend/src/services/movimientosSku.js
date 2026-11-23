@@ -129,7 +129,7 @@ export async function prepararPares() {
 
 /** desde / hasta: días de la foto (por defecto, los últimos 30 días con fotos); cd, zona (3 primeras letras de la ubicación),
  *  depto y buscar (SKU o descripción) filtran los eventos. */
-export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar } = {}) {
+export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar, alcance } = {}) {
   const [{ fotos: f, nuevos }, abc, T] = await Promise.all([prepararPares(), clasesAbc(), tiempos()]);
   const base = { fotos: f.length, primera: f[0]?.fecha || null, ultima: f[f.length - 1]?.fecha || null, calculados: nuevos };
   if (f.length < 2) return { ...base, tot: null };
@@ -137,12 +137,15 @@ export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar } =
   desde = soloFecha(desde) || addDias(hasta, -30);
   if (desde > hasta) [desde, hasta] = [hasta, desde];
   const [cdF, zonF, depF, bus] = [up(cd) || null, up(zona) || null, txt(depto) || null, up(buscar) || null];
+  // alcance: 'entre' = solo cambios de ubicación de un CD a otro; 'mismo' = solo cambios dentro del mismo CD
+  const alc = ['entre', 'mismo'].includes(alcance) ? alcance : null;
 
   const [ev, par, opc] = await Promise.all([
     q(`SELECT fecha::text, cd, sku, ubicacion, tipo, qty::float, clase, entre_cd, descripcion, depto FROM stock_mov
        WHERE fecha BETWEEN $1 AND $2 AND ($3::text IS NULL OR upper(cd) = $3) AND ($4::text IS NULL OR left(ubicacion, 3) = $4)
-         AND ($5::text IS NULL OR depto = $5) AND ($6::text IS NULL OR upper(sku) LIKE '%' || $6 || '%' OR upper(descripcion) LIKE '%' || $6 || '%')`,
-    [desde, hasta, cdF, zonF, depF, bus]),
+         AND ($5::text IS NULL OR depto = $5) AND ($6::text IS NULL OR upper(sku) LIKE '%' || $6 || '%' OR upper(descripcion) LIKE '%' || $6 || '%')
+         AND ($7::text IS NULL OR (clase = 'traslado' AND coalesce(entre_cd, false) = ($7 = 'entre')))`,
+    [desde, hasta, cdF, zonF, depF, bus, alc]),
     q('SELECT fecha_ant::text, fecha::text FROM stock_mov_par WHERE fecha BETWEEN $1 AND $2 ORDER BY fecha', [desde, hasta]),
     q(`SELECT array_agg(DISTINCT cd ORDER BY cd) FILTER (WHERE cd <> '') AS cds, array_agg(DISTINCT left(ubicacion, 3) ORDER BY left(ubicacion, 3)) AS zonas,
          array_agg(DISTINCT depto ORDER BY depto) FILTER (WHERE depto <> '') AS deptos FROM stock_mov WHERE fecha BETWEEN $1 AND $2`, [desde, hasta])
@@ -190,7 +193,7 @@ export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar } =
   // días sin foto entre dos fotos consecutivas (los cambios de esos días se ven juntos en la foto siguiente)
   const saltos = par.rows.filter((p) => entre(p.fecha_ant, p.fecha) > 1).map((p) => ({ desde: p.fecha_ant, hasta: p.fecha, dias: entre(p.fecha_ant, p.fecha) }));
 
-  return { ...base, desde, hasta, cds: opc.rows[0].cds || [], zonas: opc.rows[0].zonas || [], deptos: opc.rows[0].deptos || [],
+  return { ...base, desde, hasta, alcance: alc || '', cds: opc.rows[0].cds || [], zonas: opc.rows[0].zonas || [], deptos: opc.rows[0].deptos || [],
     pares: par.rows.length, saltos,
     tot: { ...cerrar(tot), skusCambio: skus.length, ubicaciones: porUbic.size },
     porDia: [...porDia].sort(([a], [b]) => a.localeCompare(b)).map(([fecha, g]) => ({ fecha, ...cerrar(g) })),

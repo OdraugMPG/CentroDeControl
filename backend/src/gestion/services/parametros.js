@@ -28,6 +28,8 @@ export const DEFAULTS = {
   xyzX: { v: 0.5, n: 'XYZ por historia: coeficiente de variación máximo de la clase X' },
   xyzY: { v: 1, n: 'XYZ por historia: coeficiente de variación máximo de la clase Y' },
   xyzMeses: { v: 6, n: 'XYZ por historia: meses de ventas que se analizan' },
+  xyzSemX: { v: 1, n: 'XYZ semanal (picking por CD): coeficiente de variación semanal máximo de la clase X' },
+  xyzSemY: { v: 1.5, n: 'XYZ semanal (picking por CD): coeficiente de variación semanal máximo de la clase Y' },
   cdPrioritario: { v: 'CD2', n: 'CD prioritario para alta rotación (el más cercano a OSR y empaque)' },
   cdOsr: { v: 'OSR', n: 'CD del OSR (almacén automático)' },
   cdsConsPrimero: { v: '', n: 'Consolidación entre CD: si el SKU tiene stock en este CD, se consolida ahí directamente (varios con |, en orden de prioridad; los CD buffer no cuentan)' },
@@ -59,9 +61,10 @@ export const DEFAULTS = {
   horarioT1: { v: '07:00-15:00', n: 'Horario turno 1' },
   horarioT2: { v: '15:00-23:00', n: 'Horario turno 2' },
   horarioT3: { v: '23:00-07:00', n: 'Horario turno 3' },
+  layoutDeptosExcluidos: { v: '', n: 'Layout (Sloting): departamentos que por seguridad no se mueven a SHELVING 3 desde su CD actual (separados con |)' },
   mesesVerano: { v: '9,10,11,12,1,2', n: 'Temporada: meses de VERANO (V) separados con coma; los demás son INVIERNO (I). Los SKU T (toda temporada) van siempre' },
 };
-const TEXTO = new Set(['porPiso', 'tramos', 'cdsExcluir', 'smDestino', 'cdPrioritario', 'cdOsr', 'cdsConsPrimero', 'cdsBuffer', 'cdEtiqueta', 'deptosOsr', 'soloDeptosOsr', 'osrClasesAbc', 'osrClasesXyz', 'horarioT1', 'horarioT2', 'horarioT3', 'mesesVerano']);
+const TEXTO = new Set(['porPiso', 'tramos', 'cdsExcluir', 'smDestino', 'cdPrioritario', 'cdOsr', 'cdsConsPrimero', 'cdsBuffer', 'cdEtiqueta', 'deptosOsr', 'soloDeptosOsr', 'osrClasesAbc', 'osrClasesXyz', 'horarioT1', 'horarioT2', 'horarioT3', 'mesesVerano', 'layoutDeptosExcluidos']);
 
 export async function leerParametros() {
   const { rows } = await q('SELECT clave, valor FROM parametros');

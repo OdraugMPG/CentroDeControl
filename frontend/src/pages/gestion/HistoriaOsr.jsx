@@ -106,6 +106,84 @@ function Combinada({ dias, h, setH }) {
   );
 }
 
+const SERIES_P = [['pctSku', '% de los SKU del universo OSR', '--s1'], ['pctU', '% de las unidades del universo OSR', '--s3']];
+
+/** Participación del OSR en cada Base: % de los SKU y % de las unidades de todos los CD que están en el OSR, con su tendencia. */
+function Participacion({ dias, h, setH }) {
+  if (!dias.length) return null;
+  const f0 = dias[0].fecha;
+  const xs = dias.map((d) => diasEntre(f0, d.fecha));
+  const span = Math.max(1, xs[xs.length - 1]);
+  const ser = SERIES_P.map(([k, nom, color]) => {
+    const ys = dias.map((d) => (d[k] || 0) * 100);
+    const t = tendencia(xs, ys);
+    return { k, nom, color, ys, t, tys: t ? [t.en(0), t.en(span)] : null, min: Math.min(...ys), max: Math.max(...ys) };
+  });
+  const todos = ser.flatMap((s) => [...s.ys, ...(s.tys || [])]);
+  const lo = Math.min(...todos), hi = Math.max(...todos);
+  const pad = Math.max((hi - lo) * 0.12, 1);
+  const y0 = Math.max(0, lo - pad), y1 = Math.min(100, hi + pad);
+  const W = 1000, H = 220;
+  const X = (x) => (span ? (0.02 + 0.96 * (x / span)) : 0.5) * W;
+  const Y = (v) => H - ((v - y0) / (y1 - y0)) * H;
+  const left = (x) => `${(X(x) / W) * 100}%`;
+  const bottom = (v) => `${((v - y0) / (y1 - y0)) * 100}%`;
+  const paso = (y1 - y0) > 25 ? 5 : (y1 - y0) > 10 ? 2 : 1;
+  const ticks = [];
+  for (let t = Math.ceil(y0 / paso) * paso; t <= y1; t += paso) ticks.push(t);
+  const pasoX = Math.max(1, Math.ceil(dias.length / 10));
+  const sel = h !== null ? h : dias.length - 1;
+  const d = dias[sel];
+  const pts = (v, dec = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v), dec)} pts`;
+  const ult = dias.length - 1;
+  return (
+    <div className="eo-graf">
+      <div className="row spread" style={{ alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+        <h4 style={{ margin: 0 }}>Participación del OSR · universo: SKU en el OSR o con Logística OSR = Y</h4>
+        <div className="legend eo-ley">
+          {ser.map((s) => <span key={s.k}><i style={{ background: `var(${s.color})` }} />{s.nom}</span>)}
+          <span><i className="eo-ley-t" />Tendencia</span>
+        </div>
+      </div>
+      <div className="eo-lee" aria-live="polite">
+        <b>{diaCorto(d.fecha)}</b>{ser.map((s) => <span key={s.k}> · <span style={{ color: `var(${s.color})` }}>●</span> {s.nom.replace(' del universo OSR', '')}: <b>{fmt(s.ys[sel], 1)}%</b>
+          {sel > 0 && <span style={{ color: colorVar(s.ys[sel] - s.ys[sel - 1]) }}> ({pts(s.ys[sel] - s.ys[sel - 1])} vs Base anterior)</span>}</span>)}
+      </div>
+      <div className="ho-plot eo-plot">
+        <div className="ho-y">{ticks.map((t) => <span key={t} style={{ bottom: bottom(t) }}>{t}%</span>)}</div>
+        <div className="ho-area" onMouseLeave={() => setH(null)}>
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Participación del OSR (% de SKU y % de unidades de todos los CD) por Base, con tendencia">
+            {ticks.map((t) => <line key={t} x1="0" x2={W} y1={Y(t)} y2={Y(t)} className="ho-grid" />)}
+            {h !== null && <line x1={X(xs[h])} x2={X(xs[h])} y1="0" y2={H} className="ho-cruz" />}
+            {ser.map((s) => s.tys && <line key={'t' + s.k} x1={X(0)} x2={X(span)} y1={Y(s.tys[0])} y2={Y(s.tys[1])} className="eo-tend" style={{ stroke: `var(${s.color})` }} />)}
+            {ser.map((s) => <path key={s.k} d={s.ys.map((v, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(v).toFixed(1)}`).join('')} className="ho-l" style={{ stroke: `var(${s.color})` }} />)}
+            {dias.map((dd, i) => {
+              const a = i ? (X(xs[i - 1]) + X(xs[i])) / 2 : 0, b = i < dias.length - 1 ? (X(xs[i]) + X(xs[i + 1])) / 2 : W;
+              return <rect key={dd.fecha} x={a} y="0" width={b - a} height={H} fill="transparent" onMouseEnter={() => setH(i)} />;
+            })}
+          </svg>
+          {ser.map((s) => dias.map((dd, i) => <i key={s.k + dd.fecha} className="ho-pt" data-on={h === i || undefined}
+            style={{ left: left(xs[i]), bottom: bottom(s.ys[i]), background: `var(${s.color})` }} />))}
+        </div>
+        <div className="ho-x">{dias.map((dd, i) => (i % pasoX === 0 || i === h) &&
+          <span key={dd.fecha} style={{ left: left(xs[i]) }} className={i === h ? 'on' : ''}>{diaCorto(dd.fecha)}</span>)}</div>
+      </div>
+      <table className="ho-res" style={{ marginTop: 10 }}>
+        <thead><tr><th>Participación</th><th className="num">{diaCorto(f0)}</th><th className="num">{diaCorto(dias[ult].fecha)}</th><th className="num">Variación</th>
+          <th className="num">Mínimo</th><th className="num">Máximo</th><th className="num">Tendencia por semana</th><th className="num" title="Qué tan bien explica la recta los datos: 1 = todos los puntos sobre la recta">Ajuste (R²)</th></tr></thead>
+        <tbody>{ser.map((s) => (
+          <tr key={s.k}><td><span style={{ color: `var(${s.color})` }}>●</span> {s.nom}</td>
+            <td className="num">{fmt(s.ys[0], 1)}%</td><td className="num"><b>{fmt(s.ys[ult], 1)}%</b></td>
+            <td className="num" style={{ color: colorVar(s.ys[ult] - s.ys[0]) }}><b>{pts(s.ys[ult] - s.ys[0])}</b></td>
+            <td className="num">{fmt(s.min, 1)}%</td><td className="num">{fmt(s.max, 1)}%</td>
+            <td className="num" style={{ color: s.t ? colorVar(s.t.m) : undefined }}>{s.t ? pts(s.t.m * 7, 2) : '—'}</td>
+            <td className="num">{s.t ? fmt(s.t.r2, 2) : '—'}</td></tr>))}</tbody>
+      </table>
+      <p className="note">Universo OSR de cada Base = SKU con stock en el OSR + SKU con Logística OSR = Y que están en cualquier CD. % SKU = SKU en el OSR ÷ SKU del universo; % unidades = unidades en el OSR ÷ stock en todos los CD de los SKU del universo. Si las unidades del OSR suben pero su participación baja, el stock de esos SKU fuera del OSR creció más rápido. La tendencia es una recta de mínimos cuadrados sobre los días calendario, en puntos porcentuales.</p>
+    </div>
+  );
+}
+
 export default function HistoriaOsr() {
   const [f, setF] = useState({ desde: '', hasta: '', depto: '', a: '', b: '' });
   const [r, setR] = useState(null);
@@ -161,10 +239,12 @@ export default function HistoriaOsr() {
               <tbody>
                 {fila('SKU en el OSR', 'skusOsr')}
                 {fila('Unidades en el OSR', 'uOsr')}
-                {fila('% de los SKU de todos los CD', 'pctSku', 0, true, `SKU en OSR ÷ SKU con stock en todos los CD (${fmt(B.skus)} el ${fFecha(B.fecha)})`)}
-                {fila('% de las unidades de todos los CD', 'pctU', 0, true, `unidades en OSR ÷ stock de todos los CD (${fmt(B.u)} el ${fFecha(B.fecha)})`)}
+                {fila('% de los SKU del universo OSR', 'pctSku', 0, true, `SKU en OSR ÷ SKU en el OSR o con Logística OSR = Y (${fmt(B.skusUniv)} el ${fFecha(B.fecha)})`)}
+                {fila('% de las unidades del universo OSR', 'pctU', 0, true, `unidades en OSR ÷ stock en todos los CD de esos SKU (${fmt(B.uUniv)} el ${fFecha(B.fecha)})`)}
               </tbody>
             </table>
+
+            <div style={{ marginTop: 16 }}><Participacion dias={dias} h={h} setH={setH} /></div>
 
             <div style={{ marginTop: 16 }}><Combinada dias={dias} h={h} setH={setH} /></div>
 
@@ -172,7 +252,7 @@ export default function HistoriaOsr() {
             <div className="tbl" style={{ maxHeight: 380 }}>
               <table>
                 <thead><tr><th>Base</th><th className="num">SKU en OSR</th><th className="num">Var.</th><th className="num">Entraron</th><th className="num">Salieron</th>
-                  <th className="num">Unidades en OSR</th><th className="num">Var.</th><th className="num">% SKU todos los CD</th><th className="num">% unid. todos los CD</th></tr></thead>
+                  <th className="num">Unidades en OSR</th><th className="num">Var.</th><th className="num">% SKU universo OSR</th><th className="num">% unid. universo OSR</th></tr></thead>
                 <tbody>{[...dias].reverse().map((d) => {
                   const i = dias.indexOf(d), p = dias[i - 1];
                   return (
@@ -193,7 +273,7 @@ export default function HistoriaOsr() {
               <div className="tbl" style={{ maxHeight: 400 }}>
                 <table>
                   <thead><tr><th>Depto</th><th className="num">SKU {fFecha(A.fecha)}</th><th className="num">SKU {fFecha(B.fecha)}</th><th className="num">Var. SKU</th>
-                    <th className="num">Unid. {fFecha(A.fecha)}</th><th className="num">Unid. {fFecha(B.fecha)}</th><th className="num">Var. unid.</th><th className="num">% unid. del depto en OSR</th></tr></thead>
+                    <th className="num">Unid. {fFecha(A.fecha)}</th><th className="num">Unid. {fFecha(B.fecha)}</th><th className="num">Var. unid.</th><th className="num" title="Unidades en el OSR ÷ stock en todos los CD de los SKU del depto que están en el OSR o tienen Logística OSR = Y">% unid. universo OSR del depto</th></tr></thead>
                   <tbody>{r.porDepto.map((d) => (
                     <tr key={d.depto} style={{ cursor: 'pointer' }} onClick={() => set('depto')(d.depto)} title="Ver la evolución de este depto">
                       <td>{d.depto}</td><td className="num">{fmt(d.skusA)}</td><td className="num">{fmt(d.skusB)}</td><td className="num" style={{ color: colorVar(d.dSkus) }}><b>{signo(d.dSkus)}</b></td>

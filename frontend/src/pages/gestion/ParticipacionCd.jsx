@@ -5,6 +5,28 @@ import { api, qs, urlApi, fmt, pct, fFecha } from './api.js';
 import { IrACarga, toast } from './ui.jsx';
 
 const tono = (m) => 'm-' + ('ABC'.indexOf(m[0]) + 'XYZ'.indexOf(m[1]));
+
+/** Encabezado que ordena la tabla: 1.er clic A→Z (menor a mayor), 2.º Z→A (mayor a menor). */
+function ThOrden({ k, orden, setOrden, num, children, title }) {
+  const act = orden.k === k;
+  const sig = () => setOrden(act && orden.dir === 1 ? { k, dir: -1 } : { k, dir: 1 });
+  return (
+    <th className={num ? 'num' : undefined} title={title || 'Clic para ordenar A→Z; otra vez, Z→A'} aria-sort={act ? (orden.dir === 1 ? 'ascending' : 'descending') : 'none'}
+      style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }} onClick={sig}>
+      {children}<span style={{ marginLeft: 4, opacity: act ? 1 : 0.3 }}>{act ? (orden.dir === 1 ? '▲' : '▼') : '↕'}</span>
+    </th>
+  );
+}
+/** Ordena una lista según { k, dir } con las funciones de valor de cada columna (textos con orden natural). */
+const ordenar = (lista, orden, valor) => {
+  if (!orden.k || !valor[orden.k]) return lista;
+  const f = valor[orden.k];
+  return [...lista].sort((a, b) => {
+    const x = f(a), y = f(b);
+    const c = typeof x === 'string' || typeof y === 'string' ? String(x ?? '').localeCompare(String(y ?? ''), 'es', { numeric: true }) : (x ?? -Infinity) - (y ?? -Infinity);
+    return c * orden.dir;
+  });
+};
 const TIPOS = [['TAREA', 'Tarea'], ['ETIQUETA', 'Etiqueta'], ['TODOS', 'Ambos']];
 export const NOM_TEMP = { T: 'Toda temporada', V: 'Verano', I: 'Invierno', SIN: 'Sin temporada' };
 const TEMP_CORTO = { T: 'T', V: 'V', I: 'I', SIN: '—' };
@@ -19,6 +41,7 @@ const LECTURA_ESTADO = {
 export default function ParticipacionCd({ irA }) {
   const [f, setF] = useState({ tipo: 'TAREA', desde: '', hasta: '', cd: '', target: '', modo: 'total', excluir: [], soloOsr: false, depto: '', estado: '', temporada: 'AUTO', logOsr: 'Y' });
   const [lista, setLista] = useState('sel');
+  const [ordDep, setOrdDep] = useState({ k: '', dir: 1 });
   const [rec, setRec] = useState(0);
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
@@ -197,10 +220,16 @@ export default function ParticipacionCd({ irA }) {
             </div>
             <div className="tbl" style={{ maxHeight: 420 }}>
               <table>
-                <thead><tr><th>Depto</th><th className="num">Unidades</th>{r.cdsCol.map((c) => <th key={c} className="num">% {c}</th>)}
-                  <th className="num">Faltan p/ target</th><th className="num">SKU aptos sin {obj}</th><th className="num">SKU a ingresar</th><th className="num">{obj} con ingreso</th><th className="num">Máx. aptos</th><th className="num">Máx. con no aptos</th></tr></thead>
+                <thead><tr><ThOrden k="nom" orden={ordDep} setOrden={setOrdDep}>Depto</ThOrden><ThOrden k="u" orden={ordDep} setOrden={setOrdDep} num>Unidades</ThOrden>
+                  {r.cdsCol.map((c) => <ThOrden key={c} k={'cd:' + c} orden={ordDep} setOrden={setOrdDep} num>% {c}</ThOrden>)}
+                  <ThOrden k="brecha" orden={ordDep} setOrden={setOrdDep} num>Faltan p/ target</ThOrden><ThOrden k="nCand" orden={ordDep} setOrden={setOrdDep} num>SKU aptos sin {obj}</ThOrden>
+                  <ThOrden k="nSel" orden={ordDep} setOrden={setOrdDep} num>SKU a ingresar</ThOrden><ThOrden k="pctRes" orden={ordDep} setOrden={setOrdDep} num>{obj} con ingreso</ThOrden>
+                  <ThOrden k="pctMax" orden={ordDep} setOrden={setOrdDep} num>Máx. aptos</ThOrden><ThOrden k="pctMaxNo" orden={ordDep} setOrden={setOrdDep} num>Máx. con no aptos</ThOrden></tr></thead>
                 <tbody>
-                  {r.deptos.map((d) => (
+                  {ordenar(r.deptos, ordDep, {
+                    nom: (d) => d.nom, u: (d) => d.u, brecha: (d) => d.brecha, nCand: (d) => d.nCand, nSel: (d) => d.nSel, pctRes: (d) => d.pctRes, pctMax: (d) => d.pctMax, pctMaxNo: (d) => d.pctMaxNo,
+                    ...Object.fromEntries(r.cdsCol.map((c) => ['cd:' + c, (d) => (d.u ? (d.porCd[c] || 0) / d.u : 0)])),
+                  }).map((d) => (
                     <tr key={d.key} className={f.depto === d.key ? 'sel' : ''} style={{ cursor: 'pointer' }} onClick={() => alt('depto', d.key)} title="Filtrar por este depto">
                       <td>{d.nom}{d.enLista && <span className="tag" style={{ marginLeft: 6 }}>OSR</span>}</td><td className="num">{fmt(d.u)}</td>
                       {r.cdsCol.map((c) => {
@@ -214,7 +243,7 @@ export default function ParticipacionCd({ irA }) {
                 </tbody>
               </table>
             </div>
-            <p className="note">Cada depto se simula contra el mismo target, con sus propios SKU. "SKU a ingresar" del depto es lo que necesita para llegar solo; con "En el total" la lista de abajo prioriza los SKU de mayor venta de todos los deptos. Clic en un depto para filtrar.</p>
+            <p className="note">Cada depto se simula contra el mismo target, con sus propios SKU. "SKU a ingresar" del depto es lo que necesita para llegar solo; con "En el total" la lista de abajo prioriza los SKU de mayor venta de todos los deptos. Clic en un depto para filtrar; clic en un encabezado para ordenar A→Z y otra vez Z→A.</p>
 
             <div className="row spread" style={{ margin: '18px 0 8px' }}>
               <div className="chips">
