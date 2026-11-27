@@ -418,9 +418,17 @@ function ConsolidacionInterna({ fecha }) {
   );
 }
 
+// Pestañas bajo los indicadores (para no hacer scroll): cada vista se calcula solo al abrirla
+const SUBS_OPT = [
+  ['clases', () => 'Clases por CD'], ['reasignacion', (pri) => `Reasignación en ${pri}`], ['entreCd', () => 'Consolidación entre CD'],
+  ['dispersion', () => 'Dispersión entre CD'], ['interna', () => 'Consolidación dentro del CD'], ['porClase', () => 'Por clase y flujo del día'],
+];
+
 export default function Optimizacion({ irA, fecha }) {
   const [d, err, rec] = useCarga(() => api.get('/api/optimizacion' + qs({ fecha })), [fecha]);
   const [ver, setVer] = useState('traer');
+  const [sub, setSub] = useState(() => { try { return localStorage.getItem('optimizacion:sub') || 'clases'; } catch { return 'clases'; } });
+  const ir = (k, v) => { setSub(k); if (v) setVer(v); try { localStorage.setItem('optimizacion:sub', k); } catch { /* sin almacenamiento */ } };
   if (err) return <><div className="top"><h1>Optimización ABC</h1></div><div className="alert warn">{err}</div></>;
   if (!d) return <p className="muted">Cruzando la clasificación ABC/XYZ con la Base…</p>;
   const R = d.reasignacion;
@@ -451,13 +459,17 @@ export default function Optimizacion({ irA, fecha }) {
       </div>
 
       <div className="grid-kpi">
-        <div className="kpi good"><div className="k">Alta rotación fuera de {pri}</div><div className="v">{fmt(R.traer.skus)}</div><div className="n">SKU {d.clasesTraer.join('/')} en {fmt(R.traer.ubic)} ubicaciones de otros CD</div></div>
-        <div className="kpi warn"><div className="k">Espacio CZ en {pri}</div><div className="v">{fmt(R.liberar.libera)}</div><div className="n">ubicaciones que se liberan sacando {fmt(R.liberar.skus)} SKU sin venta</div></div>
-        <div className="kpi"><div className="k">Consolidación</div><div className="v">{fmt(consLib)}</div><div className="n">ubicaciones liberables juntando SKU repartidos</div></div>
-        <div className="kpi"><div className="k">Inventario cíclico</div><div className="v">{fmt(invDia)}</div><div className="n">ubicaciones por día (A cada {d.dias.A} d, B {d.dias.B} d, C {d.dias.C} d)</div></div>
+        <div className="kpi good" style={{ cursor: 'pointer' }} title="Ver la reasignación (traer alta rotación)" onClick={() => ir('reasignacion', 'traer')}><div className="k">Alta rotación fuera de {pri}</div><div className="v">{fmt(R.traer.skus)}</div><div className="n">SKU {d.clasesTraer.join('/')} en {fmt(R.traer.ubic)} ubicaciones de otros CD</div></div>
+        <div className="kpi warn" style={{ cursor: 'pointer' }} title="Ver la reasignación (liberar CZ)" onClick={() => ir('reasignacion', 'liberar')}><div className="k">Espacio CZ en {pri}</div><div className="v">{fmt(R.liberar.libera)}</div><div className="n">ubicaciones que se liberan sacando {fmt(R.liberar.skus)} SKU sin venta</div></div>
+        <div className="kpi" style={{ cursor: 'pointer' }} title="Ver consolidación, stock unitario e inventario por clase" onClick={() => ir('porClase')}><div className="k">Consolidación</div><div className="v">{fmt(consLib)}</div><div className="n">ubicaciones liberables juntando SKU repartidos</div></div>
+        <div className="kpi" style={{ cursor: 'pointer' }} title="Ver consolidación, stock unitario e inventario por clase" onClick={() => ir('porClase')}><div className="k">Inventario cíclico</div><div className="v">{fmt(invDia)}</div><div className="n">ubicaciones por día (A cada {d.dias.A} d, B {d.dias.B} d, C {d.dias.C} d)</div></div>
       </div>
 
-      <div className="sec">
+      <div className="chips" role="tablist" aria-label="Vistas de optimización" style={{ margin: '14px 0 4px' }}>
+        {SUBS_OPT.map(([k, n]) => <button key={k} type="button" role="tab" className="chip" aria-pressed={sub === k} aria-selected={sub === k} onClick={() => ir(k)}>{n(pri)}</button>)}
+      </div>
+
+      {sub === 'clases' && <div className="sec">
         <h2>Cómo se reparten las clases en cada CD</h2>
         <LeyendaAbc />
         <div className="tbl">
@@ -475,9 +487,9 @@ export default function Optimizacion({ irA, fecha }) {
           </table>
         </div>
         <p className="note">La clase de una ubicación es la mejor clase de los SKU que guarda. "Ubic. solo CZ" = ubicaciones ocupadas únicamente por SKU sin venta en 2 meses: espacio recuperable vía slow moving.</p>
-      </div>
+      </div>}
 
-      <div className="sec">
+      {sub === 'reasignacion' && <div className="sec">
         <div className="row spread" style={{ marginBottom: 6 }}>
           <h2 style={{ margin: 0 }}>Reasignación de stock en {pri} (más cerca de OSR y empaque)</h2>
           <div className="chips">
@@ -528,13 +540,13 @@ export default function Optimizacion({ irA, fecha }) {
           <p className="note" style={{ margin: 0 }}>En cola para la próxima asignación: {fmt(enCola('REU'))} reubicaciones · {fmt(enCola('SM'))} slow moving.</p>
           {enCola('REU') > 0 && <button className="btn sm danger" onClick={vaciarReu}>Vaciar reubicaciones</button>}
         </div>
-      </div>
+      </div>}
 
-      <ConsolidacionCds fecha={fecha} />
-      <DispersionCds fecha={fecha} />
+      {sub === 'entreCd' && <ConsolidacionCds fecha={fecha} />}
+      {sub === 'dispersion' && <DispersionCds fecha={fecha} />}
+      {sub === 'interna' && <ConsolidacionInterna fecha={fecha} />}
 
-      <ConsolidacionInterna fecha={fecha} />
-
+      {sub === 'porClase' && <>
       <div className="viz-row">
         <div className="sec">
           <h2>Consolidación por clase</h2>
@@ -581,6 +593,7 @@ export default function Optimizacion({ irA, fecha }) {
           <button className="btn primary" style={{ marginTop: 12 }} onClick={() => irA('hoy')}>Ir a la asignación del día</button>
         </div>
       </div>
+      </>}
     </>
   );
 }

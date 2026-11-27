@@ -9,7 +9,8 @@ import { q } from '../db.js';
 import { baseSku, deptosPrioritarios, DIAS_VENTAS } from './abastecimientoOsr.js';
 import { capacidadTotes, empaque } from './potencialOsr.js';
 import { capacidadOsr } from './totesOsr.js';
-import { cmp } from '../engine/util.js';
+import { cmp, fmtFecha } from '../engine/util.js';
+import { libro } from './tareas.js';
 
 const CLASES = ['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'];
 const lista = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,|]/)).map((x) => String(x).trim()).filter(Boolean);
@@ -42,10 +43,16 @@ export async function agendaOsr(params = {}) {
   const topeNuevo = Math.max(0, n0(params.topeNuevo));   // 0 = un tote entero del depto
   const okApt = (log) => apt === 'TODOS' || log === 'Y' || (apt === 'REV' && log === 'REVISION');
 
-  // lo que llega: por SKU y día de cita
+  // lo que llega: por SKU y día de cita (filtros opcionales de local y tipo de lote, como en Agendamiento)
+  const locales = lista(params.local), tiposLote = lista(params.tipoLote);
+  const extra = [], args = [carga.id, desde, hasta];
+  if (locales.length) { args.push(locales); extra.push(`coalesce(a.local, a.cod_local) = ANY($${args.length})`); }
+  if (tiposLote.length) { args.push(tiposLote); extra.push(`a.tipo_lote = ANY($${args.length})`); }
+  const { rows: [opc] } = await q(`SELECT array_agg(DISTINCT coalesce(a.local, a.cod_local) ORDER BY coalesce(a.local, a.cod_local)) FILTER (WHERE coalesce(a.local, a.cod_local) IS NOT NULL) AS locales,
+      array_agg(DISTINCT a.tipo_lote ORDER BY a.tipo_lote) FILTER (WHERE a.tipo_lote IS NOT NULL) AS tipos FROM public.agenda_linea a WHERE a.carga_id = $1`, [carga.id]);
   const { rows: ag } = await q(`SELECT a.sku, a.fecha_cita::text AS fecha, sum(a.unidades)::float AS u, max(a.dpto) AS dpto, max(a.departamento) AS departamento,
       string_agg(DISTINCT a.oc, ' · ') AS oc, max(a.proveedor) AS proveedor, string_agg(DISTINCT coalesce(a.local, a.cod_local), ' · ') AS local
-    FROM public.agenda_linea a WHERE a.carga_id = $1 AND a.fecha_cita BETWEEN $2 AND $3 GROUP BY 1, 2`, [carga.id, desde, hasta]);
+    FROM public.agenda_linea a WHERE a.carga_id = $1 AND a.fecha_cita BETWEEN $2 AND $3${extra.map((x) => ' AND ' + x).join('')} GROUP BY 1, 2`, args);
   const llegan = new Map();
   for (const r of ag) {
     const k = skuKey(r.sku);
@@ -112,12 +119,48 @@ export async function agendaOsr(params = {}) {
   const detalle = motivoSel ? filas.filter((x) => x.motivo === motivoSel) : filas;
   return {
     carga, versiones: vers, rango: rng, desde, hasta, osr, base: base.fecha,
-    conf: { clases: [...sel], aptitud: apt, soloDeptosOsr: soloOsr, dias, minUnid, nuevos, topeNuevo, capGlobal: caps.global },
+    opciones: { locales: opc?.locales || [], tiposLote: opc?.tipos || [] },
+    conf: { local: locales, tipoLote: tiposLote, clases: [...sel], aptitud: apt, soloDeptosOsr: soloOsr, dias, minUnid, nuevos, topeNuevo, capGlobal: caps.global },
     tot: { skus: filas.length, llegan: sum(filas, 'llegan'), skusOsr: alOsr.length, aOsr: sum(filas, 'aOsr'), resto: sum(filas, 'resto'), totes: Math.ceil(sum(filas, 'totes')),
       nuevos: filas.filter((x) => x.log === 'NUEVO').length },
     capacidad: cap.cargada ? { libre: cap.tot.libre, hastaTarget: cap.tot.hastaTarget, target: cap.target, ocup: cap.tot.ocup, positions: cap.tot.positions } : null,
     porMotivo, porDia: [...dias2.values()].sort((a, b) => cmp(a.fecha, b.fecha)).map((d) => ({ ...d, totes: Math.ceil(d.totes) })),
     porDepto: [...deptos.values()].sort((a, b) => b.aOsr - a.aOsr || b.llegan - a.llegan),
-    detalle: detalle.slice(0, 1500).map(({ porDia, ...x }) => x), nDetalle: detalle.length,
+    detalle: params.todo ? detalle : detalle.slice(0, 1500).map(({ porDia, ...x }) => x), nDetalle: detalle.length,
+  };
+}
+
+/** Excel de la simulación (mismos filtros que la vista): resumen, por día, por depto, SKU que llegan (todos) y SKU por día de cita. */
+export async function archivoAgendaOsr(params = {}) {
+  const d = await agendaOsr({ ...params, todo: true });
+  if (d.sinAgenda) throw new Error('No hay agendamientos cargados.');
+  const c = d.conf, r1 = (x) => Math.round(x * 100) / 100, osr = d.osr || 'OSR';
+  const cap = d.capacidad;
+  const resumen = [
+    [`ABASTECIMIENTO DEL ${osr} DESDE EL AGENDAMIENTO`], [],
+    ['Versión del agendamiento', `${d.carga.archivo} (${new Date(d.carga.corte).toLocaleString('es-CL')})`], ['Citas', `${fmtFecha(d.desde)} al ${fmtFecha(d.hasta)}`],
+    ['Local', c.local.length ? c.local.join(', ') : 'Todos'], ['Tipo de lote', c.tipoLote.length ? c.tipoLote.join(', ') : 'Todos'],
+    ['Clases', c.clases.join(', ')], ['Logística OSR', { Y: 'Solo marca Y', REV: 'Y y REVISION', TODOS: 'Todos' }[c.aptitud]], ['Solo deptos OSR', c.soloDeptosOsr ? 'SI' : 'NO'],
+    [`Días de venta a cubrir en ${osr}`, c.dias], ['Mínimo por SKU (u.)', c.minUnid || 'Sin mínimo'],
+    ['SKU nuevos', c.nuevos ? `Incluidos (tope ${c.topeNuevo ? c.topeNuevo + ' u.' : 'un tote'})` : 'No se evalúan'], ['Base de stock', fmtFecha(String(d.base).slice(0, 10))],
+    ['Motivo (filtro del detalle)', params.motivo || 'Todos'], [],
+    ['SKU que llegan', d.tot.skus], ['Unidades que llegan', d.tot.llegan], [`SKU al ${osr}`, d.tot.skusOsr], [`Unidades al ${osr}`, d.tot.aOsr], ['Unidades a otros CD', d.tot.resto],
+    [`Totes de ${osr}`, d.tot.totes], ['SKU nuevos (no están en la Base)', d.tot.nuevos],
+    ...(cap ? [[`Posiciones libres en ${osr}`, cap.libre], ['Hasta el target', cap.hastaTarget], ['Ocupación', r1(cap.ocup * 100) + '%']] : []), [],
+    ['Motivo', 'SKU', 'Llegan', `Al ${osr}`], ...d.porMotivo.map((m) => [m.motivo, m.skus, m.llegan, m.aOsr]),
+  ];
+  const dia = [['Día', 'Llegan', `Al ${osr}`, 'SKU', `SKU al ${osr}`, 'Totes'], ...d.porDia.map((x) => [x.fecha, x.llegan, x.aOsr, x.skus, x.skusOsr, x.totes])];
+  const dep = [['Depto', `Depto ${osr}`, 'SKU', 'Llegan', `SKU al ${osr}`, `Al ${osr}`, '%', 'Totes'],
+    ...d.porDepto.map((x) => [x.depto, x.osr ? 'SI' : 'NO', x.skus, x.llegan, x.skusOsr, x.aOsr, x.llegan ? r1((x.aOsr / x.llegan) * 100) : 0, Math.ceil(x.totes)])];
+  const sku = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', 'Llegan', `Al ${osr}`, 'A otros CD', `Stock ${osr} hoy`, 'Stock fuera hoy', 'Venta/día', 'Cobertura (días)',
+    'Capacidad tote (u.)', `Almacenamiento ${osr}`, 'Totes', 'Primera cita', 'OC', 'Proveedor', 'Local', 'Motivo'],
+    ...d.detalle.map((x) => [x.matriz || '', x.sku, x.desc || '', x.depto, x.log, x.llegan, x.aOsr, x.resto, x.osrStock, x.fuera, r1(x.ventaDia), x.cobertura === null ? '' : Math.round(x.cobertura),
+      x.cap, x.almac, r1(x.totes), x.primera, x.oc, x.proveedor || '', x.local, x.motivo])];
+  const skuDia = [['SKU', 'Descripción', 'Depto', 'Fecha cita', 'Llegan', `Al ${osr}`, 'Motivo'],
+    ...d.detalle.flatMap((x) => x.porDia.map((p) => [x.sku, x.desc || '', x.depto, p.fecha, p.u, p.osr, x.motivo]))];
+  return {
+    buffer: libro([['Resumen', resumen, [36, 40, 12, 12]], ['Por día', dia, [12, 12, 12, 10, 10, 10]], ['Por depto', dep, [34, 10, 10, 12, 10, 12, 8, 8]],
+      ['SKU que llegan', sku, [7, 14, 36, 30, 12, 10, 10, 10, 10, 10, 10, 10, 10, 26, 8, 12, 24, 30, 14, 24]], ['SKU por día de cita', skuDia, [14, 36, 30, 12, 10, 10, 24]]]),
+    nombre: `Agenda_${osr}_${d.desde}_${d.hasta}${c.local.length ? '_L' + c.local.join('-') : ''}.xlsx`,
   };
 }

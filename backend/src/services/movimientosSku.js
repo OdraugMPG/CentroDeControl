@@ -129,7 +129,7 @@ export async function prepararPares() {
 
 /** desde / hasta: días de la foto (por defecto, los últimos 30 días con fotos); cd, zona (3 primeras letras de la ubicación),
  *  depto y buscar (SKU o descripción) filtran los eventos. */
-export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar, alcance } = {}) {
+export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar, alcance, veces } = {}) {
   const [{ fotos: f, nuevos }, abc, T] = await Promise.all([prepararPares(), clasesAbc(), tiempos()]);
   const base = { fotos: f.length, primera: f[0]?.fecha || null, ultima: f[f.length - 1]?.fecha || null, calculados: nuevos };
   if (f.length < 2) return { ...base, tot: null };
@@ -193,12 +193,15 @@ export async function movimientosSku({ desde, hasta, cd, zona, depto, buscar, al
   // días sin foto entre dos fotos consecutivas (los cambios de esos días se ven juntos en la foto siguiente)
   const saltos = par.rows.filter((p) => entre(p.fecha_ant, p.fecha) > 1).map((p) => ({ desde: p.fecha_ant, hasta: p.fecha, dias: entre(p.fecha_ant, p.fecha) }));
 
-  return { ...base, desde, hasta, alcance: alc || '', cds: opc.rows[0].cds || [], zonas: opc.rows[0].zonas || [], deptos: opc.rows[0].deptos || [],
+  // veces: solo los SKU que cambiaron esa cantidad de veces (5 = 5 o más), el mismo conteo del gráfico; no cambia los totales
+  const vec = Math.min(5, Math.max(0, Math.trunc(Number(veces)) || 0));
+  const skusV = vec ? skus.filter((s) => (vec === 5 ? s.cambios >= 5 : s.cambios === vec)) : skus;
+  return { ...base, desde, hasta, alcance: alc || '', veces: vec || '', cds: opc.rows[0].cds || [], zonas: opc.rows[0].zonas || [], deptos: opc.rows[0].deptos || [],
     pares: par.rows.length, saltos,
     tot: { ...cerrar(tot), skusCambio: skus.length, ubicaciones: porUbic.size },
     porDia: [...porDia].sort(([a], [b]) => a.localeCompare(b)).map(([fecha, g]) => ({ fecha, ...cerrar(g) })),
     porCd: [...porCd].map(([c, g]) => ({ cd: c || '(sin CD)', ...cerrar(g) })).sort((a, b) => b.traslado - a.traslado),
-    frec, totalSkus: skus.length, skus: skus.slice(0, TOP_SKU), matriz };
+    frec, totalSkus: skusV.length, skus: skusV.slice(0, TOP_SKU), matriz };
 }
 
 /** Historia de un SKU: en qué ubicaciones estuvo cada día (cantidad) y sus cambios. */
@@ -250,8 +253,26 @@ export async function historiaSku({ sku, desde, hasta } = {}) {
     for (const de of sube) if (de.q > 0) flujos.push({ ...base, tipo: 'entrada', origen: null, destino: de, qty: de.q, entreCd: false });
   }
   const limpio = (x) => x && { cd: x.cd, ubicacion: x.ubicacion, antes: x.antes, despues: x.despues };
+  // Turno: las fotos son diarias (sin hora), así que el turno sale del almacenamiento del WMS (ALM_USER / Almacenamiento_OSR):
+  // el registro del mismo SKU en la ubicación de destino entre la foto anterior y la del día. Las salidas (venta o picking)
+  // no tienen registro con hora.
+  const norm = (u) => String(u || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const { rows: alm } = await qp(`SELECT dia::text AS dia, hora, turno, usuario, ubicacion, qty::float AS qty FROM recepcion_almacenado
+      WHERE sku = $1 AND dia BETWEEN $2::date AND $3::date AND turno IS NOT NULL`, [s, sel[0].fecha, hasta]).catch(() => ({ rows: [] }));
+  const almUb = new Map();
+  for (const r of alm) { const k = norm(r.ubicacion); if (!almUb.has(k)) almUb.set(k, []); almUb.get(k).push(r); }
+  const conTurno = (f) => {
+    if (!f.destino) return { turno: null, horas: [] };
+    const regs = (almUb.get(norm(f.destino.ubicacion)) || []).filter((r) => r.dia >= f.desde && r.dia <= f.fecha);
+    if (!regs.length) return { turno: null, horas: [] };
+    const porT = new Map();
+    for (const r of regs) porT.set(r.turno, (porT.get(r.turno) || 0) + r.qty);
+    const turno = [...porT].sort((x, y) => y[1] - x[1])[0][0];
+    return { turno, horas: regs.map((r) => ({ dia: r.dia, hora: r.hora, turno: r.turno, usuario: r.usuario, qty: r.qty })) };
+  };
+  const F2 = flujos.map((f) => ({ ...f, origen: limpio(f.origen), destino: limpio(f.destino), ...conTurno(f) }));
   return { sku: s, desc, depto, desde, hasta, fechas: sel.map((x) => x.fecha), total, ubicaciones, eventos: ev.rows,
-    flujos: flujos.map((f) => ({ ...f, origen: limpio(f.origen), destino: limpio(f.destino) })),
+    flujos: F2,
     // clase ABC / XYZ del SKU: consolidada (todos los CD) y en cada CD donde estuvo
     abc: abc && { metodo: abc.metodo, total: abc.m.get(`TODOS|${s}`) || null,
       porCd: Object.fromEntries([...new Set(ubicaciones.map((u) => u.cd))].sort().map((c) => [c, abc.m.get(`${c}|${s}`) || null])) },

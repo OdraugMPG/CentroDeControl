@@ -90,6 +90,8 @@ seed()   // aplica migraciones pendientes y catálogos base
     app.listen(port, () => console.log(servirWeb
       ? `Centro de control publicado en http://localhost:${port} (y en la red: http://<IP de este equipo>:${port}, zona ${process.env.TZ})`
       : `API del centro de control en http://localhost:${port}/api (zona ${process.env.TZ}, CORS: ${origenes.join(', ')})`));
+    // Precarga en memoria la Base de stock y la clasificación ABC/XYZ (la primera consulta de Sloting tarda ~15 s si están frías)
+    setTimeout(() => { import('./gestion/services/abastecimientoOsr.js').then((m) => m.baseSku()).catch(() => { /* sin Base: se carga al pedirla */ }); }, 3000);
     // Traspaso automático de tareas pendientes cada 5 minutos
     // y rotación semanal de turnos del personal (supervisores Paris y empresas externas)
     const tick = async () => {

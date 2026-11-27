@@ -14,6 +14,13 @@ export function AppProvider({ children }) {
   const [error, setError] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [proxima, setProxima] = useState(Date.now() + REFRESCO_MS);
+  // Actualización automática: pausada por defecto; cada usuario la puede reanudar (se recuerda en el navegador)
+  const [pausa, setPausaE] = useState(() => { try { return localStorage.getItem('cc:autoRefresco') !== 'on'; } catch { return true; } });
+  const setPausa = useCallback((v) => {
+    setPausaE(v);
+    try { localStorage.setItem('cc:autoRefresco', v ? 'off' : 'on'); } catch { /* sin almacenamiento */ }
+    if (!v) setProxima(Date.now() + REFRESCO_MS);
+  }, []);
   // undefined = comprobando la sesión; null = sin sesión; objeto = usuario conectado
   const [cuenta, setCuenta] = useState(undefined);
   const [toast, setToast] = useState(null);
@@ -57,16 +64,16 @@ export function AppProvider({ children }) {
 
   useEffect(() => { if (activa) refrescar(); }, [activa, refrescar]);
   useEffect(() => {
-    if (!activa) return;
+    if (!activa || pausa) return;
     const id = setInterval(() => { if (Date.now() >= proxima && !document.hidden && !cargando) refrescar(); }, 1000);
     return () => clearInterval(id);
-  }, [activa, proxima, cargando, refrescar]);
+  }, [activa, pausa, proxima, cargando, refrescar]);
 
   const usuario = activa ? cuenta : null;
   const puede = useCallback((...p) => puedeU(usuario, ...p), [usuario]);
 
   return (
-    <Ctx.Provider value={{ meta, snap, error, cargando, proxima, refrescar, cuenta, usuario, puede, cargarCuenta, salir, avisar, version, filtros, setFiltros }}>
+    <Ctx.Provider value={{ meta, snap, error, cargando, proxima, pausa, setPausa, refrescar, cuenta, usuario, puede, cargarCuenta, salir, avisar, version, filtros, setFiltros }}>
       {children}
       {toast && <div className={`toast ${toast.tipo === 'err' ? 'err' : ''}`} role="status">{toast.texto}</div>}
     </Ctx.Provider>

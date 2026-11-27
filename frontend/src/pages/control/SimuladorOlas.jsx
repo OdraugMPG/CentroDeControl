@@ -16,6 +16,14 @@ const CLAVE = 'cc-olas';
 
 const leer = () => { try { return { ...CONFIG, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') }; } catch { return CONFIG; } };
 const etiqueta = k => v => k === 'region' && REGIONES[v] ? `${v} ${REGIONES[v]}` : v;
+// Picking futuro: solo lo pendiente con fecha de salida desde hoy + N días (por defecto 2; el 28-11 toma desde el 30-11), y
+// opcionalmente hasta hoy + M días. Se recalcula con la fecha de cada día; se guarda en el navegador.
+const CLAVE_FUT = 'cc-olas-futuro';
+const FUTURO = { on: true, dias: 2, tope: '' };
+const leerFut = () => { try { return { ...FUTURO, ...JSON.parse(localStorage.getItem(CLAVE_FUT) || '{}') }; } catch { return FUTURO; } };
+const masDias = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const dmyIso = iso => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
+const rangoFut = f => (f.on ? { desde: masDias(Math.max(0, Number(f.dias) || 0)), hasta: f.tope !== '' && Number(f.tope) >= 0 ? masDias(Number(f.tope)) : '' } : null);
 const aListas = f => Object.fromEntries(Object.entries(f).filter(([, s]) => s.size).map(([k, s]) => [k, [...s]]));
 
 function descargarCSV(p, nombre) {
@@ -37,18 +45,23 @@ export default function SimuladorOlas() {
   const [err, setErr] = useState(null);
   const [sel, setSel] = useState(null);
   const [det, setDet] = useState(null);
+  const [fut, setFut] = useState(leerFut);
+  const salida = rangoFut(fut);
+  const sj = JSON.stringify(salida);
   const detalle = useRef(null);
   const cargaId = m.data?.carga?.id;
 
   useEffect(() => { try { localStorage.setItem(CLAVE, JSON.stringify(cfg)); } catch { /* sin almacenamiento */ } }, [cfg]);
+  useEffect(() => { try { localStorage.setItem(CLAVE_FUT, JSON.stringify(fut)); } catch { /* sin almacenamiento */ } }, [fut]);
 
   useEffect(() => {
     if (!cargaId) return;
     let vivo = true;
-    api.post('/olas/pivot', { filtros: aListas(filtros), filas: cfg.filas, columnas: cfg.columnas || null, medida: cfg.medida })
+    api.post('/olas/pivot', { filtros: aListas(filtros), salida, filas: cfg.filas, columnas: cfg.columnas || null, medida: cfg.medida })
       .then(d => { if (vivo) { setPiv(d); setErr(null); } }).catch(e => vivo && setErr(e.message));
     return () => { vivo = false; };
-  }, [cargaId, filtros, cfg.filas, cfg.columnas, cfg.medida]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cargaId, filtros, cfg.filas, cfg.columnas, cfg.medida, sj]);
 
   // Detalle de la celda seleccionada
   useEffect(() => {
@@ -57,9 +70,10 @@ export default function SimuladorOlas() {
     const f = aListas(filtros);
     if (sel.f !== undefined) f[cfg.filas] = [sel.f];
     if (sel.c !== undefined && cfg.columnas) f[cfg.columnas] = [sel.c];
-    api.post('/olas/detalle', { filtros: f, limite: 500 }).then(d => vivo && setDet(d)).catch(e => vivo && setDet({ error: e.message }));
+    api.post('/olas/detalle', { filtros: f, salida, limite: 500 }).then(d => vivo && setDet(d)).catch(e => vivo && setDet({ error: e.message }));
     return () => { vivo = false; };
-  }, [sel, cargaId, filtros, cfg.filas, cfg.columnas]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel, cargaId, filtros, cfg.filas, cfg.columnas, sj]);
 
   if (!m.data) return <Cargando error={m.error} />;
   const { carga, campos, medidas, valores } = m.data;
@@ -84,6 +98,20 @@ export default function SimuladorOlas() {
   return (
     <>
       <PageHead title="Simulador de olas" sub={`${carga.archivo}, cargado ${fechaHora(new Date(carga.cargado_en).getTime())}${carga.cargado_por ? ` por ${carga.cargado_por}` : ''}`} />
+
+      <div className="filters" aria-label="Picking futuro" style={{ alignItems: 'center', gap: 10, padding: '8px 10px', border: '1px solid var(--line)', borderRadius: 8, marginBottom: 8 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, margin: 0 }}>
+          <input type="checkbox" checked={fut.on} onChange={e => { setFut({ ...fut, on: e.target.checked }); setSel(null); }} /> Picking futuro</label>
+        {fut.on ? <>
+          <span>fecha de salida desde hoy +</span>
+          <input type="number" min="0" max="30" aria-label="Días desde hoy" style={{ width: 64 }} value={fut.dias} onChange={e => { setFut({ ...fut, dias: e.target.value }); setSel(null); }} />
+          <span>días{salida?.desde ? <> (<b>desde el {dmyIso(salida.desde)}</b>)</> : ''}</span>
+          <span className="muted">· hasta hoy +</span>
+          <input type="number" min="0" max="60" aria-label="Días hasta (opcional)" placeholder="sin tope" style={{ width: 84 }} value={fut.tope} onChange={e => { setFut({ ...fut, tope: e.target.value }); setSel(null); }} />
+          <span className="muted">{salida?.hasta ? `días (hasta el ${dmyIso(salida.hasta)})` : 'días (opcional)'}</span>
+          <span className="muted" style={{ flexBasis: '100%', fontSize: 12.5 }}>Lo pendiente con salida anterior no entra: la tabla, el detalle y el consumo vs stock (qué abastecer en OSR) muestran solo el picking futuro. Se mueve solo cada día.</span>
+        </> : <span className="muted">Desactivado: se muestra todo lo pendiente del archivo, sin importar la fecha de salida.</span>}
+      </div>
 
       <div className="filters" aria-label="Filtros del simulador">
         {cfg.visibles.filter(x => valores[x]).map(x => (
@@ -143,7 +171,7 @@ export default function SimuladorOlas() {
               : [{ label: 'Total', backgroundColor: css('--blue'), borderRadius: 2, data: p.claveFilas.map(f => p.totFila[f]) }] }} />
         </Card>)}
 
-      <ConsumoOlas filtros={aListas(filtros)} cargaId={cargaId} />
+      <ConsumoOlas filtros={aListas(filtros)} salida={salida} cargaId={cargaId} />
 
       {sel && (
         <section className="card" ref={detalle}>

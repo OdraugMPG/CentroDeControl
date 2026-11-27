@@ -5,6 +5,7 @@ import { fechaOperativa, turnoActual, ultimoTurno, diaOperativo } from '../lib/t
 import { referencia, controlPorHora } from './control.js';
 import { citasDelDia, porHora, ritmoUltimaHora } from './recepcion.js';
 import { pendientesDeCierre } from './cierre.js';
+import { almacenResumen } from './almacenResumen.js';
 
 const ultimaDe = tabla => q(`SELECT * FROM ${tabla} WHERE carga_id = (SELECT MAX(carga_id) FROM ${tabla})`);
 
@@ -28,6 +29,7 @@ export async function snapshot() {
     q(`SELECT DISTINCT ON (tipo) tipo, corte, cargado_en, archivo FROM cargas WHERE tipo IN ('recepcion','almacenamiento') ORDER BY tipo, id DESC`)
   ]);
   const ctrl = base ? await controlPorHora(base.fecha, base.turno, R) : null;
+  const almReal = await almacenResumen(fechaBase, Number(c.p.minUbicar) || 90).catch(() => null);
 
   return {
     ahora: R.ahora,
@@ -44,7 +46,8 @@ export async function snapshot() {
     almacenamiento: {
       zonas: zonas.rows,
       lpns: lpns.rows.map(l => ({ ...l, t: l.fecha_recepcion ? new Date(l.fecha_recepcion).getTime() : null })),
-      reposiciones: repos.rows
+      reposiciones: repos.rows,
+      real: almReal
     },
     control: ctrl && { fecha: base.fecha, turno: base.turno, pct: ctrl.pct, u: ctrl.u, mAc: ctrl.mAc, ultT: ctrl.ultT,
       rows: ctrl.rows.map(r => ({ area: r.area, nombre: r.nombre, pct: r.pct, ult: r.ult, bajo: r.bajo })) },

@@ -12,7 +12,7 @@ import { listarTareas, actualizarTarea, cierreConStock, kpi, archivoTurno, archi
 import { dashboardSlow, evolucionSlow, opciones, simularSlow, archivoSlow, generarColaSlow, colaSlow, vaciarColaSlow, cargarListadoSlow, borrarListadoSlow, validarListadoSlow, archivoListadoSlow } from '../gestion/services/slow.js';
 import { abcXyz, guardarAbcXyz, cargarHistoria, borrarHistoria } from '../gestion/services/abcXyz.js';
 import { historiaClases } from '../gestion/services/historiaClases.js';
-import { agendaOsr } from '../gestion/services/agendaOsr.js';
+import { agendaOsr, archivoAgendaOsr } from '../gestion/services/agendaOsr.js';
 import { opcionesLayout, simularLayout, archivoLayout, guardarExcluidos } from '../gestion/services/layout.js';
 import { cargarMaestro, infoMaestro } from '../gestion/services/ubicMaestro.js';
 import { optimizacion, generarReasignacion, simularOsr, generarIngresoOsr, consolidacionCds, archivoConsolidacionCds,
@@ -20,6 +20,9 @@ import { optimizacion, generarReasignacion, simularOsr, generarIngresoOsr, conso
 import { cargarProyeccion, borrarProyeccion, simularAbastecimiento, archivoAbastecimiento, versionesProyeccion, activarVersionProyeccion } from '../gestion/services/abastecimientoOsr.js';
 import { configEventos, guardarConfigEventos, restablecerConfigEventos, deptosEventos, simularTodo, simularEvento, archivoEvento, archivoTodo } from '../gestion/services/eventosOsr.js';
 import { cargarVentaCd, borrarVentaCd, participacion, archivoParticipacion } from '../gestion/services/participacionCd.js';
+import { subirParticipacion, archivoSubirParticipacion } from '../gestion/services/subirParticipacionOsr.js';
+import { planEvento, archivoPlanEvento, ventaEvento } from '../gestion/services/planEvento.js';
+import { stockGeneral, archivoStockGeneral } from '../gestion/services/stockGeneral.js';
 import { potencialOsr, archivoPotencialOsr } from '../gestion/services/potencialOsr.js';
 import { sugerenciaOsr } from '../gestion/services/sugerenciaOsr.js';
 import { pickingOsr } from '../gestion/services/pickingOsr.js';
@@ -161,6 +164,14 @@ app.post('/layout/excluidos', r((req) => guardarExcluidos(req.body?.deptos)));
 app.post('/optimizacion/osr/simular', r((req) => simularOsr(req.body || {})));
 app.post('/optimizacion/osr/potencial', r((req) => potencialOsr(req.body || {})));
 app.post('/optimizacion/osr/agenda', r((req) => agendaOsr(req.body || {})));
+app.post('/optimizacion/osr/participacion', r((req) => subirParticipacion(req.body || {})));
+app.post('/optimizacion/osr/evento', r((req) => planEvento(req.body || {})));
+app.post('/optimizacion/osr/evento/venta', r((req) => ventaEvento(req.body || {})));
+app.get('/optimizacion/osr/evento/excel', r(async (req, res) => enviarXlsx(res, await archivoPlanEvento(req.query))));
+app.get('/stock/general', r((req) => stockGeneral(req.query || {})));
+app.get('/stock/general/excel', r(async (req, res) => enviarXlsx(res, await archivoStockGeneral(req.query))));
+app.get('/optimizacion/osr/participacion/excel', r(async (req, res) => enviarXlsx(res, await archivoSubirParticipacion(req.query))));
+app.get('/optimizacion/osr/agenda/excel', r(async (req, res) => enviarXlsx(res, await archivoAgendaOsr(req.query))));
 app.post('/optimizacion/osr/totes', r((req) => totesOsr(req.body || {})));
 app.post('/optimizacion/osr/totes/distribucion', subir.single('archivo'), r(async (req) => {
   if (!req.file) throw Object.assign(new Error('Adjunta el archivo con la distribución de totes del OSR.'), { status: 400 });

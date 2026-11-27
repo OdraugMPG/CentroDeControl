@@ -189,8 +189,8 @@ function BarraFiltros({ op, f, setF, TR }) {
       <label className="flt-campo">Ventas
         <select value={typeof f.ventas === 'string' ? f.ventas : '*'} onChange={(e) => set('ventas')(e.target.value)}><option value="=0">= 0 (sin venta)</option><option value=">0">&gt; 0 (con venta)</option><option value="*">Todas</option></select></label>
       <label className="flt-campo">Unidades
-        <input className="w70" type="number" min="0" placeholder="mín." value={f.unidades.min} onChange={(e) => set('unidades')({ ...f.unidades, min: e.target.value })} />
-        <input className="w70" type="number" min="0" placeholder="máx." value={f.unidades.max} onChange={(e) => set('unidades')({ ...f.unidades, max: e.target.value })} /></label>
+        <input className="w70" type="number" min="0" placeholder="≥ mín." title="Unidades mayores o iguales a" value={f.unidades.min} onChange={(e) => set('unidades')({ ...f.unidades, min: e.target.value })} />
+        <input className="w70" type="number" min="0" placeholder="≤ máx." title="Unidades menores o iguales a" value={f.unidades.max} onChange={(e) => set('unidades')({ ...f.unidades, max: e.target.value })} /></label>
       {(f.cds.length + f.temporadas.length + f.deptos.length + f.meses.length + f.tramos.length > 0 || f.unidades.min !== '' || f.unidades.max !== '' || f.ventas !== '=0') && (
         <button type="button" className="btn sm" onClick={() => setF(F0)}>Limpiar filtros</button>)}
     </div>

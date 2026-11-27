@@ -368,6 +368,16 @@ async function calcular(params = {}) {
   if (tipo) skus = skus.filter((s) => (tipo === '111' ? s.hoy.a : tipo === '121' ? s.hoy.b : s.hoy.c) > 0);
   if (depto) skus = skus.filter((s) => s.depto === depto);
   if (buscar) skus = skus.filter((s) => normTxt(s.sku).includes(buscar) || normTxt(s.nombre).includes(buscar));
+  // cantidad de totes (LOAD_UNIT distintos) del SKU hoy, por rangos de 10 (multi selección: '1-10|11-20'; '101-' = más de 100)
+  const rangos = String(params.rangos || '').split('|').map((x) => x.trim()).filter(Boolean)
+    .map((x) => { const [a, b] = x.split('-'); return [Number(a) || 0, b === undefined || b === '' ? Infinity : Number(b)]; });
+  const enRango = (n) => rangos.some(([a, b]) => n >= a && n <= b);
+  if (rangos.length) skus = skus.filter((s) => enRango(s.lus.length));
+  const maxT = todos.reduce((m, s) => Math.max(m, s.lus.length), 0);
+  const rangosTotes = [];
+  for (let a = 1; a <= Math.min(maxT, 100); a += 10) rangosTotes.push({ k: `${a}-${a + 9}`, nom: `${a} a ${a + 9}`, a, b: a + 9 });
+  if (maxT > 100) rangosTotes.push({ k: '101-', nom: 'más de 100', a: 101, b: Infinity });
+  for (const r of rangosTotes) r.skus = todos.filter((s) => s.lus.length >= r.a && s.lus.length <= r.b).length;
   const resumen = resumenRecall(skus);
   const accion = String(params.accion || 'RECALL');
   const lista = skus.filter((s) => (accion === 'RECALL' ? s.accion === 'CONSOLIDAR' || s.accion === 'REEMPACAR' : accion === 'TODOS' ? true : s.accion === accion));
@@ -403,7 +413,7 @@ async function calcular(params = {}) {
   });
   return {
     cargada: true, fecha, fechas: cargas.map((c) => c.fecha), archivo: carga.archivo, cargado: carga.cargado, opciones: o,
-    tipos: TIPOS, tramos: TRAMOS.map(([k, n]) => ({ k, n })), acciones: ACCIONES,
+    tipos: TIPOS, tramos: TRAMOS.map(([k, n]) => ({ k, n })), acciones: ACCIONES, rangosTotes: rangosTotes.map(({ k, nom, skus: n }) => ({ k, nom, skus: n })),
     ocup: { porTipo: oc.porTipo, tot: oc.tot }, resumen, accion, maxTotes: tope, lista, limite: LIM,
     porDepto: [...pd.values()].sort((a, b) => b.ahorro - a.ahorro), deptos: [...new Set(filas.map((x) => x.depto))].sort(), evolucion, esc, comp, filas, lusM: oc.lus,
   };

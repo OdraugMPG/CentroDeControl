@@ -15,7 +15,8 @@ export const MODULOS = [
     ['/gestion/turno', 'Mi turno', 'gd.turno'], ['/gestion/cierre', 'Cierre por tareas', 'gd.cierre']]],
   // Sloting: las vistas siguen en /gestion y con sus permisos de Gestión diaria
   ['slot', 'Sloting', [
-    ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
+    // Stock general usa el permiso de ABC / XYZ
+    ['/gestion/stock', 'Stock general', 'gd.abc'], ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
     ['/gestion/osr', 'Abastecimiento OSR', 'gd.osr'], ['/gestion/osr-historia', 'Evolución OSR', 'gd.osr'], ['/gestion/participacion', 'Participación por CD', 'gd.participacion'],
     ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'], ['/gestion/layout', 'Layout', 'gd.layout'],
     // Movimientos de SKU: su ruta sigue en /inventario y con su permiso de Gestión de inventario

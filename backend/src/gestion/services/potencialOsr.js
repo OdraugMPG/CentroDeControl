@@ -55,6 +55,8 @@ export async function calcularPotencial(params = {}) {
   const ssDias = params.ssDias === undefined || params.ssDias === '' ? 7 : n0(params.ssDias), ssMin = n0(params.ssMin), maxSkus = Math.floor(n0(params.maxSkus));
   const soloOsr = params.soloDeptosOsr === true || params.soloDeptosOsr === 'true' || params.soloDeptosOsr === '1';
   const listaOsr = deptosPrioritarios(p.deptosOsr);
+  // deptos elegidos (uno o varios, separados por '|'): acotan todo el escenario
+  const depSel = new Set(String(params.deptos || '').split('|').map((x) => x.trim()).filter(Boolean));
   const okApt = (a) => apt === 'TODOS' || a === 'Y' || (apt === 'REV' && a === 'REVISION');
   const cdsTodos = new Set();
   const bufferTodos = String(p.cdsBuffer || '').split('|').map(up).filter(Boolean);
@@ -77,6 +79,7 @@ export async function calcularPotencial(params = {}) {
     if (!okApt(aptitud)) continue;
     if (enOsr === 'SIN' && x.osr > 0) continue;
     if (soloOsr && !listaOsr.has(x.cod)) continue;
+    if (depSel.size && !depSel.has(x.depto)) continue;
     const ventaDia = x.vta / DIAS_VENTAS;
     if (fuera <= minFuera || ventaDia < minVenta) continue;
     const { categoria, factor } = conEvt ? evt.deDepto(x.depto) : { categoria: '', factor: 1 };
@@ -113,7 +116,7 @@ export async function calcularPotencial(params = {}) {
   const cds = [...cdsTodos].filter((cd) => cd !== up(osr)).sort(cmp);
 
   const ventaTot = skus.reduce((s, x) => s + x.vta, 0) / DIAS_VENTAS;
-  const noY = await sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr });
+  const noY = await sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr, depSel });
 
   // almacenamiento en totes de OSR: compartimentos por SKU y totes equivalentes (vs todo en totes enteros)
   const modoTote = params.tote in TOTES ? params.tote : 'AUTO';
@@ -163,7 +166,8 @@ export async function calcularPotencial(params = {}) {
     partAntes: ventaTot ? ventaOsr / ventaTot : 0, partDespues: ventaTot ? (ventaOsr + tot.ventaDia - sale.ventaDia) / ventaTot : 0,
   };
   return {
-    carga, osr, hayCol, cds, noY, balance, buffer: [...buffer], cdsBuffer: bufferTodos, eventos: evt.eventos, evento: evt.evento, evtGeneral: evt.general, conf: { clases: [...sel], aptitud: apt, enOsr, cdsSel, minFuera, minVenta, dias, soloOsr, ssDias, ssMin, maxSkus, evtModo: modoEvt, evtMin, tote: modoTote, capTote, capGlobal: caps.global },
+    carga, osr, hayCol, cds, noY, balance, buffer: [...buffer], cdsBuffer: bufferTodos, eventos: evt.eventos, evento: evt.evento, evtGeneral: evt.general, opcDeptos: [...new Map(skus.filter((x) => x.depto).map((x) => [x.depto, listaOsr.has(x.cod)])).entries()].sort((a, b) => cmp(a[0], b[0])).map(([depto, osr]) => ({ depto, osr })),
+    conf: { deptosSel: [...depSel], clases: [...sel], aptitud: apt, enOsr, cdsSel, minFuera, minVenta, dias, soloOsr, ssDias, ssMin, maxSkus, evtModo: modoEvt, evtMin, tote: modoTote, capTote, capGlobal: caps.global },
     universo: { skus: universo.length, fuera: sum(universo, 'fuera') }, matriz, tot, porCd: [...porCdM.values()].sort((a, b) => b.unidades - a.unidades),
     deptos, elegidos,
   };
@@ -196,7 +200,7 @@ export async function capacidadTotes(carga, osr, skus) {
  * SKU con stock en OSR y Logística OSR distinta de Y (N, REVISION, sin dato…): unidades y ubicaciones que ocupan en OSR,
  * cuántas ubicaciones quedarían vacías al retirarlos (no comparten la ubicación con otro SKU) y su venta diaria.
  */
-async function sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr }) {
+async function sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr, depSel = new Set() }) {
   const ubOsr = new Map(), skusEnUb = new Map();
   for (const f of await filasDeCarga(carga.id)) {
     if (up(f.cd) !== osr || !f.sku || !(f.qty > 0)) continue;
@@ -205,7 +209,7 @@ async function sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr
     if (!skusEnUb.has(f.ubic)) skusEnUb.set(f.ubic, new Set());
     skusEnUb.get(f.ubic).add(f.sku);
   }
-  const todos = skus.filter((x) => x.osr > 0 && x.log !== 'Y' && (!soloOsr || listaOsr.has(x.cod))).map((x) => {
+  const todos = skus.filter((x) => x.osr > 0 && x.log !== 'Y' && (!soloOsr || listaOsr.has(x.cod)) && (!depSel.size || depSel.has(x.depto))).map((x) => {
     const ub = [...(ubOsr.get(x.sku) || [])];
     return { sku: x.sku, desc: x.desc, depto: x.depto, matriz: x.matriz, abc: x.abc, aptitud: aptitudDe(x.log), osr: x.osr, fuera: x.fuera,
       ubic: ub.length, libera: ub.filter((u) => skusEnUb.get(u).size === 1).length, ventaDia: x.vta / DIAS_VENTAS };
@@ -256,7 +260,7 @@ export async function archivoPotencialOsr(params = {}) {
     [`POTENCIAL DE INGRESO A ${d.osr} · Base del ${fmtFecha(fecha)}`], [],
     ['Clases ABC-XYZ', c.clases.join(', ')], ['Aptitud', APTITUD[c.aptitud]], ['Stock en OSR', EN_OSR[c.enOsr]],
     ['CD de origen', c.cdsSel.length ? c.cdsSel.join(', ') : 'Todos'], ['Stock fuera de OSR mayor que', c.minFuera], ['Venta diaria mínima', c.minVenta],
-    ['Días de cobertura a ingresar', c.dias || 'Todo lo disponible'], ['Solo deptos OSR', c.soloOsr ? 'SI' : 'NO'],
+    ['Días de cobertura a ingresar', c.dias || 'Todo lo disponible'], ['Solo deptos OSR', c.soloOsr ? 'SI' : 'NO'], ['Deptos', c.deptosSel.length ? c.deptosSel.join(', ') : 'Todos'],
     ['Stock de seguridad fuera de OSR', `${c.ssDias} días de venta${c.ssMin ? `, mínimo ${c.ssMin} u.` : ''}`], ['Máximo de SKU a ingresar', c.maxSkus || 'Sin tope'], ['Stock no considerado (CD buffer)', d.buffer.join(', ') || '—'],
     ['Almacenamiento en OSR', `${TOTES[c.tote]} · capacidad tote entero: ${c.capTote ? `${c.capTote} u. (fija)` : `por depto (percentil 90 de OSR; general ${c.capGlobal} u.)`}`],
     ['Evento', d.evento ? `${d.evento.evento} (${fmtFecha(d.evento.inicio)} al ${fmtFecha(d.evento.fin)}) · ${MODO_EVT[c.evtModo]}${c.evtMin ? ` · factor mínimo ${c.evtMin}` : ` · GENERAL ${d.evtGeneral}`}` : 'Sin evento'], [],

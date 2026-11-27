@@ -205,7 +205,7 @@ function Evolucion({ r }) {
 }
 
 export default function RecallTotes() {
-  const [f, setF] = useState({ fecha: '', llenado: '', minAhorro: '', minTotes: '', maxTotes: '', tipo: '', depto: '', buscar: '', accion: 'RECALL' });
+  const [f, setF] = useState({ fecha: '', llenado: '', minAhorro: '', minTotes: '', maxTotes: '', tipo: '', depto: '', buscar: '', accion: 'RECALL', rangos: '' });
   const [r, cargando] = usar('/api/optimizacion/osr/recall', f, [JSON.stringify(f)]);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   if (!r) return <div className="sec"><p className="note">{cargando ? 'Calculando…' : ''}</p></div>;
@@ -251,6 +251,13 @@ export default function RecallTotes() {
           <input id="rt-mt" type="number" className="w90" min="1" placeholder="todos" value={f.maxTotes} onChange={(e) => set('maxTotes')(e.target.value)} /></div>
         <div><span className="lbl">Tipo de tote de hoy</span>
           <div className="chips">{[['', 'Todos'], ['111', 'Full'], ['121', 'Half'], ['141', 'Quarter']].map(([k, t]) => <button key={k} className="chip" aria-pressed={f.tipo === k} onClick={() => set('tipo')(k)}>{t}</button>)}</div></div>
+        {(r.rangosTotes || []).length > 0 && (() => {
+          const sel = f.rangos ? f.rangos.split('|') : [];
+          const tog = (k) => set('rangos')((sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]).join('|'));
+          return <div><span className="lbl" title="Cantidad de totes (LOAD_UNIT distintos) en que está hoy el SKU. Se pueden elegir varios rangos.">Totes por SKU hoy</span>
+            <div className="chips"><button className="chip" aria-pressed={!sel.length} onClick={() => set('rangos')('')}>Todos</button>
+              {r.rangosTotes.map((x) => <button key={x.k} className="chip" aria-pressed={sel.includes(x.k)} onClick={() => tog(x.k)} title={`${fmt(x.skus)} SKU`}>{x.nom} <span className="note" style={{ margin: 0 }}>({fmt(x.skus)})</span></button>)}</div></div>;
+        })()}
         <div><label className="lbl" htmlFor="rt-dep">Depto</label>
           <select id="rt-dep" value={f.depto} style={{ maxWidth: 230 }} onChange={(e) => set('depto')(e.target.value)}><option value="">Todos</option>{r.deptos.map((d) => <option key={d}>{d}</option>)}</select></div>
         <div><label className="lbl" htmlFor="rt-b">Buscar SKU o descripción</label>

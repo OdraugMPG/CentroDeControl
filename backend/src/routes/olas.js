@@ -33,8 +33,12 @@ const campo = (k, nombre) => { if (!CAMPO[k]) throw bad(`Campo desconocido en ${
 const ultima = async () => (await q(`SELECT * FROM cargas WHERE tipo = 'olas' ORDER BY id DESC LIMIT 1`)).rows[0];
 
 // WHERE con la carga y los filtros {campo: [valores]}; lista vacía = todos
-function donde(cargaId, filtros = {}) {
+// salida = {desde, hasta} (YYYY-MM-DD, cada uno opcional): rango de fecha de salida (picking futuro: desde hoy + N días)
+const esFecha = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+function donde(cargaId, filtros = {}, salida = null) {
   const params = [cargaId], cond = ['carga_id = $1'];
+  if (salida && esFecha(salida.desde)) { params.push(salida.desde); cond.push(`fecha_salida >= $${params.length}::date`); }
+  if (salida && esFecha(salida.hasta)) { params.push(salida.hasta); cond.push(`fecha_salida <= $${params.length}::date`); }
   for (const [k, vals] of Object.entries(filtros || {})) {
     if (!Array.isArray(vals) || !vals.length) continue;
     params.push(vals.map(String));
@@ -63,7 +67,7 @@ r.post('/pivot', ah(async (req, res) => {
   const filas = campo(f || 'fecha_salida', 'filas');
   const columnas = c ? campo(c, 'columnas') : null;
   if (!MEDIDAS[medida]) throw bad(`Medida desconocida: ${medida}`);
-  const w = donde(carga.id, filtros);
+  const w = donde(carga.id, filtros, req.body?.salida);
   const agg = MEDIDAS[medida][1];
   const fe = expr(filas), ce = columnas && expr(columnas);
   const [celdas, kpis, disponibles] = await Promise.all([
@@ -96,7 +100,7 @@ r.post('/pivot', ah(async (req, res) => {
 r.post('/detalle', ah(async (req, res) => {
   const carga = await ultima();
   if (!carga) return res.json({ total: 0, lineas: [] });
-  const w = donde(carga.id, req.body?.filtros);
+  const w = donde(carga.id, req.body?.filtros, req.body?.salida);
   const limite = Math.min(500, Math.max(1, +req.body?.limite || 200));
   const [{ rows: [t] }, { rows }] = await Promise.all([
     q(`SELECT COUNT(*) AS total, SUM(qty) AS unidades FROM olas_lineas WHERE ${w.sql}`, w.params),
@@ -112,7 +116,7 @@ r.post('/consumo', ah(async (req, res) => {
   const carga = await ultima();
   if (!carga) return res.json({ carga: null });
   const b = req.body || {};
-  res.json({ carga, ...(await consumoVsStock(donde(carga.id, b.filtros), { minOsr: Math.max(0, Number(b.minOsr) || 0), incluirY: !!b.incluirY })) });
+  res.json({ carga, ...(await consumoVsStock(donde(carga.id, b.filtros, b.salida), { minOsr: Math.max(0, Number(b.minOsr) || 0), incluirY: !!b.incluirY })) });
 }));
 
 export default r;

@@ -62,7 +62,7 @@ export function mAlmacen(snap, p) {
   const pos = sum(A.zonas, z => z.posiciones), occ = sum(A.zonas, z => z.ocupadas);
   const zonas = A.zonas.map(z => ({ ...z, u: z.ocupadas / z.posiciones })).sort((a, b) => b.u - a.u);
   return { A, pend, util: pos ? occ / pos : null, zonas, maxAge: pend.length ? Math.max(...pend.map(l => minsDesde(l.t, snap.ahora))) : 0,
-    urg: sum(A.reposiciones, r => r.urgentes), repo: sum(A.reposiciones, r => r.pendientes), ubicados: A.lpns.filter(l => l.estado === 'Ubicado') };
+    urg: sum(A.reposiciones, r => r.urgentes), repo: sum(A.reposiciones, r => r.pendientes), ubicados: A.lpns.filter(l => l.estado === 'Ubicado'), real: A.real || null };
 }
 
 // Alertas transversales: [nivel, ruta, título, detalle]
@@ -78,6 +78,8 @@ export function alertas(snap, R, A, P, p) {
   if (R.citas.length && R.ritmo < p.metaRecepcionHora * 0.85) L.push(['', '/recepcion', `Ritmo de recepción ${N(R.ritmo)}/h, meta ${N(p.metaRecepcionHora)}/h`, 'Últimos 60 minutos']);
   A.zonas.filter(z => z.u > p.umbralZona).forEach(z => L.push(['crit', '/almacenamiento', `${z.zona} al ${pctf(z.u)} de ocupación`, 'Almacenamiento']));
   if (A.maxAge > p.minUbicar) L.push(['', '/almacenamiento', `LPN sin ubicar desde hace ${fmtAge(A.maxAge)}`, `${A.pend.length} LPN por ubicar`]);
+  const v3 = A.real?.pendiente?.tramos.find(t => t.t === 'Más de 3 días')?.n || 0;
+  if (v3) L.push(['', '/almacenamiento', `${N(v3)} LPN por almacenar con más de 3 días`, `${N(A.real.pendiente.lpn)} LPN en la foto de pendiente`]);
   if (A.urg) L.push(['crit', '/almacenamiento', `${A.urg} reposiciones urgentes`, 'Ubicaciones de picking sin stock']);
   if (P.riesgo.length) L.push(['crit', '/pedidos', `${N(sum(P.riesgo, r => r.qty))} un. con compromiso hoy aún sin llegar a despacho`, `${uniq(P.riesgo, 'orden')} órdenes`]);
   (snap.control?.rows || []).filter(r => r.bajo).forEach(r =>

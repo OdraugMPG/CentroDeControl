@@ -16,6 +16,8 @@ const plata = (v) => (v === null || v === undefined ? '—' : '$' + N(v));
 const dia = (f) => (f ? `${diaNombre(f).slice(0, 3)} ${dm(f)}` : '—');
 const VISTAS = [['agenda', 'Agenda'], ['cumplimiento', 'Cumplimiento'], ['variacion', 'Variación entre versiones']];
 const COL_ESTADO = { Cumplido: 'cerrada', Parcial: 'abierta', 'Sin recepción': 'vencida' };
+// El CD es el local 100: la agenda trae todos los locales, pero se muestra el 100 salvo que se elija otro (o Todos).
+const LOCAL_DEF = '100';
 const COL_CAMBIO = { Nueva: '--teal', Eliminada: '--red', Reagendada: '--yellow', 'Cambio de unidades': '--blue' };
 
 function Agenda({ d, depto, setDepto }) {
@@ -55,8 +57,9 @@ function Agenda({ d, depto, setDepto }) {
         {grupo('Por origen', d.porOrigen, 'Origen')}
         {grupo('Por departamento', d.porDepto, 'Depto', setDepto)}
       </div>
-      {depto && d.skus && <Card title={`SKU esperados · ${depto} (${N(d.skus.length)})`} hint="Los SKU agendados del depto: si hoy están almacenados y en qué CD (última Base de stock), si no tienen stock hoy pero estuvieron antes, o si son nuevos (nunca vistos en las Bases ni en lo almacenado)."
-        actions={<button type="button" className="ghost" onClick={() => setDepto('')}>Quitar depto</button>}>
+      {d.skus && <Card title={`SKU esperados · ${depto || 'todos los deptos'} (${N(d.tot.skus)})`}
+        hint={`Los SKU agendados con los filtros de arriba: si hoy están almacenados y en qué CD (última Base de stock), si no tienen stock hoy pero estuvieron antes, o si son nuevos (nunca vistos en las Bases ni en lo almacenado).${d.skus.length < d.tot.skus ? ` Se evalúan los ${N(d.skus.length)} SKU con más unidades: acota el rango de fechas o elige un depto para verlos todos.` : ''}`}
+        actions={depto ? <button type="button" className="ghost" onClick={() => setDepto('')}>Quitar depto</button> : undefined}>
         <div className="row" style={{ gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
           <button type="button" className={!estSku ? 'btn' : 'ghost'} onClick={() => setEstSku('')}>Todos · {N(d.skus.length)}</button>
           {['Almacenado', 'Sin stock hoy', 'Nuevo'].map((e) => d.resumenSkus?.[e] && <button key={e} type="button" className={estSku === e ? 'btn' : 'ghost'} onClick={() => setEstSku(estSku === e ? '' : e)}
@@ -64,6 +67,7 @@ function Agenda({ d, depto, setDepto }) {
         </div>
         <TablaOrden filas={estSku ? d.skus.filter((x) => x.estado === estSku) : d.skus} inicial={['unidades', -1]} max={100} clave={(x) => x.sku} cols={[
           ['sku', 'SKU'], ['descripcion', 'Descripción', false, (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>],
+          ...(depto ? [] : [['depto', 'Depto', false, (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>]]),
           ['estado', 'Estado', false, (v) => <span className={`st ${v === 'Almacenado' ? 'cerrada' : v === 'Nuevo' ? 'abierta' : ''}`} style={v === 'Sin stock hoy' ? { background: 'var(--empty)' } : undefined}>{v}</span>],
           ['cds', 'Almacenado en (u.)', false, (v, x) => (v ? <span style={{ fontSize: 12.5 }}>{v}</span> : x.ultimaVez ? <span className="muted" style={{ fontSize: 12.5 }}>último stock {dmy(x.ultimaVez)}</span> : '—')],
           ['stock', 'Stock hoy', true, N], ['primera', 'Primera cita', false, dia], ['citas', 'Citas', true, N], ['ocs', 'OC', true, N, (v, x) => <span title={x.oc_lista || ''}>{N(v)}</span>],
@@ -195,7 +199,7 @@ function Variacion({ qs, versiones, carga }) {
 export default function Agendamiento() {
   const { puede } = useApp();
   const [vista, setVista] = useState('agenda');
-  const [f, setF] = useState({ carga: '', desde: '', hasta: '', flujo: '', origen: '', local: '', depto: '', buscar: '' });
+  const [f, setF] = useState({ carga: '', desde: '', hasta: '', flujo: '', origen: '', local: LOCAL_DEF, depto: '', buscar: '' });
   const [busca, setBusca] = useState('');
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
   const d = useCarga(() => api.get(`/agenda?${qs}`), [qs]);
@@ -215,12 +219,12 @@ export default function Agendamiento() {
           <label className="field" style={{ width: 'auto' }}><span>Hasta</span><input type="date" value={f.hasta} onChange={set('hasta')} /></label>
           <label className="field" style={{ width: 'auto' }}><span>Tipo de flujo</span><select value={f.flujo} onChange={set('flujo')}><option value="">Todos</option>{r.opciones.flujos.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Origen</span><select value={f.origen} onChange={set('origen')}><option value="">Todos</option>{r.opciones.origenes.map((x) => <option key={x}>{x}</option>)}</select></label>
-          <label className="field" style={{ width: 'auto' }}><span>Local</span><select value={f.local} onChange={set('local')}><option value="">Todos</option>{r.opciones.locales.map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label className="field" style={{ width: 'auto' }}><span>Local</span><select value={f.local} onChange={set('local')}><option value="">Todos</option>{r.opciones.locales.map((x) => <option key={x} value={x}>{x}{x === LOCAL_DEF ? ' (CD)' : ''}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Depto</span><select value={f.depto} onChange={set('depto')} style={{ maxWidth: 200 }}><option value="">Todos</option>{r.opciones.deptos.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Proveedor, OC o SKU</span>
             <input type="search" placeholder="Enter para buscar" value={busca} style={{ width: 190 }} onChange={(e) => { setBusca(e.target.value); if (!e.target.value) setF({ ...f, buscar: '' }); }}
               onKeyDown={(e) => e.key === 'Enter' && setF({ ...f, buscar: busca.trim() })} /></label>
-          {(f.desde || f.hasta || f.flujo || f.origen || f.local || f.depto || f.buscar) && <button type="button" className="ghost" onClick={() => { setBusca(''); setF({ ...f, desde: '', hasta: '', flujo: '', origen: '', local: '', depto: '', buscar: '' }); }}>Quitar filtros</button>}
+          {(f.desde || f.hasta || f.flujo || f.origen || f.local !== LOCAL_DEF || f.depto || f.buscar) && <button type="button" className="ghost" onClick={() => { setBusca(''); setF({ ...f, desde: '', hasta: '', flujo: '', origen: '', local: LOCAL_DEF, depto: '', buscar: '' }); }}>Quitar filtros</button>}
         </div>
         <div className="row" style={{ gap: 6, margin: '4px 0 12px' }}>{VISTAS.map(([k, t]) => <button key={k} type="button" className={vista === k ? 'btn' : 'ghost'} aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>)}</div>
         {vista === 'agenda' && <Agenda d={r} depto={f.depto} setDepto={(v) => setF({ ...f, depto: v })} />}

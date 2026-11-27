@@ -71,21 +71,21 @@ function TablaSkus({ datos, cds, osr }) {
   </>;
 }
 
-export default function ConsumoOlas({ filtros, cargaId }) {
+export default function ConsumoOlas({ filtros, salida = null, cargaId }) {
   const [minOsr, setMinOsr] = useState('');
   const [incluirY, setIncluirY] = useState(false);
   const [ver, setVer] = useState(() => { try { return localStorage.getItem('olasConsumoVer') || 'u'; } catch { return 'u'; } });
   const elegir = (v) => { setVer(v); try { localStorage.setItem('olasConsumoVer', v); } catch { /* sin almacenamiento */ } };
   const [r, setR] = useState(null);
   const [err, setErr] = useState(null);
-  const fj = JSON.stringify(filtros);
+  const fj = JSON.stringify(filtros), sj = JSON.stringify(salida);
   useEffect(() => {
     let vivo = true;
-    const t = setTimeout(() => api.post('/olas/consumo', { filtros, minOsr: Number(minOsr) || 0, incluirY })
+    const t = setTimeout(() => api.post('/olas/consumo', { filtros, salida, minOsr: Number(minOsr) || 0, incluirY })
       .then((d) => { if (vivo) { setR(d); setErr(null); } }).catch((e) => vivo && setErr(e.message)), 250);
     return () => { vivo = false; clearTimeout(t); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fj, minOsr, incluirY, cargaId]);
+  }, [fj, sj, minOsr, incluirY, cargaId]);
 
   const titulo = 'Consumo de la ola vs stock en cada CD';
   if (!r) return <Card title={titulo}><Cargando error={err} /></Card>;

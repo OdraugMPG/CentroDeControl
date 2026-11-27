@@ -5,6 +5,7 @@ import { q } from '../db.js';
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const LOTE_K = "coalesce(nullif(trim(a.lote_corregido), ''), a.lote)";
 // orden de compra: la unidad del análisis (agenda, cumplimiento y variación)
+const MAX_SKUS = 8000; // tope de filas de SKU esperados
 const OC_K = "coalesce(nullif(trim(a.oc), ''), '(sin OC)')";
 // depto: código y descripción juntos (Dpto + Departamento), como "620 CORSETERIA"
 const DEP = "nullif(trim(concat_ws(' ', a.dpto, a.departamento)), '')";
@@ -55,11 +56,11 @@ export async function agenda(p = {}) {
         sum(a.unidades)::float AS unidades, sum(a.monto)::float AS monto ${base} GROUP BY 1 ORDER BY 1`, args),
     agrup("coalesce(a.tipo_flujo, '(sin flujo)')"), agrup("coalesce(a.origen, '(sin origen)')"), agrup("coalesce(a.local, a.cod_local, '(sin local)')"),
     agrup(`coalesce(${DEP}, '(sin depto)')`),
-    // SKU esperados: solo con un departamento elegido
-    lista(p.depto).length ? q(`SELECT a.sku, min(a.fecha_cita)::text AS primera, max(a.fecha_cita)::text AS ultima, count(DISTINCT a.fecha_cita)::int AS citas,
+    // SKU esperados (de todos los deptos o del elegido), con los mismos filtros
+    q(`SELECT a.sku, string_agg(DISTINCT ${DEP}, ' · ') AS depto, min(a.fecha_cita)::text AS primera, max(a.fecha_cita)::text AS ultima, count(DISTINCT a.fecha_cita)::int AS citas,
         string_agg(DISTINCT a.proveedor, ' · ') AS proveedor, count(DISTINCT a.oc)::int AS ocs, string_agg(DISTINCT a.oc, ' · ') AS oc_lista,
         string_agg(DISTINCT coalesce(a.local, a.cod_local), ' · ') AS local, sum(a.unidades)::float AS unidades, sum(a.monto)::float AS monto
-      ${base} GROUP BY 1 ORDER BY unidades DESC LIMIT 5000`, args) : { rows: null },
+      ${base} GROUP BY 1 ORDER BY unidades DESC LIMIT ${MAX_SKUS}`, args),
     q(`SELECT ${OC_K} AS oc, min(a.fecha_cita)::text AS fecha, max(a.fecha_cita)::text AS hasta, count(DISTINCT a.fecha_cita)::int AS citas, max(a.proveedor) AS proveedor, max(a.rut) AS rut,
         max(a.tipo_flujo) AS flujo, max(a.origen) AS origen, string_agg(DISTINCT coalesce(a.local, a.cod_local), ' · ') AS local,
         string_agg(DISTINCT ${DEP}, ' · ') AS depto, count(DISTINCT a.sku)::int AS skus, sum(a.unidades)::float AS unidades, sum(a.monto)::float AS monto
@@ -101,7 +102,7 @@ export async function agenda(p = {}) {
     });
   }
   return {
-    carga, versiones, tot: tot.rows[0], porDia: dia.rows.map((x) => ({ ...x, flujos: porDiaFlujo[x.fecha] || {} })),
+    maxSkus: MAX_SKUS, carga, versiones, tot: tot.rows[0], porDia: dia.rows.map((x) => ({ ...x, flujos: porDiaFlujo[x.fecha] || {} })),
     porFlujo: flujo.rows, porOrigen: origen.rows, porLocal: local.rows, porDepto: depto.rows, skus, resumenSkus, ordenes: ordenes.rows,
     opciones: { flujos: (o.flujos || []).sort(), origenes: (o.origenes || []).sort(), locales: (o.locales || []).sort(), deptos: (o.deptos || []).sort() },
   };

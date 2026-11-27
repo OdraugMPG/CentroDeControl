@@ -124,6 +124,12 @@ function MatrizMov({ M, metodo, clase, setClase }) {
   );
 }
 
+// Turnos del WMS (recepcion_almacenado): AM 06–14, PM 14–22, Noche 22–06. Los movimientos sin registro de almacenamiento no tienen hora.
+const TURNOS = [['AM', 'AM', '06 a 14 h', '--yellow'], ['PM', 'PM', '14 a 22 h', '--blue'], ['NOC', 'Noche', '22 a 06 h', '--violet'], [null, 'Sin registro', 'sin hora en el WMS', '--slate']];
+const tDe = (t) => TURNOS.find((x) => x[0] === (t || null)) || TURNOS[3];
+const horasTxt = (f) => (f.horas || []).map((r) => `${dm(r.dia)} ${String(r.hora ?? '').padStart(2, '0')}h · ${tDe(r.turno)[1]} · ${N(r.qty)} u.${r.usuario ? ` · ${r.usuario}` : ''}`).join(String.fromCharCode(10));
+const chipTurno = (f) => (f.turno ? <span className="flujo-chip" style={{ '--c': `var(${tDe(f.turno)[3]})` }} title={horasTxt(f)}>{tDe(f.turno)[1]}</span> : null);
+
 const TIPO_FLUJO = { traslado: ['Traslado', '--blue'], entrada: ['Entrada', '--teal'], salida: ['Salida', '--slate'] };
 const lugar = (x) => (x ? <><b>{x.ubicacion}</b> <span className="muted">{x.cd} · {N(x.antes)} → {N(x.despues)}</span></> : <span className="muted">—</span>);
 
@@ -134,9 +140,9 @@ function Trazabilidad({ h }) {
   const sum = (t) => F.filter((f) => f.tipo === t).reduce((a, f) => a + f.qty, 0);
   const n = (t) => F.filter((f) => f.tipo === t).length;
   const sel = ver === 'todo' ? F : F.filter((f) => f.tipo === ver);
-  const csv = () => descargar([['Desde', 'Hasta', 'Tipo', 'CD origen', 'Ubicación origen', 'Origen antes', 'Origen después', 'CD destino', 'Ubicación destino', 'Destino antes', 'Destino después', 'Cantidad', 'Entre CD'],
+  const csv = () => descargar([['Desde', 'Hasta', 'Tipo', 'CD origen', 'Ubicación origen', 'Origen antes', 'Origen después', 'CD destino', 'Ubicación destino', 'Destino antes', 'Destino después', 'Cantidad', 'Entre CD', 'Turno', 'Registros WMS (día hora · turno · u. · usuario)'],
     ...F.map((f) => [f.desde, f.fecha, TIPO_FLUJO[f.tipo][0], f.origen?.cd ?? '', f.origen?.ubicacion ?? '', f.origen?.antes ?? '', f.origen?.despues ?? '',
-      f.destino?.cd ?? '', f.destino?.ubicacion ?? '', f.destino?.antes ?? '', f.destino?.despues ?? '', f.qty, f.entreCd ? 'SI' : ''])], `trazabilidad_sku_${h.sku}.csv`);
+      f.destino?.cd ?? '', f.destino?.ubicacion ?? '', f.destino?.antes ?? '', f.destino?.despues ?? '', f.qty, f.entreCd ? 'SI' : '', f.turno ? tDe(f.turno)[1] : '', horasTxt(f).split(String.fromCharCode(10)).join(' | ')])], `trazabilidad_sku_${h.sku}.csv`);
   if (!F.length) return <p className="empty">El SKU no tuvo movimientos en el período.</p>;
   return (
     <>
@@ -153,7 +159,7 @@ function Trazabilidad({ h }) {
         </div>
       </div>
       <div className="tscroll val-det" style={{ maxHeight: 380, overflow: 'auto' }}><table>
-        <thead><tr><th>Día</th><th>Tipo</th><th>Origen (antes → después)</th><th /><th>Destino (antes → después)</th><th className="num">Cantidad</th></tr></thead>
+        <thead><tr><th>Día</th><th>Tipo</th><th>Origen (antes → después)</th><th /><th>Destino (antes → después)</th><th className="num">Cantidad</th><th>Turno</th></tr></thead>
         <tbody>{sel.map((f, i) => (
           <tr key={i}>
             <td title={`De la foto del ${dmy(f.desde)} a la del ${dmy(f.fecha)}`}>{dm(f.fecha)}{f.desde && f.fecha && (Date.parse(f.fecha) - Date.parse(f.desde)) > 864e5 * 1.5 ? <span className="muted"> (desde {dm(f.desde)})</span> : ''}</td>
@@ -162,6 +168,7 @@ function Trazabilidad({ h }) {
             <td className="muted">→</td>
             <td>{f.tipo === 'salida' ? <span className="muted">Venta o picking</span> : lugar(f.destino)}</td>
             <td className="num"><b>{N(f.qty)}</b></td>
+            <td>{chipTurno(f) || <span className="muted" title={f.tipo === 'salida' ? 'Venta o picking: sin registro con hora' : 'Sin registro de almacenamiento en el WMS'}>—</span>}</td>
           </tr>))}</tbody>
       </table></div>
     </>
@@ -230,8 +237,8 @@ function Recorrido({ h, cds }) {
   for (const f of h.flujos) {
     if (!dias.has(f.fecha)) dias.set(f.fecha, { desde: f.desde, l: new Map() });
     const g = dias.get(f.fecha).l, k = `${nodoO(f)}|${nodoD(f)}|${f.tipo}`;
-    const x = g.get(k) || { o: nodoO(f), d: nodoD(f), tipo: f.tipo, q: 0, ub: new Set() };
-    x.q += f.qty; x.ub.add((f.destino || f.origen).ubicacion); g.set(k, x);
+    const x = g.get(k) || { o: nodoO(f), d: nodoD(f), tipo: f.tipo, q: 0, ub: new Set(), tur: new Map(), horas: [] };
+    x.q += f.qty; x.ub.add((f.destino || f.origen).ubicacion); x.tur.set(f.turno || null, (x.tur.get(f.turno || null) || 0) + f.qty); x.horas.push(...(f.horas || [])); g.set(k, x);
   }
   const stockCd = (fecha) => {
     const i = h.fechas.indexOf(fecha), m = {};
@@ -252,7 +259,8 @@ function Recorrido({ h, cds }) {
             <div className="flujo-f">{dm(fecha)}{(Date.parse(fecha) - Date.parse(g.desde)) > 864e5 * 1.5 && <small className="muted"> desde {dm(g.desde)}</small>}</div>
             <div className="flujo-mov">{[...g.l.values()].sort((a, b) => b.q - a.q).map((x, i) => (
               <div key={i}>{x.tipo === 'entrada' ? chip(ENTRADA) : chip(x.o)} <span className="muted">→</span> {x.tipo === 'salida' ? chip(SALIDA) : chip(x.d)}
-                {' '}<b>{N(x.q)} u.</b> <span className="muted">· {N(x.ub.size)} {x.ub.size === 1 ? 'ubicación' : 'ubicaciones'}{x.tipo === 'traslado' && x.o === x.d ? ' · reubicación dentro del CD' : ''}</span></div>))}</div>
+                {' '}<b>{N(x.q)} u.</b> <span className="muted">· {N(x.ub.size)} {x.ub.size === 1 ? 'ubicación' : 'ubicaciones'}{x.tipo === 'traslado' && x.o === x.d ? ' · reubicación dentro del CD' : ''}</span>
+                {[...x.tur].filter(([t]) => t).sort((a, b) => b[1] - a[1]).map(([t, u]) => <span key={t} className="flujo-chip" style={{ '--c': `var(${tDe(t)[3]})`, marginLeft: 6 }} title={horasTxt({ horas: x.horas.filter((r) => r.turno === t) })}>{tDe(t)[1]} {N(u)}</span>)}</div>))}</div>
             <div className="flujo-st" title="Stock del SKU en cada CD después de los movimientos del día">{Object.keys(st).length ? Object.entries(st).sort(([a], [b]) => cds.indexOf(a) - cds.indexOf(b)).map(([c, q]) => <span key={c}>{chip(c)} {N(q)}</span>) : <span className="muted">sin stock</span>}</div>
           </li>);
       })}
@@ -267,6 +275,7 @@ function Recorrido({ h, cds }) {
 function Historia({ sku, desde, hasta, cerrar }) {
   const d = useCarga(() => api.get(`/continuidad/inventario/movimientos/sku?${new URLSearchParams({ sku, desde, hasta })}`), [sku, desde, hasta]);
   const h = d.data;
+  const [tSel, setTSel] = useState('todos');
   return (
     <Card title={`Historia del SKU ${sku}`} hint={h ? `${h.desc || ''}${h.depto ? ` · ${h.depto}` : ''} · ${N(h.ubicaciones.length)} ubicaciones en el período · ${N(h.cambios)} cambios de ubicación. ` : ''}
       actions={<div className="row" style={{ gap: 8 }}>
@@ -281,11 +290,26 @@ function Historia({ sku, desde, hasta, cerrar }) {
         {h.flujos.length > 0 && (() => {
           const cds = [...new Set(h.ubicaciones.map((u) => u.cd))].sort();
           // sin ventas ni entradas: solo lo que se movió de una ubicación a otra
-          const traslados = h.flujos.filter((f) => f.tipo === 'traslado');
+          const todos = h.flujos.filter((f) => f.tipo === 'traslado');
+          // segmentación por turno: el turno sale del registro de almacenamiento del WMS en la ubicación de destino
+          const deT = (t) => (t === 'todos' ? todos : todos.filter((f) => (f.turno || null) === (t === 'sin' ? null : t)));
+          const traslados = deT(tSel);
+          const nomT = tSel === 'todos' ? '' : tSel === 'sin' ? ' · sin registro de turno' : ` · turno ${tDe(tSel)[1]}`;
           return <>
-            <h4 className="dash-sub">Flujo entre CD <small>solo movimientos internos (traslados): de dónde a dónde y cuántas unidades en el período; pasa el mouse por cada banda</small></h4>
-            {traslados.length ? <Flujo F={traslados} cds={cds} /> : <p className="empty">El SKU no tuvo traslados en el período (solo entradas o salidas).</p>}
-            <h4 className="dash-sub" style={{ marginTop: 14 }}>Recorrido día a día <small>traslados CD → CD de cada día y el stock con que quedó cada CD</small></h4>
+            <div className="row spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <h4 className="dash-sub" style={{ margin: 0 }}>Flujo entre CD{nomT} <small>solo movimientos internos (traslados): de dónde a dónde y cuántas unidades; pasa el mouse por cada banda</small></h4>
+              <div className="seg-inv" role="group" aria-label="Turno">
+                {[['todos', 'Todos', null], ...TURNOS.map(([t, nom, , c]) => [t || 'sin', nom, c])].map(([v, t, c]) => {
+                  const L = deT(v), u = L.reduce((a, f) => a + f.qty, 0);
+                  return <button key={v} type="button" aria-pressed={tSel === v} disabled={!L.length && v !== 'todos'} onClick={() => setTSel(v)}
+                    title={v === 'todos' ? 'Todos los traslados' : `${t}: ${N(L.length)} movimientos`}>
+                    {c && <i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 4, background: `var(${c})`, marginRight: 5 }} />}{t} <small className="muted">{N(u)} u.</small></button>;
+                })}
+              </div>
+            </div>
+            {traslados.length ? <Flujo key={tSel} F={traslados} cds={cds} /> : <p className="empty">{todos.length ? 'No hay traslados en este turno.' : 'El SKU no tuvo traslados en el período (solo entradas o salidas).'}</p>}
+            <p className="hint" style={{ marginTop: 4 }}>El turno (AM 06–14 h, PM 14–22 h, Noche 22–06 h) sale del registro de almacenamiento del WMS en la ubicación de destino; {N(todos.filter((f) => f.turno).length)} de {N(todos.length)} traslados lo tienen. Los demás (reubicaciones que no pasan por almacenamiento) quedan en «Sin registro».</p>
+            <h4 className="dash-sub" style={{ marginTop: 14 }}>Recorrido día a día{nomT} <small>traslados CD → CD de cada día y el stock con que quedó cada CD</small></h4>
             <Recorrido h={{ ...h, flujos: traslados }} cds={cds} />
           </>;
         })()}
@@ -309,7 +333,7 @@ function Historia({ sku, desde, hasta, cerrar }) {
 }
 
 export default function InventarioMovimientos() {
-  const [filtro, setFiltro] = useState({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '' });
+  const [filtro, setFiltro] = useState({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '', veces: '' });
   const [busca, setBusca] = useState('');
   const [sku, setSku] = useState('');
   const [clase, setClase] = useState('');
@@ -341,13 +365,16 @@ export default function InventarioMovimientos() {
           <label className="field" style={{ width: 'auto' }}><span>CD</span><select value={filtro.cd} onChange={set('cd')}><option value="">Todos</option>{r.cds.map((c) => <option key={c}>{c}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Movimiento</span><select value={filtro.alcance} onChange={set('alcance')} title="Solo cambios de ubicación de un CD a otro, o solo dentro del mismo CD">
             <option value="">Todos</option><option value="entre">Entre CD</option><option value="mismo">Dentro del mismo CD</option></select></label>
+          <label className="field" style={{ width: 'auto' }}><span>{filtro.alcance === 'entre' ? 'Veces que cambió de CD' : 'Veces que cambió'}</span>
+            <select value={filtro.veces} onChange={set('veces')} title="Cuántas veces cambió de ubicación el SKU en el período (con Movimiento «Entre CD», cuántas veces pasó de un CD a otro). Es el mismo conteo del gráfico «SKU por cantidad de cambios».">
+              <option value="">Todas</option>{(r.frec || []).map((x) => <option key={x.n} value={x.n}>{x.n === 5 ? '5 o más' : x.n === 1 ? '1 vez' : `${x.n} veces`} ({N(x.skus)} SKU)</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Zona</span><select value={filtro.zona} onChange={set('zona')} title="Las 3 primeras letras de la ubicación"><option value="">Todas</option>{r.zonas.map((z) => <option key={z}>{z}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>Depto</span><select value={filtro.depto} onChange={set('depto')} style={{ maxWidth: 240 }}><option value="">Todos</option>{r.deptos.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label className="field" style={{ width: 'auto' }}><span>SKU o descripción</span>
             <input type="search" placeholder="Enter para buscar" value={busca} style={{ width: 190 }}
               onChange={(e) => { setBusca(e.target.value); if (!e.target.value) setFiltro({ ...filtro, buscar: '' }); }}
               onKeyDown={(e) => e.key === 'Enter' && setFiltro({ ...filtro, buscar: busca.trim() })} /></label>
-          {(filtro.desde || filtro.cd || filtro.zona || filtro.depto || filtro.buscar || filtro.alcance) && <button type="button" className="ghost" onClick={() => { setBusca(''); setFiltro({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '' }); }}>Quitar filtros</button>}
+          {(filtro.desde || filtro.cd || filtro.zona || filtro.depto || filtro.buscar || filtro.alcance || filtro.veces) && <button type="button" className="ghost" onClick={() => { setBusca(''); setFiltro({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '', veces: '' }); }}>Quitar filtros</button>}
         </div>
         {r.alcance && <p className="hint">Mostrando solo cambios de ubicación {r.alcance === 'entre' ? 'de un CD a otro' : 'dentro del mismo CD'}: los almacenamientos y las ubicaciones vaciadas no se cuentan con este filtro.</p>}
         {r.saltos.length > 0 && <p className="hint">Días sin foto de stock: {r.saltos.map((s) => `${dm(s.desde)} → ${dm(s.hasta)}`).join(' · ')}. Los cambios de esos días se ven juntos en la foto siguiente.</p>}
@@ -379,7 +406,7 @@ export default function InventarioMovimientos() {
 
           {r.matriz && <MatrizMov M={{ ...r.matriz, dias: r.pares }} metodo={r.matriz.metodo || 'rotacion'} clase={clase} setClase={setClase} />}
 
-          <Card title={`SKU con más cambios de ubicación${clase ? ` · clase ${clase}` : ''}`} hint={`${N(r.totalSkus)} SKU cambiaron de ubicación${r.totalSkus > r.skus.length ? ` (se muestran los ${N(r.skus.length)} con más cambios)` : ''}. Clic en el SKU para ver su historia.`}
+          <Card title={`SKU con más cambios de ubicación${r.veces ? ` · ${r.veces === 5 ? '5 o más' : r.veces === 1 ? '1 vez' : `${r.veces} veces`}${r.alcance === 'entre' ? ' de CD' : ''}` : ''}${clase ? ` · clase ${clase}` : ''}`} hint={`${N(r.totalSkus)} SKU cambiaron de ${r.alcance === 'entre' ? 'CD' : 'ubicación'}${r.veces ? ` ${r.veces === 5 ? '5 o más veces' : r.veces === 1 ? '1 vez' : `${r.veces} veces`}` : ''}${r.totalSkus > r.skus.length ? ` (se muestran los ${N(r.skus.length)} con más cambios)` : ''}. Clic en el SKU para ver su historia.`}
             actions={<button type="button" className="ghost" onClick={() => descargar([['SKU', 'Descripción', 'Depto', 'ABC / XYZ', 'CD', 'Cambios de ubicación', 'Días con cambios', 'Entre CD', 'Ubicaciones distintas', 'Almacenamientos', 'Vaciadas', 'Último cambio'],
               ...r.skus.map((x) => [x.sku, x.desc, x.depto, x.abc || '', x.cds, x.cambios, x.dias, x.entreCd, x.ubicaciones, x.almacenamiento, x.vaciada, x.ultimo])], `movimientos_sku_${r.desde}_${r.hasta}.csv`)}>Descargar CSV</button>}>
             {clase && <p className="hint">Filtrado por la clase {clase}: {N(r.skus.filter((x) => (x.abc || '—') === clase).length)} SKU del ranking. <button type="button" className="link" onClick={() => setClase('')}>Quitar filtro</button></p>}

@@ -2,7 +2,7 @@
 // contra su meta y contra el período anterior de igual largo. Se actualiza solo cada 5 minutos y tiene modo pantalla completa.
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useCarga } from '../../lib/contexto.jsx';
+import { useCarga, useApp } from '../../lib/contexto.jsx';
 import { api, qs } from '../../lib/api.js';
 import { Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
@@ -72,7 +72,8 @@ export default function Gerencial() {
 
   // se actualiza solo cada 5 minutos
   const { recargar } = d;
-  useEffect(() => { const t = setInterval(recargar, 5 * 60000); return () => clearInterval(t); }, [recargar]);
+  const { pausa } = useApp();
+  useEffect(() => { if (pausa) return; const t = setInterval(recargar, 5 * 60000); return () => clearInterval(t); }, [recargar, pausa]);
   useEffect(() => {
     const f = () => setFull(document.fullscreenElement === caja.current);
     document.addEventListener('fullscreenchange', f);

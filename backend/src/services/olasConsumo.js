@@ -11,7 +11,7 @@ const codDepto = (v) => (String(v ?? '').trim().match(/^\d+/) || [''])[0];
 const MAX_LISTA = 5000;   // SKU de la ola que se envían en el detalle
 
 /** where = { sql, params } de las líneas de la ola (con los filtros del simulador); minOsr = stock que debe quedar en OSR por SKU */
-export async function consumoVsStock(where, { minOsr = 0, incluirY = false } = {}) {
+export async function consumoVsStock(where, { minOsr = 0, incluirY = false, todos = false } = {}) {
   const { rows: lineas } = await q(`SELECT sku, MAX(descripcion) AS descripcion, MAX(dpto) AS dpto, COALESCE(NULLIF(TRIM(UPPER(cd)), ''), '${SIN_CD}') AS cd,
       MAX(logistica_osr) AS log, SUM(qty)::float AS qty, COUNT(*)::int AS lineas, COUNT(DISTINCT od)::int AS ods
     FROM olas_lineas WHERE ${where.sql} GROUP BY sku, 4`, where.params);
@@ -114,7 +114,7 @@ export async function consumoVsStock(where, { minOsr = 0, incluirY = false } = {
       necesario: rOsr.length > 0, skus: rOsr.length, unidades: sum(rOsr, 'necesita'), sugerido: sum(rOsr, 'sugerido'), noCubre: sum(rOsr, 'noCubre'),
       ubicaciones: rOsr.reduce((a, x) => a + x.desde.length, 0),
       y: { skus: reab.length - rOsr.length, unidades: sum(reab.filter((x) => x.motivo === 'Y PICKEADO FUERA DE OSR'), 'sugerido') },
-      total: incluirY ? reab.length : rOsr.length, lista: (incluirY ? reab : rOsr).slice(0, MAX_SKU)
+      total: incluirY ? reab.length : rOsr.length, lista: (incluirY ? reab : rOsr).slice(0, todos ? Infinity : MAX_SKU)
     },
     porCd, porDepto: categoria('depto'), porClase: categoria('abc'),
     skus: { total: detalle.length, lista: detalle.slice(0, MAX_LISTA) }

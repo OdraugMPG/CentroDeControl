@@ -19,12 +19,13 @@ function SelectorTema() {
 }
 
 function Reloj() {
-  const { proxima } = useApp();
+  const { proxima, pausa, setPausa } = useApp();
   const [, tick] = useState(0);
-  useEffect(() => { const id = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(id); }, []);
+  useEffect(() => { if (pausa) return; const id = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(id); }, [pausa]);
+  if (pausa) return <button type="button" className="reloj ghost" style={{ padding: '2px 8px' }} onClick={() => setPausa(false)} title="Actualización automática pausada. Clic para reanudarla (cada 5 minutos).">⏸ Pausada</button>;
   const s = Math.max(0, Math.round((proxima - Date.now()) / 1000));
   const t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  return <span className="reloj" title={`Se actualiza en ${t}`}><span className="reloj-t">Actualiza en </span><span className="reloj-i" aria-hidden="true">↻ </span>{t}</span>;
+  return <button type="button" className="reloj ghost" style={{ padding: '2px 8px' }} onClick={() => setPausa(true)} title={`Se actualiza en ${t}. Clic para pausar la actualización automática.`}><span className="reloj-t">Actualiza en </span><span className="reloj-i" aria-hidden="true">↻ </span>{t}</button>;
 }
 
 function Cuenta({ onClave }) {

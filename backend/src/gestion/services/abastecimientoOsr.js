@@ -430,6 +430,17 @@ async function reabasto(params = {}) {
         detalle.push(x);
       });
     }
+    // Todo el stock que el depto ya tiene en OSR cuenta para su meta (aunque el SKU no tenga venta, esté fuera de las clases o del
+    // filtro de presencia): solo se sube lo que falta. Lo que falta se toma de los déficits por SKU, primero los de más venta ponderada.
+    let falta = Math.max(0, c.meta - c.osrStock), sube = 0;
+    c.yaOsr = Math.min(c.meta, c.osrStock); c.antes = 0; c.durante = 0;
+    for (const x of el.filter((y) => y.antes + y.durante > 0).sort((a, b) => b.vta * b.peso - a.vta * a.peso || b.antes - a.antes || cmp(a.sku, b.sku))) {
+      const a = Math.min(x.antes, falta); falta -= a;
+      const d = Math.min(x.durante, falta); falta -= d;
+      if (a + d < x.antes + x.durante && ['SUBIR ANTES DEL EVENTO', 'REPONER DURANTE EVENTO'].includes(x.estado)) x.estado = a + d > 0 ? x.estado : 'OK (depto cubierto en OSR)';
+      x.antes = a; x.durante = d; c.antes += a; c.durante += d; sube += a + d;
+    }
+    c.asig = Math.min(c.meta, c.osrStock + sube);
     // SKU no aptos del depto y potencial si se habilitan en OSR: los de marca N no pueden ingresar a OSR, no suman potencial
     const pot = [];
     for (const x of c.skus) {
@@ -450,12 +461,12 @@ async function reabasto(params = {}) {
         pot.forEach((x, k) => { c.asigPot += al2[k]; if (!x.eleg) x.potAl = al2[k]; });
       }
     }
-    if (c.asigPot < c.asig) c.asigPot = c.asig;
+    c.asigPot = Math.max(c.asig, Math.min(c.meta, c.osrStock + c.asigPot));
     // reparto de lo proyectado entre SKU aptos / no aptos según su peso en la venta del depto
     c.uAp = Math.min(c.proy, Math.round(c.vt > 0 ? c.proy * c.ve / c.vt : c.nE > 0 ? c.proy : 0));
     c.uNo = Math.max(0, c.proy - c.uAp);
     c.brecha = c.meta - c.asig > 0.5 ? Math.round(c.meta - c.asig) : 0;
-    c.estado = !c.osr ? 'DEPTO NO OSR' : c.nE === 0 ? 'SIN SKU APTOS OSR' : c.meta > 0 && c.asig < c.meta - 0.5 ? 'NO ALCANZA META' : c.antes > 0 ? 'SUBIR ANTES DEL EVENTO' : 'OK';
+    c.estado = !c.osr ? 'DEPTO NO OSR' : c.meta > 0 && c.asig < c.meta - 0.5 ? (c.nE === 0 ? 'SIN SKU APTOS OSR' : 'NO ALCANZA META') : c.antes > 0 ? 'SUBIR ANTES DEL EVENTO' : 'OK';
   }
   // RP_Detalle: subir antes desc, ventas desc · RP_NoAptos: aporte potencial desc, ventas desc
   detalle.sort((a, b) => b.antes - a.antes || b.vta - a.vta || cmp(a.sku, b.sku));
@@ -485,12 +496,9 @@ async function reabasto(params = {}) {
     } else { g.nDF++; g.tPF += c.proy; }
   }
   const sumCls = g.cls.reduce((s, v) => s + v, 0);
-  // stock actual en OSR de los deptos OSR: lo que cubre la meta, lo que sobra en SKU con meta y lo que está en SKU sin meta
+  // stock actual en OSR de los deptos OSR: lo que cubre la meta del depto y lo que queda sobre la meta
   g.osrUsa = 0; g.osrExced = 0; g.osrSinMeta = 0;
-  for (const c of proyectados) if (c.osr) for (const x of c.skus) {
-    if (!(x.osr > 0)) continue;
-    if (x.eleg && x.meta > 0) { g.osrUsa += Math.min(x.osr, x.meta); g.osrExced += Math.max(0, x.osr - x.meta); } else g.osrSinMeta += x.osr;
-  }
+  for (const c of proyectados) if (c.osr) { g.osrUsa += Math.min(c.osrStock, c.meta); g.osrExced += Math.max(0, c.osrStock - c.meta); }
   g.metaSku = detalle.reduce((s, x) => s + (x.meta || 0), 0); // meta asignada a SKU (con el mínimo por SKU)
   g.tArch = g.tP + uNoEnc; g.tNoEnc = uNoEnc; // el archivo completo y lo de deptos sin SKU en la Base (no entra al cálculo)
   g.pHoy = g.tP > 0 ? g.tA / g.tP : 0; g.pPot = g.tP > 0 ? g.tPot / g.tP : 0; g.pHoyO = g.tPO > 0 ? g.tA / g.tPO : 0;
@@ -503,7 +511,7 @@ async function reabasto(params = {}) {
   if (g.nDO > 0) {
     lectura.push(`Meta OSR: ${pc(pctG)} de lo proyectado en deptos OSR = ${f0(g.tM)} unid. Con el stock y la habilitación actual se cubren ${f0(g.tA)} unid. (${pc(g.cob, 1)} de la meta; ${pc(g.pHoyO, 1)} de lo proyectado en deptos OSR; ${pc(g.pHoy, 1)} del total del evento).`);
     lectura.push(g.brecha > 0 ? `Faltan ${f0(g.brecha)} unid. para cumplir la meta OSR.` : 'La meta OSR se cubre completa con el stock actual de SKU aptos.');
-    lectura.push(`La meta OSR es demanda del evento (lo que el OSR debe despachar), no capacidad: el stock en OSR de estos deptos (${f0(g.tOsr)} unid.) se reparte en ${f0(g.osrUsa)} que cubren meta, ${f0(g.osrExced)} de excedente en SKU que ya tienen su meta completa y ${f0(g.osrSinMeta)} en SKU sin meta (sin venta, clase excluida${conf.yFuera ? ', sin marca Y o sin stock fuera de OSR' : conf.soloY ? ' o sin marca Y' : ''}). La meta de cada depto se reparte según la venta de sus SKU, por eso el stock de SKU sin venta no la cubre.`);
+    lectura.push(`La meta OSR es demanda del evento (lo que el OSR debe despachar), no capacidad. Todo el stock que cada depto ya tiene en OSR cuenta para su meta: de las ${f0(g.tOsr)} unid. en OSR de estos deptos, ${f0(g.osrUsa)} cubren meta y ${f0(g.osrExced)} quedan sobre la meta. Solo se sube lo que le falta a cada depto, repartido entre sus SKU aptos según su venta.`);
     lectura.push(`Hoy hay ${f0(g.tOsr)} unid. en OSR de estos deptos. Plan de carga: subir ${f0(g.tAn)} unid. antes del evento${olas > 1 ? ` y reponer ${f0(g.tD)} unid. durante el evento (${olas} cargas)` : ''}.`);
     if (g.tNoV > 0) lectura.push(`${g.tNoV} SKU con venta en deptos OSR no tienen la Y pero se pueden habilitar (no son N) y representan ${f0(g.tUnNo)} unid. del proyectado. Habilitarlos subiría la cobertura de la meta a ${pc(g.tM ? g.tPot / g.tM : 0, 1)}.`);
     if (g.tMarcaN > 0) lectura.push(`${g.tMarcaN} SKU con venta en deptos OSR tienen marca N (no pueden ingresar a OSR) y representan ${f0(g.tUnMarcaN)} unid. del proyectado: se pickean desde otro CD y no cuentan en el potencial.`);
@@ -622,8 +630,9 @@ export async function simularAbastecimiento(params = {}) {
   const incluir = params.incluirNoAptos === true || params.incluirNoAptos === '1';
   const ab = abastecer(r.detalle, r.noAptos, incluir, ssDe(params), minDe(params));
   const rc = await recallOsr(r.detalle, ab.req, umbralDe(params));
-  const dep = txt(params.depto), est = txt(params.estado);
-  const enDep = (x) => !dep || x.cat.nom === dep;
+  // depto: uno o varios (separados por '|')
+  const deps = new Set(txt(params.depto).split('|').map((x) => x.trim()).filter(Boolean)), est = txt(params.estado);
+  const enDep = (x) => !deps.size || deps.has(x.cat.nom);
   const det = r.detalle.filter((x) => enDep(x) && (!est || x.estado === est));
   const no = r.noAptos.filter((x) => enDep(x) && (!est || x.impacto === est));
   const req = ab.req.filter((q2) => enDep(q2.x) && (!est || q2.estado === est));
@@ -638,7 +647,7 @@ export async function simularAbastecimiento(params = {}) {
     detalle: { total: det.length, filas: det.slice(0, 500).map(filaSku) },
     noAptos: { total: no.length, filas: no.slice(0, 500).map(filaNo) },
     ab: { tot: ab.tot, porEstado: ab.porEstado, porCd: ab.porCd, total: req.length, filas: req.slice(0, 500).map(filaReq), lineas: pick.length, picking: pick.slice(0, 500) },
-    recall: (() => { const f = rc.filas.filter((x) => !dep || x.depto === dep); return { ...rc, total: f.length, filas: f.slice(0, 500) }; })(),
+    recall: (() => { const f = rc.filas.filter((x) => !deps.size || deps.has(x.depto)); return { ...rc, total: f.length, filas: f.slice(0, 500) }; })(),
   };
 }
 

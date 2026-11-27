@@ -142,10 +142,11 @@ export default function HeadcountOsr() {
   const [f, setF] = useState({ tipo: 'TAREA', desde: '', hasta: '', target: '', excluir: [], soloOsr: false, temporada: 'AUTO', logOsr: 'Y' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState('');
   const cuerpo = { ...f, cd: '', modo: 'total', depto: '', estado: '', target: f.target === '' ? '' : Number(f.target) / 100 };
   React.useEffect(() => {
     setCargando(true);
-    const t = setTimeout(() => api.post('/api/participacion/picking', cuerpo).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 250);
+    const t = setTimeout(() => api.post('/api/participacion/picking', cuerpo).then((x) => { setR(x); setError(''); }).catch((e) => { setError(e.message); toast(e.message, true); }).finally(() => setCargando(false)), 250);
     return () => clearTimeout(t);
   }, [JSON.stringify(f)]);
   const set = (k) => (v) => setF({ ...f, [k]: v });
@@ -162,6 +163,8 @@ export default function HeadcountOsr() {
     <>
       <div className="top"><h1>OSR y headcount</h1></div>
       <div className="sec">
+        {!r && !error && <p className="muted" style={{ margin: 0 }}>Calculando la participación del OSR con la venta cargada… la primera consulta puede tardar hasta medio minuto.</p>}
+        {!r && error && <div className="alert">No se pudo calcular: {error}</div>}
         {r?.sinDatos && <div className="alert">No hay venta cargada. Carga el archivo de pedidos / despachos: <IrACarga id="venta" etiqueta="Cargar venta (en Datos)" /></div>}
         {info?.registros > 0 && (
           <>

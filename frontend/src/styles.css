@@ -102,9 +102,9 @@ textarea{min-height:84px;resize:vertical}
 .pnl-h .links{display:flex;gap:12px;flex-wrap:wrap}
 .pnl-h a{font-size:13px;color:var(--muted);white-space:nowrap}
 .pnl-h a:hover{color:var(--ink)}
-.p-rec{grid-column:1}.p-alm{grid-column:2}.p-alert{grid-column:3}.p-ped{grid-column:1/4}.p-map{grid-column:4;grid-row:1/3}
-@media (max-width:1180px){.ov{grid-template-columns:repeat(2,minmax(0,1fr))}.p-rec{grid-column:1}.p-alm{grid-column:2}.p-alert{grid-column:1}.p-map{grid-column:2;grid-row:auto}.p-ped{grid-column:1/3}}
-@media (max-width:700px){.ov{grid-template-columns:1fr}.p-rec,.p-alm,.p-alert,.p-map,.p-ped{grid-column:1}}
+.p-rec{grid-column:1}.p-alm{grid-column:2}.p-almd{grid-column:3}.p-alert{grid-column:4}.p-ped{grid-column:1/4}.p-map{grid-column:4;grid-row:2}
+@media (max-width:1180px){.ov{grid-template-columns:repeat(2,minmax(0,1fr))}.p-rec{grid-column:1}.p-alm{grid-column:2}.p-almd{grid-column:1}.p-alert{grid-column:2}.p-map{grid-column:2;grid-row:auto}.p-ped{grid-column:1/3}}
+@media (max-width:700px){.ov{grid-template-columns:1fr}.p-rec,.p-alm,.p-almd,.p-alert,.p-map,.p-ped{grid-column:1}}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0}
 .stats.six{grid-template-columns:repeat(6,1fr)}
 @media (max-width:760px){.stats.six{grid-template-columns:repeat(3,1fr)}.stats.six div:nth-child(4){border-left:0;padding-left:0}}
@@ -118,7 +118,7 @@ textarea{min-height:84px;resize:vertical}
 .zb{display:grid;grid-template-columns:92px 1fr 40px;gap:8px;align-items:center;font-size:13px}
 .zb .tr{height:12px;background:var(--empty);border-radius:2px;position:relative;overflow:hidden}
 .zb .tr i{position:absolute;inset:0 auto 0 0;background:var(--yellow)}
-.zb .tr i.hot{background:var(--red)}
+.zb .tr i.hot{background:var(--red)}.zb .tr i.ok{background:var(--teal)}.zbars.sin-umbral .zb .tr::after{display:none}
 .zb .tr::after{content:"";position:absolute;left:var(--umbral,85%);top:0;bottom:0;border-left:2px dashed var(--ink)}
 .zb b{text-align:right;font-weight:600}
 
