@@ -11,7 +11,7 @@ export const PERMISOS = [
     ['gd.asignacion', 'Asignación del día (ver)'], ['gd.asignacion.config', 'Asignación del día: ver configuración (CD activos y reservadas)'],
     ['gd.asignacion.base', 'Asignación del día: cargar Base del inicio de la jornada'], ['gd.asignacion.generar', 'Asignación del día: generar y regenerar la asignación'], ['gd.tareas', 'Tareas'], ['gd.conciliacion', 'Conciliación'],
     ['gd.turno', 'Mi turno'], ['gd.cierre', 'Cierre por tareas'], ['gd.slow', 'Slow moving'], ['gd.abc', 'ABC / XYZ'],
-    ['gd.optimizacion', 'Optimización ABC'], ['gd.layout', 'Layout: simulación de almacenamiento en SHELVING 3'], ['gd.osr', 'Abastecimiento OSR'], ['gd.participacion', 'Participación por CD']]],
+    ['gd.optimizacion', 'Optimización ABC'], ['gd.layout', 'Layout: simulación de almacenamiento en SHELVING 3'], ['gd.recorrido', 'Recorrido de picking: cómo se mueve cada picker en CD1, CD2 y SHELVING 3 (Active)'], ['gd.osr', 'Abastecimiento OSR'], ['gd.participacion', 'Participación por CD']]],
   ['Continuidad', [
     ['co.panel', 'Panel'], ['co.turno', 'Mi turno'], ['co.calendario', 'Calendario'], ['co.asignar', 'Asignar y gestionar tareas'],
     ['co.equipo', 'Equipo'], ['co.dotacion', 'Dotación'], ['co.indicadores', 'Indicadores']]],
@@ -24,6 +24,7 @@ export const PERMISOS = [
     ['co.inventario.validacion', 'Validación de la toma: primera, segunda y tercera pasada'],
     ['co.inventario.comparacion', 'Toma CE vs operación: comparar la toma oficial de Control de Existencia con la de la operación'],
     ['co.inventario.movimientos', 'Movimientos de SKU (menú Sloting): cambios de ubicación entre las fotos diarias de stock']]],
+  ['Auditoría', [['au.reclamos', 'Reclamos de clientes (ver): faltantes y despachos equivocados cruzados con stock y picking por CD'], ['au.reclamos.cargar', 'Reclamos de clientes: cargar el archivo de reclamos']]],
   ['Datos', [['da.cargas', 'Cargas de extracciones'], ['da.configuracion', 'Metas, calendario y causas']]],
   ['Administración', [['ad.usuarios', 'Usuarios y roles'], ['gd.config', 'Configuración (CD, operarios, ubicaciones reservadas y parámetros de Gestión diaria)']]]
 ].map(([grupo, items]) => ({ grupo, items: items.map(([clave, nombre]) => ({ clave, nombre })) }));
@@ -68,6 +69,9 @@ export const REGLAS = [
   R('POST', '/continuidad/inventario/importar', 'co.inventario.cargar'),
   R('PUT', '/continuidad/inventario/asignacion', 'co.inventario.asignar'),
   R('POST', '/continuidad/inventario/(reprogramar|quitar|restaurar|asignar-pasillos|repartir-turnos|turno-pasillo|calendario/pdf|calendario/pdf/aplicar|calendario/pdf/deshacer)', 'co.inventario.planificar'),
+  // Auditoría
+  R('POST', '/auditoria/reclamos/cargar', 'au.reclamos.cargar'),
+  R('POST', '/auditoria/actividad/(cargar|carpeta|auto|resumen)', 'au.reclamos.cargar'),
   // Gestión diaria
   R('POST', '/gestion/cargas/inicio', 'gd.asignacion.base', 'da.cargas'),
   R('POST', '/gestion/asignaciones', 'gd.asignacion.generar'),
@@ -78,6 +82,7 @@ export const REGLAS = [
   R('(POST|DELETE)', '/gestion/abcxyz(/.*)?', 'gd.abc'),
   R('POST', '/gestion/participacion/.*', 'gd.participacion'),
   R('POST', '/gestion/optimizacion/(osr|abastecimiento|eventos)/.*', 'gd.osr'),
+  R('POST', '/gestion/osr/vacios/(cargar|borrar)', 'gd.osr', 'da.cargas'),
   R('POST', '/gestion/optimizacion/.*', 'gd.optimizacion'),
   R('POST', '/gestion/layout/.*', 'gd.layout'),
   R('(POST|PUT|DELETE)', '/gestion/config/.*', 'gd.config')

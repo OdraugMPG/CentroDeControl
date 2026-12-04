@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { api, qs, fmt, pct, color, PROC, fFecha } from './api.js';
 import { useCarga, Tiles, Barra } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 export default function Cierre({ fecha }) {
-  const [f, setF] = useState({ cd: '', turno: '' });
+  const [f, setF] = useRecordado('cierreTareas:filtros', { cd: '', turno: '' });
   const [est] = useCarga(() => api.get('/api/estado' + qs({ fecha })), [fecha]);
   const [k, err] = useCarga(() => api.get('/api/kpi' + qs({ fecha, ...f })), [fecha, f.cd, f.turno]);
   const meta = k?.meta ?? 0.95;

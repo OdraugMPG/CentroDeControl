@@ -14,6 +14,7 @@ import Cierre from './pages/control/Cierre.jsx';
 import Mapa from './pages/control/Mapa.jsx';
 import SimuladorOlas from './pages/control/SimuladorOlas.jsx';
 import Agendamiento from './pages/control/Agendamiento.jsx';
+import Auditoria from './pages/auditoria/Auditoria.jsx';
 import PanelCont from './pages/continuidad/Panel.jsx';
 import MiTurno from './pages/continuidad/MiTurno.jsx';
 import Calendario from './pages/continuidad/Calendario.jsx';
@@ -28,6 +29,7 @@ import InventarioComparacion from './pages/continuidad/InventarioComparacion.jsx
 import InventarioMovimientos from './pages/continuidad/InventarioMovimientos.jsx';
 import Indicadores from './pages/continuidad/Indicadores.jsx';
 import Gerencial from './pages/gerencial/Gerencial.jsx';
+import EventoReporte from './pages/gerencial/EventoReporte.jsx';
 import Cargas from './pages/config/Cargas.jsx';
 import Configuracion from './pages/config/Configuracion.jsx';
 import Gestion from './pages/gestion/Gestion.jsx';
@@ -51,6 +53,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="mapa" element={<Mapa />} />
             <Route path="olas" element={<SimuladorOlas />} />
             <Route path="agendamiento" element={<Agendamiento />} />
+            <Route path="auditoria" element={<Auditoria />} />
             <Route path="continuidad" element={<PanelCont />} />
             <Route path="continuidad/turno" element={<MiTurno />} />
             <Route path="continuidad/calendario" element={<Calendario />} />
@@ -67,6 +70,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="continuidad/indicadores" element={<Indicadores />} />
             <Route path="gestion/:vista?" element={<Gestion />} />
             <Route path="gerencial" element={<Gerencial />} />
+            <Route path="gerencial/evento" element={<EventoReporte />} />
             <Route path="cargas" element={<Cargas />} />
             <Route path="configuracion" element={<Configuracion />} />
             <Route path="admin/usuarios" element={<Usuarios />} />

@@ -4,6 +4,8 @@
 import React, { useState } from 'react';
 import { api, qs, fmt, pct, fFecha } from './api.js';
 import { toast } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
+import VaciosOsr from './VaciosOsr.jsx';
 
 const DSEM = ['do', 'lu', 'ma', 'mi', 'ju', 'vi', 'sá'];
 const diaCorto = (iso) => `${DSEM[new Date(iso + 'T12:00:00').getDay()]} ${iso.slice(8, 10)}-${iso.slice(5, 7)}`;
@@ -185,11 +187,13 @@ function Participacion({ dias, h, setH }) {
 }
 
 export default function HistoriaOsr() {
-  const [f, setF] = useState({ desde: '', hasta: '', depto: '', a: '', b: '' });
+  const [f, setF] = useRecordado('evolucionOsr:filtros', { desde: '', hasta: '', depto: '', a: '', b: '' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [h, setH] = useState(null);
   const [grupo, setGrupo] = useState('entraron');
+  const [vista, setVista] = useRecordado('evolucionOsr:vista', 'stock');
+  const vac = vista === 'vacios';
   React.useEffect(() => {
     setCargando(true);
     const t = setTimeout(() => api.get('/api/osr/historia' + qs(f)).then(setR).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 200);
@@ -217,18 +221,22 @@ export default function HistoriaOsr() {
     <>
       <div className="eo-fijo">
         <h1>Evolución OSR</h1>
+          <div className="chips" role="group" aria-label="Vista">
+            <button className="chip" aria-pressed={!vac} onClick={() => setVista('stock')}>Stock en el OSR</button>
+            <button className="chip" aria-pressed={vac} onClick={() => setVista('vacios')}>Totes vacíos</button>
+          </div>
           <div><label className="lbl" htmlFor="eo-desde">Desde</label><input id="eo-desde" type="date" value={f.desde} min={r?.bases?.[0]?.fecha} max={r?.bases?.at(-1)?.fecha} onChange={(e) => setF({ ...f, desde: e.target.value, a: '', b: '' })} /></div>
           <div><label className="lbl" htmlFor="eo-hasta">Hasta</label><input id="eo-hasta" type="date" value={f.hasta} min={r?.bases?.[0]?.fecha} max={r?.bases?.at(-1)?.fecha} onChange={(e) => setF({ ...f, hasta: e.target.value, a: '', b: '' })} /></div>
-          <div><label className="lbl" htmlFor="eo-dep">Depto</label>
+          {!vac && <><div><label className="lbl" htmlFor="eo-dep">Depto</label>
             <select id="eo-dep" value={f.depto} onChange={(e) => set('depto')(e.target.value)}><option value="">Todos</option>{(r?.deptos || []).map((d) => <option key={d}>{d}</option>)}</select></div>
           <div><label className="lbl" htmlFor="eo-a">Comparar la Base del</label>
             <select id="eo-a" value={f.a || A?.id || ''} onChange={(e) => set('a')(e.target.value)}>{enRango.map((x) => <option key={x.id} value={x.id}>{diaCorto(x.fecha)}</option>)}</select></div>
           <div><label className="lbl" htmlFor="eo-b">con la del</label>
-            <select id="eo-b" value={f.b || B?.id || ''} onChange={(e) => set('b')(e.target.value)}>{enRango.map((x) => <option key={x.id} value={x.id}>{diaCorto(x.fecha)}</option>)}</select></div>
+            <select id="eo-b" value={f.b || B?.id || ''} onChange={(e) => set('b')(e.target.value)}>{enRango.map((x) => <option key={x.id} value={x.id}>{diaCorto(x.fecha)}</option>)}</select></div></>}
           {(f.desde || f.hasta || f.depto || f.a || f.b) && <button className="btn sm" onClick={() => setF({ desde: '', hasta: '', depto: '', a: '', b: '' })}>Limpiar</button>}
-          {cargando && <span className="note">{r ? 'Calculando…' : 'Preparando la historia (la primera vez resume cada Base)…'}</span>}
+          {cargando && !vac && <span className="note">{r ? 'Calculando…' : 'Preparando la historia (la primera vez resume cada Base)…'}</span>}
       </div>
-      <div className="sec">
+      {vac ? <div className="sec"><VaciosOsr desde={f.desde} hasta={f.hasta} /></div> : <div className="sec">
         {r && <p className="note" style={{ marginTop: 0 }}>{dias.length} Bases de stock{f.depto ? ` · depto ${f.depto}` : ''} · stock con cantidad mayor a 0 en el CD {r.cdOsr} (una foto por día de carga; si un día se cargó dos veces, cuenta la última).</p>}
 
         {A && B && (
@@ -304,7 +312,7 @@ export default function HistoriaOsr() {
             {!g.n && <p className="note">Sin SKU en este grupo.</p>}
           </>
         )}
-      </div>
+      </div>}
     </>
   );
 }

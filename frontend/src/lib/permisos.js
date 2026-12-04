@@ -5,7 +5,7 @@
 // "(en Datos)" de ese módulo y ve solo sus tarjetas (cada tarjeta pide el suyo).
 const CARGAS = ['da.cargas', 'gd.asignacion.base', 'gd.conciliacion', 'gd.abc', 'gd.config', 'gd.osr', 'gd.participacion', 'gd.slow', 'gd.layout', 'op.agendamiento', 'co.inventario.cargar'];
 export const MODULOS = [
-  ['ger', 'Dashboard gerencial', [['/gerencial', 'Dashboard gerencial', 'ge.dashboard']]],
+  ['ger', 'Dashboard gerencial', [['/gerencial', 'Dashboard gerencial', 'ge.dashboard'], ['/gerencial/evento', 'Reporte del evento OSR', 'ge.dashboard']]],
   ['ctl', 'Operación', [
     ['/', 'Resumen', 'op.resumen'], ['/almacenamiento', 'Por almacenar', 'op.almacenamiento'], ['/recepcion', 'Almacenado', 'op.recepcion'],
     ['/pedidos', 'Flujo de pedidos', 'op.pedidos'], ['/control', 'Control por hora', 'op.control'], ['/cierre', 'Cierre de turno', 'op.cierre'],
@@ -18,7 +18,7 @@ export const MODULOS = [
     // Stock general usa el permiso de ABC / XYZ
     ['/gestion/stock', 'Stock general', 'gd.abc'], ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
     ['/gestion/osr', 'Abastecimiento OSR', 'gd.osr'], ['/gestion/osr-historia', 'Evolución OSR', 'gd.osr'], ['/gestion/participacion', 'Participación por CD', 'gd.participacion'],
-    ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'], ['/gestion/layout', 'Layout', 'gd.layout'],
+    ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'], ['/gestion/layout', 'Layout', 'gd.layout'], ['/gestion/recorrido', 'Recorrido de picking', 'gd.recorrido'],
     // Movimientos de SKU: su ruta sigue en /inventario y con su permiso de Gestión de inventario
     ['/inventario/movimientos', 'Movimientos de SKU', 'co.inventario.movimientos']]],
   ['cont', 'Continuidad', [
@@ -29,6 +29,7 @@ export const MODULOS = [
     ['/inventario/dashboard', 'Dashboard', 'co.inventario.dashboard'], ['/inventario/validacion', 'Validación de la toma', 'co.inventario.validacion'],
     ['/inventario/comparacion', 'Toma CE vs operación', 'co.inventario.comparacion'],
     ['/inventario', 'Inventario CD', 'co.inventario'], ['/inventario/calendario', 'Calendario de planificación', 'co.inventario.calendario']]],
+  ['aud', 'Auditoría', [['/auditoria', 'Reclamos de clientes', 'au.reclamos']]],
   ['cfg', 'Datos', [['/cargas', 'Cargas de archivos', 'da.cargas', CARGAS], ['/configuracion', 'Metas y calendario', 'da.configuracion']]],
   ['adm', 'Administración', [['/admin/usuarios', 'Usuarios', 'ad.usuarios'], ['/admin/roles', 'Roles y permisos', 'ad.usuarios'],
     // la configuración de Gestión diaria (CD, operarios, reservadas, parámetros) se administra aquí; su ruta sigue en /gestion

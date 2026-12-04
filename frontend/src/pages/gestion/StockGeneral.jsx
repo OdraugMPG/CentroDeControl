@@ -7,6 +7,7 @@ import { toast } from './ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { css } from '../../lib/fmt.js';
 import SelDeptos from './SelDeptos.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 // color fijo por CD (en el orden de la lista de CD de la Base, no del ranking, para que no cambie al filtrar)
 const COLORES = ['--blue', '--violet', '--teal', '--yellow', '--green', '--red', '--slate'];
@@ -16,8 +17,8 @@ const SUBS = [['deptos', 'Por departamento'], ['sku', 'SKU'], ['temp', 'Temporad
 const ORDENES = [['u', 'Más unidades'], ['cds', 'En más CD'], ['ubic', 'Más ubicaciones'], ['sinVenta', 'Sin venta primero'], ['antiguo', 'Almacenamiento más antiguo'], ['cob', 'Mayor cobertura']];
 
 export default function StockGeneral() {
-  const [f, setF] = useState({ fecha: '', cd: '', deptos: '', piso: '', temporada: '', logOsr: '', antiguo: '', buscar: '', orden: 'u' });
-  const [busca, setBusca] = useState('');
+  const [f, setF] = useRecordado('stockGeneral:filtros', { fecha: '', cd: '', deptos: '', piso: '', temporada: '', logOsr: '', antiguo: '', buscar: '', orden: 'u' });
+  const [busca, setBusca] = useState(() => f.buscar || '');
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [sub, setSub] = useState(() => { try { return localStorage.getItem('stockGeneral:sub') || 'deptos'; } catch { return 'deptos'; } });

@@ -1,7 +1,7 @@
 // Carga de todos los archivos del sistema, agrupados por módulo: extracciones del WMS (Operación), archivos de Gestión diaria
 // (stock, avance del turno, historia de ventas, ubicaciones reservadas, Pro_Evt, picking por CD, listado slow moving) y el
 // calendario de inventario (Continuidad). Cada carga tiene su modelo descargable con las columnas que lee el sistema.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
 import { api, API_URL } from '../../lib/api.js';
@@ -52,7 +52,10 @@ const ARCHIVOS = {
     ['osrslots', 'Stock del OSR por compartimento (KiSoft)', 'Extracción de KiSoft con una fila por compartimento: PRODUCT_CODE, LOAD_UNIT, SLOT_INT, STOCK_LOCATION_TYPE (111 Full, 121 Half, 141 Quarter), QUANTITY_TOTAL_INT y CAPACITY_111 / 121 / 141. Es una foto por día con la fecha que elijas abajo: volver a cargar la misma fecha la reemplaza y las de otros días se guardan para la evolución.',
       '/gestion/optimizacion/osr/recall/cargar', ['gd.osr'], 'osrslots', ['/gestion/osr', 'Abastecimiento OSR'],
       r => `Foto del ${dmy(r.fecha)}: ${N(r.compartimentos)} compartimentos en ${N(r.totes)} totes (${r.porTipo.map(p => `${N(p.totes)} ${p.nom}`).join(', ')}), ${N(r.skus)} SKU, ${N(r.unidades)} u. Recall: ${N(r.recall.totesLlamar)} totes a llamar liberan ${N(Math.round(r.recall.ahorro))} totes.${r.otrosTipos ? ` ${N(r.otrosTipos)} compartimentos con un tipo distinto de 111 / 121 / 141.` : ''}${r.fechaArchivo && r.fechaArchivo !== r.fecha ? ` Ojo: la fecha dentro del archivo (FILE_DATE) es el ${dmy(r.fechaArchivo)}; se guardó con la fecha elegida.` : ''}${r.reemplazo ? ` Reemplazó la foto que había del ${dmy(r.fecha)} (${r.reemplazo}).` : ''}`, 'fecha'],
-    ['venta', 'Picking por CD (Participación por CD)', 'Archivo de picking con SKU, QTY_PICKING, CD_PICKING, TIPO_PICKING, FECHA_SALIDA y SOLICITUD (en una hoja o como origen de una tabla dinámica). Las unidades son solo QTY_PICKING. Se reemplazan los días que trae.',
+    ['osrvacios', 'Totes vacíos del OSR (KiSoft)', 'Una fila por tote vacío con Load unit number, Stock location type, Size, Owner, Container flow type, Preferred zone, Zone, Load carriers e IS_TRAY_EMPTY. Es una foto por día con la fecha que elijas abajo: volver a cargar la misma fecha la reemplaza y las de otros días se guardan para ver la evolución en Sloting, Evolución OSR.',
+      '/gestion/osr/vacios/cargar', ['gd.osr'], 'osrvacios', ['/gestion/osr-historia', 'Evolución OSR'],
+      r => `Foto del ${dmy(r.fecha)}: ${N(r.vacios)} totes vacíos${r.porTipo?.length ? ` (${r.porTipo.slice(0, 4).map(p => `${N(p.n)} ${p.tipo}`).join(', ')})` : ''}.${r.noVacios ? ` ${N(r.noVacios)} filas con IS_TRAY_EMPTY en falso no cuentan como vacíos.` : ''}${r.sinMarca ? ` ${N(r.sinMarca)} filas con IS_TRAY_EMPTY sin valor reconocible se contaron como vacíos.` : ''}${r.repetidas ? ` ${N(r.repetidas)} Load unit repetidos se tomaron una vez.` : ''}${r.reemplazo ? ` Reemplazó la foto que había del ${dmy(r.fecha)} (${r.reemplazo}).` : ''}`, 'fecha'],
+    ['venta', 'Picking por CD (Participación por CD)', 'Archivo de picking con SKU, QTY_PICKING, CD_PICKING, TIPO_PICKING, FECHA_PICKING, FECHA_SALIDA y SOLICITUD (en una hoja o como origen de una tabla dinámica). Las unidades son solo QTY_PICKING. La venta se cuenta por FECHA_SALIDA; también se guarda FECHA_PICKING para consultarla en Participación por CD. Se reemplazan los días de salida que trae.',
       '/gestion/participacion/venta', ['gd.participacion'], 'venta', ['/gestion/participacion', 'Participación por CD'],
       r => `${N(r.filas)} líneas · ${r.dias} días${r.desde ? ` (${dmy(r.desde)} al ${dmy(r.hasta)})` : ''} · ${N(r.pedidos)} pedidos, ${N(r.pedidosMixtos)} mixtos · ${N(r.anuladas)} líneas CANCELLED excluidas.`],
     ['ubicaciones', 'Maestro de ubicaciones (Layout)', 'Todas las ubicaciones de todos los CD con UBICACION, SETEO, POSN, PASILLO, ZONA, LVL, LOCATION_ID, BAHIA, ESTADO, QTY, CD, VALIDADA, USUARIO, FECHA_VALIDACION y OPERACION. Es el espacio de las simulaciones de Layout: PASILLO, BAHIA, LVL y POSN arman la vista 3D, OPERACION es el piso y en el Layout se eligen los ESTADO utilizables. Las unidades salen de la Base de stock (QTY no se usa). Cada carga reemplaza la anterior.',
@@ -168,6 +171,148 @@ function HistorialStock({ h }) {
   );
 }
 
+// ---------- Carga rápida: varios archivos a la vez ----------
+// Se eligen o arrastran todos los archivos juntos. Para cada uno se sugiere el destino por su nombre (los archivos del día
+// tienen siempre el mismo nombre y cambia solo la fecha); si no se reconoce, se elige una vez y queda recordado en este
+// equipo. Se cargan uno tras otro con las mismas rutas y permisos de cada tarjeta, la Base de stock primero.
+const fechaDeNombre = (n) => {
+  const m = String(n).match(/(\d{2})[-_.]?(\d{2})[-_.]?(20\d{2})/) || null;
+  if (m && +m[1] <= 31 && +m[2] <= 12) return `${m[3]}-${m[2]}-${m[1]}`;
+  const m2 = String(n).match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/);
+  if (m2 && +m2[2] <= 12 && +m2[3] <= 31) return `${m2[1]}-${m2[2]}-${m2[3]}`;
+  // día, mes y año de 2 dígitos (031226AM.csv = 03-12-2026)
+  const m3 = String(n).match(/(?:^|\D)(\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?!\d)/);
+  return m3 && +m3[1] >= 1 && +m3[1] <= 31 && +m3[2] >= 1 && +m3[2] <= 12 ? `20${m3[3]}-${m3[2]}-${m3[1]}` : null;
+};
+// patrón del nombre: sin extensión, fechas, horas, AM/PM ni números (lo que no cambia de un día a otro)
+const patronDe = (n) => String(n).toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/\d+/g, '').replace(/\b(am|pm)\b|(am|pm)(?=[^a-z]|$)/g, '')
+  .replace(/[^a-záéíóúñ]+/g, ' ').trim() || '(solo fecha)';   // la Base de stock suele llamarse solo con la fecha (28-11-2026AM.xlsx)
+// sugerencias por nombre cuando aún no hay uno recordado (en orden: la primera que calce)
+const SUGERENCIAS = [
+  [/vac[ií]o|empty/, 'osrvacios'], [/pkt|picking/, 'venta'], [/seg[ _]?alm|actividad/, 'actividad'], [/kisoft|slot/, 'osrslots'], [/capacidad|rack/, 'osrcap'],
+  [/distrib|totes/, 'osrtotes'], [/pro[ _]?evt|proyecc/, 'proevt'], [/agenda/, 'agenda'], [/olas|simulador/, 'olas'],
+  [/alm[ _]?user|almacenad/, 'almacenado'], [/pendiente|por almacenar/, 'almacenamiento'], [/flujo|pedido/, 'pedidos'],
+  [/recepci|citas/, 'recepcion'], [/maestro|ubicacion/, 'ubicaciones'], [/reservad|blq/, 'reservadas'], [/reclamo|csi/, 'reclamos'],
+  [/inventario|toma|programaci/, 'inventario'], [/historia/, 'historia'], [/slow/, 'slow'], [/^base|stock|^\(solo fecha\)$/, 'inicio'],
+];
+const MEM = 'cargaRapida:destinos';
+const leerMem = () => { try { return JSON.parse(localStorage.getItem(MEM) || '{}'); } catch { return {}; } };
+const guardarMem = (m) => { try { localStorage.setItem(MEM, JSON.stringify(m)); } catch { /* sin almacenamiento */ } };
+
+function CargaRapida({ alTerminar }) {
+  const { puede } = useApp();
+  // destinos que este usuario puede cargar: [id, nombre, orden, subir(file, fecha) → texto del resultado, usaFecha]
+  const destinos = [
+    ['inicio', 'Base de stock (inicio de la jornada)', 0, puede('da.cargas', 'gd.asignacion.base'), async (f, fecha) => {
+      const fd = new FormData(); fd.append('archivo', f);
+      const r = await api.post(`/gestion/cargas/inicio?fecha=${fecha}`, fd);
+      return `${N(r.carga.filas)} filas para la jornada del ${dmy(fecha)}${r.avisos?.length ? `. ${r.avisos.join(' ')}` : ''}`;
+    }, true],
+    ...TIPOS.filter(([, , , oculto]) => !oculto).map(([tipo, titulo]) => [tipo, titulo, tipo === 'pedidos' ? 9 : 5, puede('da.cargas') || (tipo === 'agenda' && puede('op.agendamiento')), async (f) => {
+      const fd = new FormData(); fd.append('archivo', f);
+      const c = await api.post(`/cargas/${tipo}`, fd);
+      return `${N(c.filas)} filas. ${detalle(c)}`;
+    }]),
+    ...[...ARCHIVOS.gestion, ...ARCHIVOS.continuidad].filter(([id]) => id !== 'avances').map(([id, titulo, , url, permisos, , , mensaje, campo]) => [id, titulo, id === 'venta' ? 2 : 3, puede(...permisos), async (f, fecha) => {
+      const fd = new FormData(); fd.append('archivo', f);
+      if (campo === 'fecha') fd.append('fecha', fecha);
+      return mensaje(await api.post(url, fd));
+    }, campo === 'fecha']),
+    ['actividad', 'Seguimiento de la actividad del almacén (Active)', 4, puede('au.reclamos.cargar'), async (f) => {
+      const fd = new FormData(); fd.append('archivos', f);
+      const r = await api.post('/auditoria/actividad/cargar', fd);
+      if (r.conError.length) throw new Error(r.conError[0].error);
+      return r.repetidos ? 'ya estaba cargado' : `${N(r.nuevas)} movimientos nuevos`;
+    }],
+    ['reclamos', 'Reclamos de clientes (Auditoría)', 4, puede('au.reclamos.cargar'), async (f) => {
+      const fd = new FormData(); fd.append('archivo', f);
+      const r = await api.post('/auditoria/reclamos/cargar', fd);
+      const s = r.resumen;
+      return `${N(s.reclamos)} reclamos: ${N(s.nuevos)} nuevos, ${N(s.actualizados)} actualizados, ${N(s.lineasSku)} líneas SKU`
+        + (s.sinCodigo ? ` · ${N(s.sinCodigo)} fila(s) sin Código no se cargaron` : '')
+        + (s.codigosNumericos ? ` · ${N(s.codigosNumericos)} Código(s) venían como número en Excel (conviene formato texto)` : '')
+        + (s.columnasFaltantes?.length ? ` · Columnas no encontradas: ${s.columnasFaltantes.join(', ')}` : '');
+    }],
+  ].filter((d) => d[3]);
+  const porId = Object.fromEntries(destinos.map((d) => [d[0], d]));
+  const [lista, setLista] = useState([]);
+  const [corriendo, setCorriendo] = useState(false);
+  const inp = useRef(null);
+  const [drag, setDrag] = useState(false);
+  if (!destinos.length) return null;
+
+  const agregar = (files) => {
+    const mem = leerMem();
+    const nuevos = [...files].map((f, i) => {
+      const pat = patronDe(f.name);
+      const sug = mem[pat] || SUGERENCIAS.find(([re]) => re.test(pat))?.[1] || '';
+      return { key: `${f.name}-${f.size}-${Date.now()}-${i}`, f, pat, destino: porId[sug] ? sug : '', recordado: !!mem[pat], fecha: fechaDeNombre(f.name) || ymd(new Date()), estado: 'listo', msg: '' };
+    });
+    setLista((l) => [...l.filter((x) => x.estado !== 'ok'), ...nuevos]);
+  };
+  const cambiar = (key, cambios) => setLista((l) => l.map((x) => (x.key === key ? { ...x, ...cambios } : x)));
+  const cargarTodo = async () => {
+    setCorriendo(true);
+    const mem = leerMem();
+    const orden = [...lista].filter((x) => x.estado !== 'ok' && x.destino).sort((a, b) => porId[a.destino][2] - porId[b.destino][2] || a.f.name.localeCompare(b.f.name));
+    for (const x of orden) {
+      cambiar(x.key, { estado: 'cargando', msg: '' });
+      try {
+        const t = await porId[x.destino][4](x.f, x.fecha);
+        cambiar(x.key, { estado: 'ok', msg: t });
+        // la próxima vez este nombre va directo a su destino (salvo los nombrados solo con la fecha: Base, capacidad y
+        // totes vacíos se llaman igual y no se puede saber cuál es)
+        if (x.pat !== '(solo fecha)') { mem[x.pat] = x.destino; guardarMem(mem); }
+      } catch (e) { cambiar(x.key, { estado: 'error', msg: e.message }); }
+    }
+    setCorriendo(false);
+    alTerminar();
+  };
+  const pendientes = lista.filter((x) => x.estado !== 'ok');
+  const sinDestino = pendientes.filter((x) => !x.destino).length;
+  const ICON = { listo: '·', cargando: '⏳', ok: '✓', error: '✕' };
+  return (
+    <section className="card s12" id="carga-rapida" style={{ marginTop: 12 }}>
+      <h3>Carga rápida: varios archivos a la vez</h3>
+      <p className="hint">Elige o arrastra todos los archivos juntos. Cada uno se envía a su carga según su nombre; si no se reconoce, elige el destino una vez y la próxima vez se recordará (en este equipo). Se cargan uno tras otro, la Base de stock primero, con las mismas reglas que cada tarjeta de abajo.</p>
+      <div className={`upload ${drag ? 'drag' : ''}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); agregar(e.dataTransfer.files); }}>
+        <div className="row">
+          <button type="button" className="btn" disabled={corriendo} onClick={() => inp.current.click()}>Elegir archivos</button>
+          <span className="muted" style={{ fontSize: 13 }}>o arrastra aquí todos los archivos</span>
+        </div>
+        <input ref={inp} type="file" multiple hidden accept=".xlsx,.xlsm,.xls,.csv" onChange={(e) => { agregar(e.target.files); e.target.value = ''; }} />
+      </div>
+      {lista.length > 0 && <>
+        <div className="tscroll" style={{ marginTop: 10 }}><table>
+          <thead><tr><th /><th>Archivo</th><th>Destino</th><th>Fecha</th><th>Resultado</th><th /></tr></thead>
+          <tbody>{lista.map((x) => {
+            const d = porId[x.destino];
+            return (
+              <tr key={x.key}>
+                <td className={x.estado === 'ok' ? '' : x.estado === 'error' ? 'bad' : 'muted'} style={{ fontWeight: 700 }}>{ICON[x.estado]}</td>
+                <td style={{ fontSize: 13 }}>{x.f.name}<div className="muted" style={{ fontSize: 12 }}>{(x.f.size / 1048576).toLocaleString('es-CL', { maximumFractionDigits: 1 })} MB</div></td>
+                <td><select value={x.destino} disabled={corriendo || x.estado === 'ok'} onChange={(e) => cambiar(x.key, { destino: e.target.value, estado: 'listo', msg: '' })} style={{ maxWidth: 300 }}>
+                  <option value="">— Elegir destino —</option>
+                  {destinos.map((o) => <option key={o[0]} value={o[0]}>{o[1]}</option>)}
+                </select>{x.recordado && x.destino && <div className="muted" style={{ fontSize: 11.5 }}>recordado</div>}</td>
+                <td>{d && d[5] ? <input type="date" value={x.fecha} disabled={corriendo || x.estado === 'ok'} onChange={(e) => cambiar(x.key, { fecha: e.target.value })} /> : <span className="muted">—</span>}</td>
+                <td style={{ fontSize: 12.5, maxWidth: 420 }} className={x.estado === 'error' ? 'bad' : ''}>{x.estado === 'cargando' ? 'Cargando…' : x.msg || (x.destino ? '' : 'Elige el destino')}</td>
+                <td>{!corriendo && x.estado !== 'ok' && <button type="button" className="link" onClick={() => setLista((l) => l.filter((y) => y.key !== x.key))}>Quitar</button>}</td>
+              </tr>);
+          })}</tbody>
+        </table></div>
+        <div className="row" style={{ marginTop: 10, gap: 10, alignItems: 'center' }}>
+          <button type="button" className="btn" disabled={corriendo || !pendientes.some((x) => x.destino)} onClick={cargarTodo}>
+            {corriendo ? 'Cargando…' : `Cargar ${N(pendientes.filter((x) => x.destino).length)} archivo(s)`}</button>
+          {sinDestino > 0 && <span className="muted" style={{ fontSize: 13 }}>{N(sinDestino)} sin destino: no se cargarán.</span>}
+          {!corriendo && lista.some((x) => x.estado === 'ok') && <button type="button" className="ghost" onClick={() => setLista((l) => l.filter((x) => x.estado !== 'ok'))}>Limpiar los cargados</button>}
+        </div>
+      </>}
+    </section>
+  );
+}
+
 const Grupo = ({ titulo }) => <h2 style={{ margin: '22px 0 0', fontSize: 18 }}>{titulo}</h2>;
 
 export default function Cargas() {
@@ -206,6 +351,7 @@ export default function Cargas() {
   return (
     <>
       <PageHead title="Cargas de archivos" sub="Todos los archivos del sistema se cargan aquí. Cada carga tiene su modelo descargable con las columnas que se leen. Todos los usuarios ven la información apenas se carga." />
+      <div className="grid"><CargaRapida alTerminar={() => { d.recargar(); hs.recargar(); refrescar(); }} /></div>
       {(ops || opsVer('agenda')) && <>
         <Grupo titulo="Operación (extracciones del WMS)" />
         <div className="grid">

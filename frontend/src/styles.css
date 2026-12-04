@@ -672,3 +672,38 @@ input[type=text],input[type=number],input[type=date],input[type=search],select,t
   .cal-inv-d{break-inside:avoid;min-height:0}
   .cal-inv-g{font-size:10.5px;padding-top:1px;padding-bottom:1px}
 }
+.ger-dep{display:grid;gap:7px;font-size:13px}.ger-dep-h,.ger-dep-f{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(50px,1fr) 52px 50px;gap:10px;align-items:center}.ger-dep-h{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+/* Dashboard gerencial: franja de sección (OSR hoy / Evento) y detalle desplegable */
+.ger-sec{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.ger-sec>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ger-sec-t{font:700 17px var(--display);color:var(--ink)}
+.ger-det{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 16px}
+.ger-det summary{cursor:pointer;font-weight:600;color:var(--muted);font-size:14px}
+.ger-det[open] summary{margin-bottom:6px}
+.ger-det h4{font-size:14px;margin:16px 0 6px;color:var(--ink)}
+.ger-det-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px}
+/* filas que se abren en una ficha (TablaOrden con alClic) */
+.fila-clic{cursor:pointer}
+.fila-clic:hover td{background:var(--empty)}
+.fila-clic:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+/* ficha emergente (dialog nativo) */
+.ficha{width:min(880px,calc(100vw - 32px));max-height:88vh;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);box-shadow:0 18px 50px rgba(0,0,0,.3)}
+.ficha::backdrop{background:rgba(15,23,42,.5)}
+.ficha-h{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:10px 12px;justify-content:space-between;align-items:flex-start;padding:14px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.ficha-h h3{margin:0 0 2px;font-size:17px}
+.ficha-b{padding:14px 18px 18px}
+.ficha-b h4{margin:16px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.ficha-causa{border-radius:8px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--teal)}
+.ficha-causa.bad,.ficha-causa.b-bad{border-left-color:var(--red)}
+.ficha-causa.warn,.ficha-causa.b-warn{border-left-color:var(--yellow)}
+.ficha-pasos{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ficha-paso{border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:center;min-width:76px}
+.ficha-paso b{display:block;font-size:18px}
+.ficha-paso span{font-size:12px;color:var(--muted)}
+.ficha-paso.bad{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+.ficha-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 18px}
+.ficha-g dt{font-size:12px;color:var(--muted)}
+.ficha-g dd{margin:0 0 4px;font-size:14px;overflow-wrap:anywhere}
+.ficha-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ficha-chip{font-size:12.5px;border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+.ficha-txt{white-space:pre-wrap;font-size:13.5px;line-height:1.45;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0}

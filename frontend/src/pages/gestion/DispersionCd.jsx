@@ -3,9 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, qs, urlApi, fmt, fFecha } from './api.js';
 import { toast } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const pct1 = (v) => `${fmt(v * 100, 1)}%`;
-const ORDENES = [['sinVentaU', 'Stock en CD sin venta'], ['sTot', 'Stock total'], ['vTot', 'Venta'], ['calce', 'Peor calce stock / venta'], ['ubTot', 'Ubicaciones'], ['n', 'N° de CD']];
+const ORDENES = [['ventaFuera', 'Venta fuera del OSR'], ['pctOsr', 'Menor % de venta en OSR'], ['sinVentaU', 'Stock en CD sin venta'], ['sTot', 'Stock total'], ['vTot', 'Venta'], ['calce', 'Peor calce stock / venta'], ['ubTot', 'Ubicaciones'], ['n', 'N° de CD']];
 
 /** Dos barras: % del stock y % de la venta del CD. */
 function Par({ s, v }) {
@@ -18,7 +19,7 @@ function Par({ s, v }) {
 }
 
 export default function DispersionCds({ fecha }) {
-  const [f, setF] = useState({ desde: '', hasta: '', n: '', cd: '', depto: '', buscar: '', sinVenta: false, orden: 'sinVentaU' });
+  const [f, setF] = useRecordado('dispersion:filtros', { desde: '', hasta: '', n: '', cd: '', depto: '', buscar: '', sinVenta: false, bajoOsr: '', orden: 'sinVentaU' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   useEffect(() => {
@@ -57,7 +58,19 @@ export default function DispersionCds({ fecha }) {
         <div><label className="lbl" htmlFor="dp-b">Buscar SKU o descripción</label><input id="dp-b" type="search" value={f.buscar} onChange={(e) => set('buscar')(e.target.value)} /></div>
         <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
           <input type="checkbox" checked={f.sinVenta} onChange={(e) => set('sinVenta')(e.target.checked)} />Solo con stock en un CD sin venta</label>
+        <div style={{ padding: '6px 10px', border: '1px solid var(--line)', borderRadius: 8 }}>
+          <label className="lbl" htmlFor="dp-bo" title="SKU con Logística OSR = Y que tienen venta en el período y de la que menos de este % sale del OSR (el resto sale de otros CD). Incluye SKU con stock en un solo CD.">SKU «Y» bajo % de venta en {r.osr}</label>
+          <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+            <input id="dp-bo" type="number" className="w90" min="1" max="100" placeholder="ej. 60" value={f.bajoOsr}
+              onChange={(e) => setF({ ...f, bajoOsr: e.target.value, orden: e.target.value ? (f.orden === 'sinVentaU' ? 'ventaFuera' : f.orden) : (['ventaFuera', 'pctOsr'].includes(f.orden) ? 'sinVentaU' : f.orden) })} />
+            <span className="note" style={{ margin: 0 }}>%</span>
+            {f.bajoOsr && <button type="button" className="chip" onClick={() => setF({ ...f, bajoOsr: '', orden: 'sinVentaU' })}>Quitar</button>}
+          </div></div>
       </div>
+      {r.bajoTot && <div className="alert" style={{ margin: '0 0 10px' }}>
+        <b>Apertura: SKU con Logística {r.osr} = Y bajo el {fmt(r.bajo * 100, 0)}% de venta en {r.osr}.</b> {fmt(r.bajoTot.skus)} SKU venden {fmt(r.bajoTot.venta)} u. en el período,
+        de las que <b>{fmt(r.bajoTot.ventaFuera)} u. salen de otros CD</b>; tienen {fmt(r.bajoTot.stockFuera)} u. de stock fuera del {r.osr}. Incluye SKU con stock en un solo CD. Las tablas y el Excel muestran solo estos SKU.
+      </div>}
 
       <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,2fr) minmax(0,3fr)', alignItems: 'start' }}>
         <div className="tbl">
@@ -75,7 +88,7 @@ export default function DispersionCds({ fecha }) {
         </div>
         <div className="tbl">
           <table className="dp-cd">
-            <thead><tr><th>CD</th><th className="num">SKU con stock</th><th className="num">Stock</th><th style={{ minWidth: 190 }}><span className="dp-ley"><i className="dp-s" />% del stock <i className="dp-v" />% de la venta</span></th>
+            <thead><tr><th>CD</th><th className="num" title={r.bajoTot ? 'SKU de la apertura con stock en el CD' : 'Solo SKU con stock en 2 o más CD (no es el total del CD: ver Stock general)'}>{r.bajoTot ? 'SKU con stock' : 'SKU en 2+ CD'}</th><th className="num" title={r.bajoTot ? '' : 'Stock de esos SKU en el CD (no es el total del CD)'}>{r.bajoTot ? 'Stock' : 'Stock de esos SKU'}</th><th style={{ minWidth: 190 }}><span className="dp-ley"><i className="dp-s" />% del stock <i className="dp-v" />% de la venta</span></th>
               <th className="num" title="Puntos de venta menos puntos de stock: positivo = vende más de lo que guarda">Venta − stock</th><th className="num">SKU sin venta en el CD</th><th className="num">Stock sin venta</th><th className="num" title="SKU en los que es el CD que más vende">Principal en venta</th></tr></thead>
             <tbody>{r.porCd.map((c) => {
               const d = c.pctV - c.pctS;
@@ -111,7 +124,7 @@ export default function DispersionCds({ fecha }) {
       <div className="tbl">
         <table className="dp-sku">
           <thead>
-            <tr><th>SKU</th><th>Descripción</th><th className="num">CD</th><th className="num">Stock</th><th className="num">Venta</th>
+            <tr><th>SKU</th><th>Descripción</th><th className="num">CD</th><th className="num">Stock</th><th className="num">Venta</th>{r.bajoTot && <th className="num">% venta {r.osr}</th>}
               {r.cds.map((c) => <th key={c} className="num">{c}<div className="note" style={{ margin: 0, fontWeight: 400 }}>stock (u.) · % venta</div></th>)}
               <th className="num">Stock en CD sin venta</th><th className="num" title="Qué parte del stock está en los CD en la misma proporción en que se vende (100% = calza)">Calce</th><th className="num">Días de cobertura</th></tr>
           </thead>
@@ -119,6 +132,7 @@ export default function DispersionCds({ fecha }) {
             <tr key={x.sku}>
               <td><b>{x.sku}</b></td><td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td>
               <td className="num">{x.n}</td><td className="num">{fmt(x.sTot)}</td><td className="num">{fmt(x.vTot)}</td>
+              {r.bajoTot && <td className="num"><b style={{ color: 'var(--red)' }}>{x.pctVentaOsr === null ? '—' : pct1(x.pctVentaOsr)}</b></td>}
               {r.cds.map((c) => {
                 const s = x.s[c] || 0, v = x.v[c] || 0;
                 if (!s && !v) return <td key={c} className="num muted">—</td>;

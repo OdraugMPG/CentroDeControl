@@ -652,6 +652,9 @@ export async function simularAbastecimiento(params = {}) {
 }
 
 /** Reabasto con su lista de traslado (la usa el sugerido en totes); ab = null sin proyección */
+/** Meta OSR por SKU según la proyección del evento (Pro_Evt), sin armar el traslado: para el reporte del evento */
+export async function reabastoProyeccion(params = {}) { return reabasto(params); }
+
 export async function reabastoYTraslado(params = {}) {
   const r = await reabasto(params);
   if (r.sinProyeccion) return { r, ab: null };

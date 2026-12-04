@@ -6,6 +6,7 @@ import { api, fmt, pct, fFecha } from './api.js';
 import { IrACarga, toast } from './ui.jsx';
 import SugerenciaOsr from './SugerenciaOsr.jsx';
 import { NOM_TEMP } from './ParticipacionCd.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const TIPOS = [['TAREA', 'Tarea'], ['ETIQUETA', 'Etiqueta'], ['TODOS', 'Ambos']];
 const SUB_LOG = { Y: 'SKU "Y" (aptos para OSR)', NO: 'SKU no aptos (N, REVISION…)', SIN: 'SKU que no están en la Base' };
@@ -139,7 +140,7 @@ function Picking({ r }) {
 }
 
 export default function HeadcountOsr() {
-  const [f, setF] = useState({ tipo: 'TAREA', desde: '', hasta: '', target: '', excluir: [], soloOsr: false, temporada: 'AUTO', logOsr: 'Y' });
+  const [f, setF] = useRecordado('headcount:filtros', { tipo: 'TAREA', desde: '', hasta: '', target: '', excluir: [], soloOsr: false, temporada: 'AUTO', logOsr: 'Y' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState('');

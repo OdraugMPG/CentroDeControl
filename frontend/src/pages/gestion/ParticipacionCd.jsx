@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { api, qs, urlApi, fmt, pct, fFecha } from './api.js';
 import { IrACarga, toast } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const tono = (m) => 'm-' + ('ABC'.indexOf(m[0]) + 'XYZ'.indexOf(m[1]));
 
@@ -39,7 +40,7 @@ const LECTURA_ESTADO = {
 };
 
 export default function ParticipacionCd({ irA }) {
-  const [f, setF] = useState({ tipo: 'TAREA', desde: '', hasta: '', cd: '', target: '', modo: 'total', excluir: [], soloOsr: false, depto: '', estado: '', temporada: 'AUTO', logOsr: 'Y' });
+  const [f, setF] = useRecordado('participacion:filtros', { tipo: 'TAREA', fechaBase: '', desde: '', hasta: '', cd: '', target: '', modo: 'total', excluir: [], soloOsr: false, depto: '', estado: '', temporada: 'AUTO', logOsr: 'Y' });
   const [lista, setLista] = useState('sel');
   const [ordDep, setOrdDep] = useState({ k: '', dir: 1 });
   const [rec, setRec] = useState(0);
@@ -96,6 +97,10 @@ export default function ParticipacionCd({ irA }) {
                 <div className="lbl">Tipo de picking</div>
                 <div className="chips">{TIPOS.map(([k, t]) => <button key={k} className="chip" aria-pressed={f.tipo === k} onClick={() => set('tipo')(k)}>{t}</button>)}</div>
               </div>
+              <div>
+                <div className="lbl" title="De picking: el día que el CD pickeó (FECHA_PICKING). De salida: el día de entrega al cliente (FECHA_SALIDA).">Fecha</div>
+                <div className="chips">{[['picking', 'De picking'], ['salida', 'De salida al cliente']].map(([k, t]) => <button key={k} className="chip" aria-pressed={(f.fechaBase || r.fechaBase) === k} onClick={() => set('fechaBase')(k)}>{t}</button>)}</div>
+              </div>
               <div><label className="lbl" htmlFor="pc-desde">Desde</label><input id="pc-desde" type="date" value={f.desde} min={r.info.desde || undefined} max={r.info.hasta || undefined} onChange={(e) => set('desde')(e.target.value)} /></div>
               <div><label className="lbl" htmlFor="pc-hasta">Hasta</label><input id="pc-hasta" type="date" value={f.hasta} min={r.info.desde || undefined} max={r.info.hasta || undefined} onChange={(e) => set('hasta')(e.target.value)} /></div>
               {r.cds && <div><label className="lbl" htmlFor="pc-cd">CD objetivo</label>
@@ -132,9 +137,9 @@ export default function ParticipacionCd({ irA }) {
             <div className="chips">{r.info.cds.map((c) => <button key={c} className="chip" aria-pressed={!f.excluir.includes(c)} onClick={() => altCd(c)}>{c}</button>)}</div>
           </div>
         )}
-        {r?.info?.registros > 0 && <p className="note">Cargado: {fFecha(r.info.desde)} al {fFecha(r.info.hasta)} · {r.info.dias} días · {fmt(r.info.unidades)} unidades · tipos {r.info.tipos.join(', ')}. Fecha = FECHA_SALIDA; unidades = QTY_PICKING; se excluyen las líneas CANCELLED. Al cargar un archivo se reemplazan solo los días que trae.</p>}
+        {r?.info?.registros > 0 && <p className="note">Cargado: {fFecha(r.info.desde)} al {fFecha(r.info.hasta)} · {r.info.dias} días · {fmt(r.info.unidades)} unidades · tipos {r.info.tipos.join(', ')}. Fecha = {r.fechaBase === 'salida' ? 'FECHA_SALIDA (entrega al cliente)' : 'FECHA_PICKING (día que se pickeó)'}{r.fechaBase !== 'salida' && r.info.con_pick < r.info.registros ? '; los días cargados antes de traer FECHA_PICKING usan su fecha de salida hasta que se vuelvan a cargar' : ''}; unidades = QTY_PICKING; se excluyen las líneas CANCELLED. Al cargar un archivo se reemplazan solo los días que trae.</p>}
 
-        {r?.sinDatos && <div className="alert">Carga el archivo de pedidos con las columnas <b>SKU</b>, <b>DESCRIPCION</b>, <b>QTY_PICKING</b>, <b>DPTO</b>, <b>CD_PICKING</b>, <b>TIPO_PICKING</b> y <b>FECHA_SALIDA</b>, en una hoja o como origen de una tabla dinámica (se lee su caché). Las unidades son solo la suma de QTY_PICKING (QTY y NEW_QTY no se usan).</div>}
+        {r?.sinDatos && <div className="alert">Carga el archivo de pedidos con las columnas <b>SKU</b>, <b>DESCRIPCION</b>, <b>QTY_PICKING</b>, <b>DPTO</b>, <b>CD_PICKING</b>, <b>TIPO_PICKING</b>, <b>FECHA_PICKING</b> y <b>FECHA_SALIDA</b>, en una hoja o como origen de una tabla dinámica (se lee su caché). Las unidades son solo la suma de QTY_PICKING (QTY y NEW_QTY no se usan).</div>}
         {r && !r.sinDatos && (
           <>
             {!r.hayBase && <div className="alert warn">No hay Base de stock cargada: no se puede validar Logística OSR ni el stock en {obj}. Se consideran candidatos todos los SKU sin venta desde {obj}.</div>}
@@ -196,10 +201,10 @@ export default function ParticipacionCd({ irA }) {
                 )}
               </div>
               <div>
-                <h3 style={{ margin: '0 0 8px' }}>Participación {obj} por día de salida</h3>
+                <h3 style={{ margin: '0 0 8px' }}>Participación {obj} por día de {r.fechaBase === 'salida' ? 'salida' : 'picking'}</h3>
                 <div className="tbl" style={{ maxHeight: 300 }}>
                   <table>
-                    <thead><tr><th>Fecha salida</th><th className="num">Unidades</th>{r.cdsCol.map((c) => <th key={c} className="num">{c}</th>)}<th className="num">% {obj}</th></tr></thead>
+                    <thead><tr><th>{r.fechaBase === 'salida' ? 'Fecha salida' : 'Fecha picking'}</th><th className="num">Unidades</th>{r.cdsCol.map((c) => <th key={c} className="num">{c}</th>)}<th className="num">% {obj}</th></tr></thead>
                     <tbody>{r.porDia.map((d) => (
                       <tr key={d.fecha || 'x'}><td>{d.fecha ? fFecha(d.fecha) : '(sin fecha)'}</td><td className="num">{fmt(d.u)}</td>{r.cdsCol.map((c) => <td key={c} className="num">{fmt(d.porCd[c] || 0)}</td>)}
                         <td className="num"><b style={{ color: colorPct(d.pct) }}>{pct(d.pct)}</b></td></tr>

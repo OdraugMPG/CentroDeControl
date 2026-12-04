@@ -1,0 +1,12 @@
+{
+  "name": "robot-active",
+  "private": true,
+  "type": "module",
+  "description": "Descarga el Seguimiento de la actividad del almacén de Active por tramos de 2 horas",
+  "scripts": {
+    "descargar": "node descargar.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.48.2"
+  }
+}

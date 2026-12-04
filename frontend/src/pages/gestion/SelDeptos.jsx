@@ -2,7 +2,7 @@
 // fuera, con Esc o con «Cerrar». opciones: [{ depto, osr }]; sel: deptos elegidos; osr: nombre del CD OSR para marcar sus deptos.
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function SelDeptos({ opciones, sel, onToggle, onLimpiar, osr, alinear = 'left', etiqueta = 'Deptos' }) {
+export default function SelDeptos({ opciones, sel, onToggle, onLimpiar, osr, alinear = 'left', etiqueta = 'Deptos', buscarTexto = 'Buscar depto', vacio = 'Ningún depto coincide.' }) {
   const [abierto, setAbierto] = useState(false);
   const [busca, setBusca] = useState('');
   const caja = useRef(null);
@@ -22,14 +22,14 @@ export default function SelDeptos({ opciones, sel, onToggle, onLimpiar, osr, ali
       {abierto && (
         <div style={{ position: 'absolute', [alinear]: 0, zIndex: 20, marginTop: 4, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: 8, maxHeight: 360, overflow: 'auto', minWidth: 300, boxShadow: '0 6px 18px rgba(0,0,0,.12)' }}>
           <div className="row" style={{ gap: 6, marginBottom: 6, alignItems: 'center' }}>
-            <input type="search" placeholder="Buscar depto" value={busca} autoFocus onChange={(e) => setBusca(e.target.value)} style={{ flex: 1, minWidth: 120 }} aria-label="Buscar depto" />
+            <input type="search" placeholder={buscarTexto} value={busca} autoFocus onChange={(e) => setBusca(e.target.value)} style={{ flex: 1, minWidth: 120 }} aria-label={buscarTexto} />
             {sel.length > 0 && <button type="button" className="chip" onClick={onLimpiar}>Quitar todos</button>}
             <button type="button" className="chip" onClick={() => setAbierto(false)}>Cerrar</button>
           </div>
           {lista.map((x) => (
             <label key={x.depto} className="inline" style={{ display: 'flex', gap: 6, fontSize: 13, padding: '2px 0' }}>
               <input type="checkbox" checked={sel.includes(x.depto)} onChange={() => onToggle(x.depto)} /> {x.depto}{x.osr && osr && <span className="note" style={{ margin: 0 }}>· {osr}</span>}</label>))}
-          {!lista.length && <p className="note" style={{ margin: 0 }}>Ningún depto coincide.</p>}
+          {!lista.length && <p className="note" style={{ margin: 0 }}>{vacio}</p>}
         </div>
       )}
     </div>

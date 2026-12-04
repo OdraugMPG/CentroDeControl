@@ -14,6 +14,8 @@ import olas from './routes/olas.js';
 import gestion from './routes/gestion.js';
 import auth from './routes/auth.js';
 import admin from './routes/admin.js';
+import auditoria from './routes/auditoria.js';
+import { iniciarAutoCarga } from './services/actividadActive.js';
 import { proteger } from './lib/auth.js';
 
 const app = express();
@@ -51,6 +53,7 @@ app.use('/api/continuidad', continuidad);
 app.use('/api/config', config);
 app.use('/api/olas', olas);
 app.use('/api/gestion', gestion);
+app.use('/api/auditoria', auditoria);
 // Modo publicado (SERVIR_WEB=1): este mismo proceso entrega la web compilada (frontend/dist),
 // así los usuarios de la red entran a http://<IP de este equipo>:<puerto> sin otro servidor
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../frontend/dist');
@@ -87,6 +90,7 @@ async function soyLider() {
 }
 seed()   // aplica migraciones pendientes y catálogos base
   .then(() => {
+    iniciarAutoCarga();   // carga automática de Active desde la carpeta del robot (si está encendida)
     app.listen(port, () => console.log(servirWeb
       ? `Centro de control publicado en http://localhost:${port} (y en la red: http://<IP de este equipo>:${port}, zona ${process.env.TZ})`
       : `API del centro de control en http://localhost:${port}/api (zona ${process.env.TZ}, CORS: ${origenes.join(', ')})`));

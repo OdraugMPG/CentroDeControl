@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, fmt, fFecha, urlApi, qs } from './api.js';
 import { toast, useCarga, IrACarga } from './ui.jsx';
 import SlowDashboard from './SlowDashboard.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 /** Desplegable que se cierra al hacer clic fuera o con Escape. */
 function Desplegable({ titulo, resumen, activo, ancho = 280, children }) {
@@ -88,7 +89,7 @@ const TONO_VAL = { 'Cuadra': 'm-0', 'Sistema mayor': 'm-2', 'Sistema menor': 'm-
 
 /** Validación de un listado slow moving (SKU | QTY): stock y ubicaciones por CD según la Base vigente. */
 function ValidarListado() {
-  const [f, setF] = useState({ estado: '', cd: '', buscar: '' });
+  const [f, setF] = useRecordado('slow:validar', { estado: '', cd: '', buscar: '' });
   const [r, setR] = useState(null);
   const [rec, setRec] = useState(0);
   useEffect(() => {
@@ -199,9 +200,9 @@ function BarraFiltros({ op, f, setF, TR }) {
 
 /** Vista Slow moving: simulador de extracción, dashboard gerencial y validación de listados de SKU. */
 export default function SlowVista() {
-  const [vista, setVista] = useState('sim');
+  const [vista, setVista] = useRecordado('slow:vista', 'sim');
   const [op, err] = useCarga(() => api.get('/api/slow/opciones'), []);
-  const [f, setF] = useState(F0);
+  const [f, setF] = useRecordado('slow:filtros', F0);
   const pestanas = <div className="chips" style={{ marginBottom: 10 }}>{PESTANAS_SM.map(([k, t]) => <button key={k} className="chip" aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>)}</div>;
   if (vista === 'val') return <>{pestanas}<div className="top"><h1>Slow moving · validar listado</h1></div><ValidarListado /></>;
   const titulo = vista === 'dash' ? 'Dashboard slow moving' : 'Simulador slow moving';

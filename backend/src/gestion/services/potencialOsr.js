@@ -10,9 +10,15 @@
 // La capacidad de un tote entero sale del percentil 90 de las unidades por tote del depto en OSR (o la que indique el usuario).
 // También mide los SKU que hoy están en OSR sin Logística OSR = Y: cuánto ocupan, cuánto venden y, si se simula
 // retirarlos, el balance con lo que ingresa (venta, unidades y ubicaciones de OSR).
+// Post evento (evento ya terminado del calendario): a ingresar, los SKU que NO tuvieron subida de stock en el OSR en la
+// preparación (aunque tengan algo en el OSR) y que se vendieron desde otros CD durante el evento (picking por CD, entre el
+// inicio y el fin + cobertura); a retirar, el slow moving del evento (ingresados sin venta). Mismos datos que el Reporte del
+// evento OSR (eventoSlowOsr).
 import { baseSku, deptosPrioritarios, DIAS_VENTAS } from './abastecimientoOsr.js';
 import { filasDeCarga } from './stock.js';
 import { factoresEvento } from './eventosOsr.js';
+import { slowEventoOsr } from './eventoSlowOsr.js';
+import { q } from '../db.js';
 import { up, cmp, fmtFecha } from '../engine/util.js';
 import { libro } from './tareas.js';
 
@@ -20,6 +26,7 @@ export const CLASES = ['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'];
 export const APTITUD = { Y: 'Solo aptos (Logística OSR = Y)', REV: 'Aptos y en REVISION', TODOS: 'Todos (incluye N y sin dato)' };
 export const EN_OSR = { SIN: 'Solo SKU sin stock en OSR', TODOS: 'Incluir SKU que ya tienen stock en OSR' };
 export const MODO_NOY = { VER: 'Solo ver', RETIRAR: 'Simular retiro de OSR' };
+export const MODO_SLOW = { VER: 'Solo ver', RETIRAR: 'Simular retiro de OSR' };
 export const TOTES = { AUTO: 'Automático (totes enteros llenos + half / quarter para el resto)', QUARTER: 'Quarter (4 por tote)', HALF: 'Half (2 por tote)', ENTERO: 'Tote entero' };
 const DIV = { QUARTER: 4, HALF: 2, ENTERO: 1 };
 
@@ -68,6 +75,19 @@ export async function calcularPotencial(params = {}) {
   const evtMin = n0(params.evtMin);
   const potenciado = (f) => (evtMin > 0 ? f >= evtMin : f > evt.general);
 
+  // post evento: SKU ingresados para el evento (se excluyen del ingreso), su slow moving y la venta desde otros CD del evento
+  let post = null;
+  if (params.post) {
+    const E = await slowEventoOsr({ clave: params.post });
+    if (!E.sinDatos) {
+      const { rows: V } = await q(`SELECT sku, sum(unidades)::float8 AS u FROM venta_cd WHERE fecha BETWEEN $1::date AND $2::date AND upper(trim(cd)) <> $3 GROUP BY sku`,
+        [E.inicio, E.finVenta, up(osr)]);
+      post = { evento: E.evento, clave: E.clave, inicio: E.inicio, fin: E.fin, finVenta: E.finVenta, ingresados: new Set(E.lista.map((x) => x.sku)),
+        ventaOtros: new Map(V.map((v) => [v.sku, v.u])), slowLista: E.lista.filter((x) => x.estado === 'Sin venta'), excluidos: 0, sinVentaOtros: 0 };
+    } else post = { motivo: E.motivo || 'Sin datos del evento.' };
+  }
+  const conPost = !!post?.ingresados;
+
   // universo: SKU con stock fuera de OSR en los CD elegidos, que pasan aptitud, OSR, deptos y mínimos (sin filtrar clase)
   const universo = [], sinDisp = [];
   for (const x of skus) {
@@ -77,7 +97,14 @@ export async function calcularPotencial(params = {}) {
     if (!(fuera > 0)) continue;
     const aptitud = aptitudDe(x.log);
     if (!okApt(aptitud)) continue;
-    if (enOsr === 'SIN' && x.osr > 0) continue;
+    // post evento: fuera los ingresados para el evento y solo los que se vendieron desde otros CD en el evento; el filtro de
+    // stock en OSR no aplica (entran aunque tengan algo en el OSR)
+    let ventaOtrosEvt = 0;
+    if (conPost) {
+      if (post.ingresados.has(x.sku)) { post.excluidos++; continue; }
+      ventaOtrosEvt = post.ventaOtros.get(x.sku) || 0;
+      if (!(ventaOtrosEvt > 0)) { post.sinVentaOtros++; continue; }
+    } else if (enOsr === 'SIN' && x.osr > 0) continue;
     if (soloOsr && !listaOsr.has(x.cod)) continue;
     if (depSel.size && !depSel.has(x.depto)) continue;
     const ventaDia = x.vta / DIAS_VENTAS;
@@ -101,7 +128,7 @@ export async function calcularPotencial(params = {}) {
       resta -= t;
     }
     universo.push({ sku: x.sku, desc: x.desc, depto: x.depto, cod: x.cod, matriz: x.matriz, abc: x.abc, xyz: x.xyz, aptitud, osr: x.osr, fuera, porCd, ingCd,
-      ss, disponible, nUb: toma.length, toma, ventaDia, categoria, factor, ventaEvt, ingresar, queda: fuera - ingresar, cob: ventaEvt > 0 ? ingresar / ventaEvt : null, total: x.qty });
+      ss, disponible, nUb: toma.length, toma, ventaDia, categoria, factor, ventaEvt, ingresar, queda: fuera - ingresar, cob: ventaEvt > 0 ? ingresar / ventaEvt : null, total: x.qty, ventaOtrosEvt });
   }
   // matriz 3x3 del universo (para ver dónde está el potencial antes de elegir clases)
   const matriz = Object.fromEntries(CLASES.map((c) => [c, { skus: 0, fuera: 0, ingresar: 0 }]));
@@ -110,13 +137,14 @@ export async function calcularPotencial(params = {}) {
   // prioridad: clase A primero y más venta; con máximo de SKU se quedan los primeros
   // con evento: primero los deptos con mayor factor del evento; dentro, clase y venta del evento
   const candidatos = universo.filter((x) => sel.has(x.matriz))
-    .sort((a, b) => (conEvt ? b.factor - a.factor : 0) || cmp(a.abc, b.abc) || b.ventaEvt - a.ventaEvt || b.fuera - a.fuera || cmp(a.sku, b.sku));
+    .sort((a, b) => (conEvt ? b.factor - a.factor : 0) || cmp(a.abc, b.abc) || (conPost ? b.ventaOtrosEvt - a.ventaOtrosEvt : 0) || b.ventaEvt - a.ventaEvt || b.fuera - a.fuera || cmp(a.sku, b.sku));
   const elegidos = maxSkus > 0 ? candidatos.slice(0, maxSkus) : candidatos;
   const porSS = sinDisp.filter((x) => sel.has(x.matriz));
   const cds = [...cdsTodos].filter((cd) => cd !== up(osr)).sort(cmp);
 
   const ventaTot = skus.reduce((s, x) => s + x.vta, 0) / DIAS_VENTAS;
   const noY = await sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr, depSel });
+  const slowEvt = conPost ? await slowDelEvento({ carga, osr, skus, params, ventaTot, lista: post.slowLista, depSel }) : null;
 
   // almacenamiento en totes de OSR: compartimentos por SKU y totes equivalentes (vs todo en totes enteros)
   const modoTote = params.tote in TOTES ? params.tote : 'AUTO';
@@ -158,7 +186,12 @@ export async function calcularPotencial(params = {}) {
   // balance del escenario con los SKU sin Y que salen de OSR (venta y ocupación)
   const nuevos = elegidos.filter((x) => !(x.osr > 0)).length;
   const ventaOsr = skus.reduce((s, x) => s + (x.osr > 0 ? x.vta : 0), 0) / DIAS_VENTAS;
-  const sale = noY.modo === 'RETIRAR' ? noY.tot : { skus: 0, osr: 0, ubic: 0, libera: 0, ventaDia: 0 };
+  // lo que sale del OSR: los SKU sin Y y/o el slow moving del evento que se simulen retirar (un SKU cuenta una sola vez)
+  const salen = new Map();
+  if (noY.modo === 'RETIRAR') for (const x of noY.lista) salen.set(x.sku, x);
+  if (slowEvt?.modo === 'RETIRAR') for (const x of slowEvt.lista) salen.set(x.sku, x);
+  const sl = [...salen.values()];
+  const sale = { skus: sl.length, osr: sl.reduce((a, x) => a + x.osr, 0), ubic: sl.reduce((a, x) => a + x.ubic, 0), libera: sl.reduce((a, x) => a + x.libera, 0), ventaDia: sl.reduce((a, x) => a + x.ventaDia, 0) };
   const balance = {
     ventaEntra: tot.ventaDia, ventaSale: sale.ventaDia, ventaNeta: tot.ventaDia - sale.ventaDia,
     unidEntra: tot.ingresar, unidSale: sale.osr, unidNeta: tot.ingresar - sale.osr,
@@ -166,8 +199,10 @@ export async function calcularPotencial(params = {}) {
     partAntes: ventaTot ? ventaOsr / ventaTot : 0, partDespues: ventaTot ? (ventaOsr + tot.ventaDia - sale.ventaDia) / ventaTot : 0,
   };
   return {
-    carga, osr, hayCol, cds, noY, balance, buffer: [...buffer], cdsBuffer: bufferTodos, eventos: evt.eventos, evento: evt.evento, evtGeneral: evt.general, opcDeptos: [...new Map(skus.filter((x) => x.depto).map((x) => [x.depto, listaOsr.has(x.cod)])).entries()].sort((a, b) => cmp(a[0], b[0])).map(([depto, osr]) => ({ depto, osr })),
-    conf: { deptosSel: [...depSel], clases: [...sel], aptitud: apt, enOsr, cdsSel, minFuera, minVenta, dias, soloOsr, ssDias, ssMin, maxSkus, evtModo: modoEvt, evtMin, tote: modoTote, capTote, capGlobal: caps.global },
+    carga, osr, hayCol, cds, noY, slowEvt, balance,
+    post: conPost ? { evento: post.evento, clave: post.clave, inicio: post.inicio, fin: post.fin, finVenta: post.finVenta, ingresados: post.ingresados.size, excluidos: post.excluidos, sinVentaOtros: post.sinVentaOtros,
+      ventaOtros: sum(elegidos, 'ventaOtrosEvt') } : post ? { motivo: post.motivo } : null, buffer: [...buffer], cdsBuffer: bufferTodos, eventos: evt.eventos, evento: evt.evento, evtGeneral: evt.general, opcDeptos: [...new Map(skus.filter((x) => x.depto).map((x) => [x.depto, listaOsr.has(x.cod)])).entries()].sort((a, b) => cmp(a[0], b[0])).map(([depto, osr]) => ({ depto, osr })),
+    conf: { deptosSel: [...depSel], clases: [...sel], aptitud: apt, enOsr: conPost ? 'POST' : enOsr, cdsSel, minFuera, minVenta, dias, soloOsr, ssDias, ssMin, maxSkus, evtModo: modoEvt, evtMin, tote: modoTote, capTote, capGlobal: caps.global },
     universo: { skus: universo.length, fuera: sum(universo, 'fuera') }, matriz, tot, porCd: [...porCdM.values()].sort((a, b) => b.unidades - a.unidades),
     deptos, elegidos,
   };
@@ -229,6 +264,29 @@ async function sinYEnOsr({ carga, osr, skus, params, ventaTot, listaOsr, soloOsr
   };
 }
 
+/** Slow moving del evento (ingresados al OSR sin venta): stock en el OSR hoy, ubicaciones que ocupa y las que quedan libres al retirarlo. */
+async function slowDelEvento({ carga, osr, skus, params, ventaTot, lista, depSel = new Set() }) {
+  const ubOsr = new Map(), skusEnUb = new Map();
+  for (const f of await filasDeCarga(carga.id)) {
+    if (up(f.cd) !== osr || !f.sku || !(f.qty > 0)) continue;
+    if (!ubOsr.has(f.sku)) ubOsr.set(f.sku, new Set());
+    ubOsr.get(f.sku).add(f.ubic);
+    if (!skusEnUb.has(f.ubic)) skusEnUb.set(f.ubic, new Set());
+    skusEnUb.get(f.ubic).add(f.sku);
+  }
+  const bs = new Map(skus.map((x) => [x.sku, x]));
+  const sel = lista.map((e) => {
+    const x = bs.get(e.sku);
+    if (!x || !(x.osr > 0) || (depSel.size && !depSel.has(x.depto))) return null;
+    const ub = [...(ubOsr.get(x.sku) || [])];
+    return { sku: x.sku, desc: x.desc, depto: x.depto, matriz: x.matriz, abc: x.abc, aptitud: aptitudDe(x.log), osr: x.osr, fuera: x.fuera, ingresadas: e.ingresadas, uIni: e.uIni,
+      ubic: ub.length, libera: ub.filter((u) => skusEnUb.get(u).size === 1).length, ventaDia: x.vta / DIAS_VENTAS };
+  }).filter(Boolean).sort((a, b) => b.osr - a.osr || cmp(a.sku, b.sku));
+  const sum = (k) => sel.reduce((s, x) => s + x[k], 0);
+  return { modo: params.slowModo in MODO_SLOW ? params.slowModo : 'VER', lista: sel,
+    tot: { skus: sel.length, osr: sum('osr'), ubic: sum('ubic'), libera: sum('libera'), ventaDia: sum('ventaDia'), pctVenta: ventaTot ? sum('ventaDia') / ventaTot : 0 } };
+}
+
 /** Resultado para la vista: matriz del universo, totales, por CD de origen, por depto y los SKU (filtro por depto, orden y top). */
 export async function potencialOsr(params = {}) {
   const { elegidos, ...r } = await calcularPotencial(params);
@@ -246,7 +304,8 @@ export async function potencialOsr(params = {}) {
   }
   const top = Math.min(LIMITE, Number(params.top) || LIMITE);
   const { lista: noYLista, ...noY } = r.noY;
-  return { ...r, noY: { ...noY, filtrados: noYLista.length, detalle: noYLista.slice(0, top) },
+  const slowEvt = r.slowEvt ? (({ lista, ...x }) => ({ ...x, filtrados: lista.length, detalle: lista.slice(0, top) }))(r.slowEvt) : null;
+  return { ...r, noY: { ...noY, filtrados: noYLista.length, detalle: noYLista.slice(0, top) }, slowEvt,
     depto: params.depto || '', filtrados: sel.length, detalle: sel.slice(0, top).map(({ origen, toma, ...x }) => x) };
 }
 
@@ -258,7 +317,10 @@ export async function archivoPotencialOsr(params = {}) {
   const r1 = (x) => Math.round(x * 100) / 100;
   const resumen = [
     [`POTENCIAL DE INGRESO A ${d.osr} · Base del ${fmtFecha(fecha)}`], [],
-    ['Clases ABC-XYZ', c.clases.join(', ')], ['Aptitud', APTITUD[c.aptitud]], ['Stock en OSR', EN_OSR[c.enOsr]],
+    ...(d.post?.evento ? [['POST EVENTO', `${d.post.evento} (${fmtFecha(d.post.inicio)} al ${fmtFecha(d.post.fin)}, venta hasta ${fmtFecha(d.post.finVenta)})`],
+      ['Criterio de ingreso', 'Sin subida de stock en el OSR en la preparación (aunque tengan algo en el OSR) y con venta desde otros CD en el evento'],
+      ['SKU ingresados para el evento (excluidos)', d.post.excluidos], ['Venta desde otros CD en el evento de los SKU a ingresar', Math.round(d.post.ventaOtros)], []] : []),
+    ['Clases ABC-XYZ', c.clases.join(', ')], ['Aptitud', APTITUD[c.aptitud]], ['Stock en OSR', c.enOsr === 'POST' ? 'Post evento: entran aunque tengan algo en el OSR' : EN_OSR[c.enOsr]],
     ['CD de origen', c.cdsSel.length ? c.cdsSel.join(', ') : 'Todos'], ['Stock fuera de OSR mayor que', c.minFuera], ['Venta diaria mínima', c.minVenta],
     ['Días de cobertura a ingresar', c.dias || 'Todo lo disponible'], ['Solo deptos OSR', c.soloOsr ? 'SI' : 'NO'], ['Deptos', c.deptosSel.length ? c.deptosSel.join(', ') : 'Todos'],
     ['Stock de seguridad fuera de OSR', `${c.ssDias} días de venta${c.ssMin ? `, mínimo ${c.ssMin} u.` : ''}`], ['Máximo de SKU a ingresar', c.maxSkus || 'Sin tope'], ['Stock no considerado (CD buffer)', d.buffer.join(', ') || '—'],
@@ -274,6 +336,8 @@ export async function archivoPotencialOsr(params = {}) {
     [`SKU EN ${d.osr} SIN LOGÍSTICA OSR = Y`, MODO_NOY[d.noY.modo]], ['Estados', d.noY.estados.length ? d.noY.estados.join(', ') : 'Todos'], ['Clases', d.noY.clases.length ? d.noY.clases.join(', ') : 'Todas'],
     ['SKU', d.noY.tot.skus], [`Unidades en ${d.osr}`, d.noY.tot.osr], [`Ubicaciones de ${d.osr}`, d.noY.tot.ubic], ['Ubicaciones que quedan libres al retirarlos', d.noY.tot.libera],
     ['Venta diaria', r1(d.noY.tot.ventaDia)], [],
+    ...(d.slowEvt ? [[`SLOW MOVING DEL EVENTO EN ${d.osr} (ingresados sin venta)`, MODO_SLOW[d.slowEvt.modo]], ['SKU', d.slowEvt.tot.skus], [`Unidades en ${d.osr}`, d.slowEvt.tot.osr],
+      [`Ubicaciones de ${d.osr}`, d.slowEvt.tot.ubic], ['Ubicaciones que quedan libres al retirarlos', d.slowEvt.tot.libera], []] : []),
     ['BALANCE DEL ESCENARIO', 'Entra', 'Sale', 'Neto'], ['Venta diaria en OSR', r1(d.balance.ventaEntra), r1(d.balance.ventaSale), r1(d.balance.ventaNeta)],
     [`Unidades en ${d.osr}`, d.balance.unidEntra, d.balance.unidSale, d.balance.unidNeta],
     ['Totes de OSR (necesarios · se liberan)', d.balance.totesNecesarios, d.balance.ubicLibera, d.balance.ubicNeta],
@@ -281,14 +345,18 @@ export async function archivoPotencialOsr(params = {}) {
   ];
   const dep = [['Cod.', 'Depto', 'Lista OSR', 'Categoría evento', 'Factor evento', 'SKU', 'Venta/día', ...d.cds.map((cd) => `Fuera ${cd}`), 'Stock fuera', 'Stock seg. fuera', 'A ingresar', 'Ubicaciones', 'Totes OSR', 'Totes si entero', ...CLASES],
     ...d.deptos.map((x) => [x.cod, x.depto, x.enLista ? 'SI' : 'NO', x.categoria, d.evento ? x.factor : '', x.skus, r1(x.ventaDia), ...d.cds.map((cd) => x.porCd[cd] || 0), x.fuera, x.ss, x.ingresar, x.ubic, r1(x.totes), x.totesEntero, ...CLASES.map((k) => x.clases[k] || 0)])];
-  const sku = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', `Stock ${d.osr}`, ...d.cds.map((cd) => `Fuera ${cd}`), 'Stock fuera', 'Stock seg. fuera', 'Disponible', 'A ingresar', 'Queda fuera', 'Ubicaciones a tomar', 'Venta/día', 'Factor evento', 'Venta/día evento', 'Días de cobertura (ingreso)', 'Capacidad tote (u.)', 'Almacenamiento OSR', 'Totes OSR', 'Totes si entero'],
-    ...d.elegidos.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, ...d.cds.map((cd) => x.porCd[cd] || 0), x.fuera, x.ss, x.disponible, x.ingresar, x.queda, x.nUb, r1(x.ventaDia), d.evento ? x.factor : '', r1(x.ventaEvt), x.cob === null ? '' : Math.round(x.cob), x.cap, x.almac, r1(x.totes), x.totesEntero])];
+  const pe = !!d.post?.evento;
+  const sku = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', `Stock ${d.osr}`, ...(pe ? ['Venta otros CD en el evento'] : []), ...d.cds.map((cd) => `Fuera ${cd}`), 'Stock fuera', 'Stock seg. fuera', 'Disponible', 'A ingresar', 'Queda fuera', 'Ubicaciones a tomar', 'Venta/día', 'Factor evento', 'Venta/día evento', 'Días de cobertura (ingreso)', 'Capacidad tote (u.)', 'Almacenamiento OSR', 'Totes OSR', 'Totes si entero'],
+    ...d.elegidos.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, ...(pe ? [Math.round(x.ventaOtrosEvt)] : []), ...d.cds.map((cd) => x.porCd[cd] || 0), x.fuera, x.ss, x.disponible, x.ingresar, x.queda, x.nUb, r1(x.ventaDia), d.evento ? x.factor : '', r1(x.ventaEvt), x.cob === null ? '' : Math.round(x.cob), x.cap, x.almac, r1(x.totes), x.totesEntero])];
+  const slw = d.slowEvt ? [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', 'Ingresado para el evento', `Stock ${d.osr} al inicio`, `Stock ${d.osr} hoy`, `Ubic. ${d.osr}`, 'Ubic. que se liberan', 'Stock fuera'],
+    ...d.slowEvt.lista.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.ingresadas, x.uIni, x.osr, x.ubic, x.libera, x.fuera])] : null;
   const noy = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', `Stock ${d.osr}`, `Ubic. ${d.osr}`, 'Ubic. que se liberan', 'Stock fuera', 'Venta/día'],
     ...d.noY.lista.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, x.ubic, x.libera, x.fuera, r1(x.ventaDia)])];
   const ub = [['Clase', 'SKU', 'Descripción', 'CD origen', 'Ubicación', 'Stock en ubicación', 'A sacar'],
     ...d.elegidos.flatMap((x) => x.toma.map((o) => [x.matriz, x.sku, x.desc, o.cd, o.ubic, o.stock, o.qty]))];
   return {
-    buffer: libro([['Resumen', resumen, [40, 30, 14, 12]], ['Por depto', dep, [7, 30, 9, 8, 10]], ['Por SKU', sku, [7, 14, 36, 26, 12, 10]], ['Ubicaciones origen', ub, [7, 14, 36, 10, 18, 12, 10]], [`En ${d.osr} sin Y`, noy, [7, 14, 36, 26, 12, 10, 10, 12, 10, 10]]]),
-    nombre: `Potencial_${d.osr}_${d.evento ? d.evento.clave + '_' : ''}${c.clases.join('')}_${fecha}.xlsx`,
+    buffer: libro([['Resumen', resumen, [40, 30, 14, 12]], ['Por depto', dep, [7, 30, 9, 8, 10]], ['Por SKU', sku, [7, 14, 36, 26, 12, 10]], ['Ubicaciones origen', ub, [7, 14, 36, 10, 18, 12, 10]], [`En ${d.osr} sin Y`, noy, [7, 14, 36, 26, 12, 10, 10, 12, 10, 10]],
+      ...(slw ? [['Slow del evento (retirar)', slw, [7, 14, 36, 26, 12, 12, 12, 10, 10, 12, 10]]] : [])]),
+    nombre: `Potencial_${d.osr}_${pe ? `post_${d.post.clave}_` : ''}${d.evento ? d.evento.clave + '_' : ''}${c.clases.join('')}_${fecha}.xlsx`,
   };
 }

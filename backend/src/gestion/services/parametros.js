@@ -47,7 +47,9 @@ export const DEFAULTS = {
   osrPesoX: { v: 1, n: 'Reabasto OSR (PESO_X): confianza XYZ para ranking y reparto, clase X' },
   osrPesoY: { v: 0.85, n: 'Reabasto OSR (PESO_Y): confianza XYZ para ranking y reparto, clase Y' },
   osrPesoZ: { v: 0, n: 'Reabasto OSR (PESO_Z): confianza XYZ para ranking y reparto, clase Z (0 = no recibe meta)' },
-  partTargetOsr: { v: 0.3, n: 'Participación por CD: target de participación de la venta del OSR (0,3 = 30%)' },
+  partTargetOsr: { v: 0.7, n: 'Participación por CD: target de participación de la venta del OSR (0,7 = 70%)' },
+  partFechaBase: { v: 'salida', n: 'Participación por CD y dashboard: fecha con la que se cuenta la venta (salida = entrega al cliente, FECHA_SALIDA; picking = día que se pickeó, FECHA_PICKING)' },
+  partTargetOsrProy: { v: 0.8, n: 'Participación por CD: target proyectado del OSR, la siguiente meta (0,8 = 80%)' },
   evtEscCons: { v: 0.8, n: 'Simulador de eventos: multiplicador del escenario conservador' },
   evtEscBase: { v: 1, n: 'Simulador de eventos: multiplicador del escenario base' },
   evtEscOpt: { v: 1.25, n: 'Simulador de eventos: multiplicador del escenario optimista' },
@@ -64,7 +66,7 @@ export const DEFAULTS = {
   layoutDeptosExcluidos: { v: '', n: 'Layout (Sloting): departamentos que por seguridad no se mueven a SHELVING 3 desde su CD actual (separados con |)' },
   mesesVerano: { v: '9,10,11,12,1,2', n: 'Temporada: meses de VERANO (V) separados con coma; los demás son INVIERNO (I). Los SKU T (toda temporada) van siempre' },
 };
-const TEXTO = new Set(['porPiso', 'tramos', 'cdsExcluir', 'smDestino', 'cdPrioritario', 'cdOsr', 'cdsConsPrimero', 'cdsBuffer', 'cdEtiqueta', 'deptosOsr', 'soloDeptosOsr', 'osrClasesAbc', 'osrClasesXyz', 'horarioT1', 'horarioT2', 'horarioT3', 'mesesVerano', 'layoutDeptosExcluidos']);
+const TEXTO = new Set(['partFechaBase', 'porPiso', 'tramos', 'cdsExcluir', 'smDestino', 'cdPrioritario', 'cdOsr', 'cdsConsPrimero', 'cdsBuffer', 'cdEtiqueta', 'deptosOsr', 'soloDeptosOsr', 'osrClasesAbc', 'osrClasesXyz', 'horarioT1', 'horarioT2', 'horarioT3', 'mesesVerano', 'layoutDeptosExcluidos']);
 
 export async function leerParametros() {
   const { rows } = await q('SELECT clave, valor FROM parametros');

@@ -10,6 +10,7 @@ import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from './Recepcion.jsx';
 import { N, pctf, css, fechaHora, dmy, dm, diaNombre, ymd } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const COLORES = ['--blue', '--teal', '--violet', '--yellow', '--slate', '--red', '--green'];
 const plata = (v) => (v === null || v === undefined ? '—' : '$' + N(v));
@@ -198,8 +199,8 @@ function Variacion({ qs, versiones, carga }) {
 
 export default function Agendamiento() {
   const { puede } = useApp();
-  const [vista, setVista] = useState('agenda');
-  const [f, setF] = useState({ carga: '', desde: '', hasta: '', flujo: '', origen: '', local: LOCAL_DEF, depto: '', buscar: '' });
+  const [vista, setVista] = useRecordado('agendamiento:vista', 'agenda');
+  const [f, setF] = useRecordado('agendamiento:filtros', { carga: '', desde: '', hasta: '', flujo: '', origen: '', local: LOCAL_DEF, depto: '', buscar: '' });
   const [busca, setBusca] = useState('');
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
   const d = useCarga(() => api.get(`/agenda?${qs}`), [qs]);

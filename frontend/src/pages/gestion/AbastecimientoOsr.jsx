@@ -8,6 +8,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { css } from '../../lib/fmt.js';
 import RecallTotes from './RecallTotes.jsx';
 import SelDeptos from './SelDeptos.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const tono = (m) => 'm-' + ('ABC'.indexOf(m[0]) + 'XYZ'.indexOf(m[1]));
 
@@ -61,7 +62,7 @@ function NoAptosOsr({ grupos, osr }) {
 
 /** Simulador de ingreso de alta rotación a OSR por días de cobertura. */
 function IngresoOsr({ onCola = () => {} }) {
-  const [f, setF] = useState({ dias: 7, clases: ['AX', 'AY'], incluirSinOsr: false, skus: '' });
+  const [f, setF] = useRecordado('osr:ingreso', { dias: 7, clases: ['AX', 'AY'], incluirSinOsr: false, skus: '' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   React.useEffect(() => {
@@ -149,7 +150,7 @@ function useSimulacion(url, cuerpo, deps) {
 function SimuladorEventos() {
   const [rec, setRec] = useState(0);
   const [todo, cargandoTodo] = useSimulacion('/api/optimizacion/eventos/todos', null, [rec]);
-  const [f, setF] = useState({ clave: '', escenario: 'Base', riesgo: '', categoria: '', soloTop: false });
+  const [f, setF] = useRecordado('osr:simulador', { clave: '', escenario: 'Base', riesgo: '', categoria: '', soloTop: false });
   const [d, cargando] = useSimulacion('/api/optimizacion/eventos/simular', f, [JSON.stringify(f), rec]);
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const alt = (k, v) => set(k)(f[k] === v ? '' : v);
@@ -531,9 +532,9 @@ function SugeridoTotes({ cuerpo, osr }) {
 }
 
 function ReabastoProyeccion() {
-  const [f, setF] = useState({ pctOsr: '', colchon: '', olas: '', minimo: '', logOsr: '', enOsr: '', ssFuera: '', minTras: '', umbralRecall: '', incluirNoAptos: false, estado: '', depto: '' });
+  const [f, setF] = useRecordado('osr:reabasto', { pctOsr: '', colchon: '', olas: '', minimo: '', logOsr: '', enOsr: '', ssFuera: '', minTras: '', umbralRecall: '', incluirNoAptos: false, estado: '', depto: '' });
   const [rec, setRec] = useState(0);
-  const [vista, setVista] = useState('det');
+  const [vista, setVista] = useRecordado('osr:reabasto:vista', 'det');
   const [estDep, setEstDep] = useState('');
   const [thD, ordenarD] = useOrden();
   const cuerpo = { ...f, umbralRecall: f.umbralRecall === '' ? '' : Number(f.umbralRecall) / 100, pctOsr: f.pctOsr === '' ? '' : Number(f.pctOsr) / 100, colchon: f.colchon === '' ? '' : Number(f.colchon) / 100 };
@@ -775,13 +776,14 @@ function Tabla({ enc, num, filas, total, n, compacta = false, nota = 'El Excel t
 // Potencial fuera de OSR: SKU con stock en otros CD que por su clase ABC/XYZ conviene ingresar al OSR (escenarios)
 // =============================================================================================
 const CLASES9 = ['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'];
-const ORDEN_POT = [['', 'Clase y venta'], ['ingresar', 'A ingresar'], ['fuera', 'Stock fuera'], ['ventaDia', 'Venta/día'], ['factor', 'Factor del evento'], ['cob', 'Días de cobertura'], ['queda', 'Queda fuera'], ['nUb', 'Ubicaciones a tomar'], ['totes', 'Totes OSR']];
+const ORDEN_POT = [['', 'Clase y venta'], ['ventaOtrosEvt', 'Venta otros CD (post evento)'], ['ingresar', 'A ingresar'], ['fuera', 'Stock fuera'], ['ventaDia', 'Venta/día'], ['factor', 'Factor del evento'], ['cob', 'Días de cobertura'], ['queda', 'Queda fuera'], ['nUb', 'Ubicaciones a tomar'], ['totes', 'Totes OSR']];
 
 function PotencialOsr() {
-  const [f, setF] = useState({ clases: ['AX', 'AY', 'BX', 'BY'], aptitud: 'Y', enOsr: 'SIN', cds: [], minFuera: '', minVenta: '', dias: '', soloDeptosOsr: false, deptos: '', depto: '', buscar: '', orden: '', dir: 'desc', top: '', ssDias: '', ssMin: '', maxSkus: '', evento: '', evtModo: 'PRIORIZAR', evtMin: '', tote: 'AUTO', capTote: '',
-    noYModo: 'VER', noYEstados: [], noYClases: [] });
-  const [vista, setVista] = useState('sku');
+  const [f, setF] = useRecordado('osr:potencial', { clases: ['AX', 'AY', 'BX', 'BY'], aptitud: 'Y', enOsr: 'SIN', cds: [], minFuera: '', minVenta: '', dias: '', soloDeptosOsr: false, deptos: '', depto: '', buscar: '', orden: '', dir: 'desc', top: '', ssDias: '', ssMin: '', maxSkus: '', evento: '', evtModo: 'PRIORIZAR', evtMin: '', tote: 'AUTO', capTote: '',
+    noYModo: 'VER', noYEstados: [], noYClases: [], post: '', slowModo: 'VER' });
+  const [vista, setVista] = useRecordado('osr:potencial:vista', 'sku');
   const [r, cargando] = useSimulacion('/api/optimizacion/osr/potencial', f, [JSON.stringify(f)]);
+  const pe = r?.post?.evento ? r.post : null;
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const alt = (k, v) => set(k)(f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
   const osr = r?.osr || 'OSR';
@@ -797,6 +799,8 @@ function PotencialOsr() {
       </div>
       <p className="note" style={{ marginTop: -2 }}>SKU con stock en los demás CD que, por su clase ABC / XYZ, conviene llevar a {osr}. Elige las clases en la matriz y acota el escenario con los filtros: aptitud, stock fuera mínimo, venta diaria, CD de origen y días de cobertura (tope de lo que se ingresa = venta diaria x días; vacío = todo lo disponible). Siempre queda fuera de {osr} un stock de seguridad (días de venta, con un mínimo de unidades): solo se ingresa lo que sobra, tomado de las ubicaciones con más unidades. Con un máximo de SKU entran los de mayor prioridad (clase A y más venta). Con un evento del simulador, los deptos con mayor factor del evento van primero y la cobertura usa la venta del evento. {r && !r.buffer?.length ? `El stock de ${r.cdsBuffer?.join(' / ') || 'RCI'} (buffer de reabastecimiento) se considera porque está elegido como CD de origen.` : `No se considera el stock de ${r?.buffer?.join(' / ') || 'RCI'} (buffer de reabastecimiento) salvo que lo elijas en CD de origen.`} Cada ubicación de {osr} es un tote de un SKU; en half o quarter el tote se divide en 2 o 4 compartimentos. La capacidad de un tote entero se estima por depto con el percentil 90 de sus totes actuales en {osr} (o la que escribas). Venta diaria = ventas de 2 meses / 60.</p>
       {r && !r.hayCol && <div className="alert warn">La Base no trae la columna "Logística OSR": todos los SKU cuentan como aptos.</div>}
+      {pe && <div className="alert" style={{ marginBottom: 8 }}><b>Post evento · {pe.evento}</b> ({fFecha(pe.inicio)} al {fFecha(pe.fin)}, venta hasta {fFecha(pe.finVenta)}). A ingresar: SKU <b>sin subida de stock en {osr} en la preparación</b> (aunque tengan algo en {osr}) y <b>con venta desde otros CD en el evento</b>, de las clases y la Logística {osr} elegidas; primero clase A y más venta desde otros CD. Se excluyen {fmt(pe.excluidos)} SKU que se ingresaron para el evento. A retirar: el slow moving del evento (ingresados sin venta), abajo. Mismos datos que el Reporte del evento OSR.</div>}
+      {r?.post?.motivo && <div className="alert warn">Post evento: {r.post.motivo}</div>}
 
       <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,auto) minmax(0,1fr)', alignItems: 'start' }}>
         <div>
@@ -819,8 +823,12 @@ function PotencialOsr() {
           <div><label className="lbl" htmlFor="po-apt">Logística OSR</label>
             <select id="po-apt" value={f.aptitud} onChange={(e) => set('aptitud')(e.target.value)}>
               <option value="Y">Solo aptos (Y)</option><option value="REV">Aptos y en REVISION</option><option value="TODOS">Todos (incluye N)</option></select></div>
+          {r && <div><label className="lbl" htmlFor="po-post">Post evento</label>
+            <select id="po-post" value={f.post} onChange={(e) => setF({ ...f, post: e.target.value, depto: '' })} title="Reabastecer después de un evento: excluye lo ingresado para el evento y pide venta desde otros CD en el evento">
+              <option value="">No (potencial normal)</option>{r.eventos.map((e) => <option key={e.clave} value={e.clave}>{e.evento} · {fFecha(e.inicio)}</option>)}</select></div>}
           <div><label className="lbl" htmlFor="po-osr">Stock en {osr}</label>
-            <select id="po-osr" value={f.enOsr} onChange={(e) => set('enOsr')(e.target.value)}>
+            <select id="po-osr" value={f.post ? 'POST' : f.enOsr} disabled={!!f.post} onChange={(e) => set('enOsr')(e.target.value)} title={f.post ? 'En post evento entran aunque tengan algo de stock en el OSR (si no se ingresaron para el evento)' : undefined}>
+              {f.post && <option value="POST">Aunque tengan stock (post evento)</option>}
               <option value="SIN">Solo SKU que no están en {osr}</option><option value="TODOS">Incluir los que ya tienen stock en {osr}</option></select></div>
           <div><label className="lbl" htmlFor="po-min">Stock fuera mayor que</label><input id="po-min" type="number" className="w90" min="0" placeholder="0" value={f.minFuera} onChange={(e) => set('minFuera')(e.target.value)} /></div>
           <div><label className="lbl" htmlFor="po-vta">Venta/día mínima</label><input id="po-vta" type="number" className="w90" min="0" step="0.1" placeholder="0" value={f.minVenta} onChange={(e) => set('minVenta')(e.target.value)} /></div>
@@ -870,9 +878,20 @@ function PotencialOsr() {
             {tile(`Totes de ${osr} necesarios`, fmt(t.totes), 'good', `${t.ahorroTotes > 0 ? `${fmt(t.ahorroTotes)} totes menos que en tote entero (${fmt(t.totesEntero)})` : `igual que en tote entero (${fmt(t.totesEntero)})`} · ${fmt(t.mix.ENTERO)} enteros, ${fmt(t.mix.HALF)} half, ${fmt(t.mix.QUARTER)} quarter`)}
             {tile('Venta que pasaría a OSR', `${fmt(t.ventaDia, 0)} u./día`, '', `${fmt(t.pctVenta * 100, 1)}% de la venta diaria de la Base${r.evento ? ` · ${fmt(t.ventaEvt, 0)} u./día en ${r.evento.evento}` : ''}`)}
             {r.evento && tile(`Potenciados por ${r.evento.evento}`, fmt(t.potenciados), 'good', `SKU de deptos con factor ${r.conf.evtMin ? `≥ ${fmt(r.conf.evtMin, 2)}` : `sobre GENERAL (${fmt(r.evtGeneral, 2)})`} · ${fFecha(r.evento.inicio)} al ${fFecha(r.evento.fin)}`)}
+            {pe && tile('Venta desde otros CD en el evento', `${fmt(pe.ventaOtros)} u.`, 'good', `de los ${fmt(t.skus)} SKU a ingresar · ${fFecha(pe.inicio)} al ${fFecha(pe.finVenta)}`)}
             {tile('Cobertura del ingreso', t.cob === null ? '—' : `${fmt(t.cob, 0)} días`, '', 'unidades a ingresar / venta diaria')}
-            {tile(`Participación de ${osr} en la venta`, `${fmt(r.balance.partAntes * 100, 1)}% → ${fmt(r.balance.partDespues * 100, 1)}%`, 'good', `hoy → con el escenario${r.noY.modo === 'RETIRAR' ? ' y el retiro de SKU sin Y' : ''}`)}
+            {tile(`Participación de ${osr} en la venta`, `${fmt(r.balance.partAntes * 100, 1)}% → ${fmt(r.balance.partDespues * 100, 1)}%`, 'good', `hoy → con el escenario${r.noY.modo === 'RETIRAR' ? ' y el retiro de SKU sin Y' : ''}${r.slowEvt?.modo === 'RETIRAR' ? ' y el retiro del slow moving del evento' : ''}`)}
           </div>
+
+          {r.slowEvt && <fieldset className="pot-noy">
+            <legend>Slow moving de {pe.evento} en {osr} (ingresados sin venta)</legend>
+            <p className="note" style={{ marginTop: 0 }}>SKU que se subieron a {osr} para el evento y no tuvieron ninguna venta. Simula retirarlos: se liberan sus ubicaciones y se compara con lo que ingresa el escenario.</p>
+            <div className="row" style={{ alignItems: 'flex-end', gap: 14, flexWrap: 'wrap' }}>
+              <div><label className="lbl" htmlFor="po-slw">Simulación</label>
+                <select id="po-slw" value={f.slowModo} onChange={(e) => set('slowModo')(e.target.value)}><option value="VER">Solo ver su impacto</option><option value="RETIRAR">Retirarlos de {osr}</option></select></div>
+              <p className="note" style={{ margin: 0 }}>{fmt(r.slowEvt.tot.skus)} SKU · {fmt(r.slowEvt.tot.osr)} u. en {osr} · {fmt(r.slowEvt.tot.ubic)} ubicaciones ({fmt(r.slowEvt.tot.libera)} quedan vacías al retirarlos).</p>
+            </div>
+          </fieldset>}
 
           <fieldset className="pot-noy">
             <legend>SKU en {osr} sin Logística OSR = "Y"</legend>
@@ -892,7 +911,7 @@ function PotencialOsr() {
             </div>
             <p className="note" style={{ marginBottom: 6 }}>Sin chips marcados se consideran todos. {fmt(r.noY.tot.skus)} SKU · {fmt(r.noY.tot.osr)} u. en {osr} · {fmt(r.noY.tot.ubic)} ubicaciones ({fmt(r.noY.tot.libera)} quedan vacías al retirarlos) · venden {fmt(r.noY.tot.ventaDia, 1)} u./día ({fmt(r.noY.tot.pctVenta * 100, 2)}% de la venta).</p>
             <table className="pot-balance">
-              <thead><tr><th>Balance del escenario en {osr}</th><th className="num">Entra</th><th className="num">Sale (sin Y)</th><th className="num">Neto</th></tr></thead>
+              <thead><tr><th>Balance del escenario en {osr}</th><th className="num">Entra</th><th className="num">Sale ({[r.noY.modo === 'RETIRAR' && 'sin Y', r.slowEvt?.modo === 'RETIRAR' && 'slow del evento'].filter(Boolean).join(' + ') || 'nada'})</th><th className="num">Neto</th></tr></thead>
               <tbody>
                 <tr><td>Venta diaria</td><td className="num">{fmt(r.balance.ventaEntra, 1)}</td><td className="num">{fmt(r.balance.ventaSale, 1)}</td><td className="num"><b>{fmt(r.balance.ventaNeta, 1)}</b></td></tr>
                 <tr><td>Unidades</td><td className="num">{fmt(r.balance.unidEntra)}</td><td className="num">{fmt(r.balance.unidSale)}</td><td className="num"><b>{fmt(r.balance.unidNeta)}</b></td></tr>
@@ -900,7 +919,7 @@ function PotencialOsr() {
                   <td className="num" style={{ color: r.balance.ubicNeta < 0 ? 'var(--bad)' : 'var(--good)' }}><b>{r.balance.ubicNeta > 0 ? '+' : ''}{fmt(r.balance.ubicNeta)}</b></td></tr>
               </tbody>
             </table>
-            {r.noY.modo === 'VER' && <p className="note" style={{ marginBottom: 0 }}>Elige "Retirarlos de {osr}" para restar su venta y su ocupación en el balance.</p>}
+            {r.noY.modo === 'VER' && r.slowEvt?.modo !== 'RETIRAR' && <p className="note" style={{ marginBottom: 0 }}>Elige "Retirarlos de {osr}" para restar su venta y su ocupación en el balance.</p>}
           </fieldset>
 
           <div className="row spread" style={{ margin: '6px 0 8px' }}>
@@ -909,6 +928,7 @@ function PotencialOsr() {
                 <button className="chip" aria-pressed={vista === 'sku'} onClick={() => setVista('sku')}>Por SKU · {fmt(r.filtrados)}</button>
                 <button className="chip" aria-pressed={vista === 'depto'} onClick={() => setVista('depto')}>Por departamento · {fmt(r.deptos.length)}</button>
                 <button className="chip" aria-pressed={vista === 'noy'} onClick={() => setVista('noy')}>En {osr} sin Y · {fmt(r.noY.filtrados)}</button>
+                {r.slowEvt && <button className="chip" aria-pressed={vista === 'slow'} onClick={() => setVista('slow')}>Slow del evento · {fmt(r.slowEvt.filtrados)}</button>}
               </div>
               {vista === 'sku' && <>
                 <input type="search" placeholder="Buscar SKU o descripción" value={f.buscar} onChange={(e) => set('buscar')(e.target.value)} style={{ width: 210 }} aria-label="Buscar SKU o descripción" />
@@ -922,7 +942,22 @@ function PotencialOsr() {
             {f.depto && vista === 'sku' && <button className="chip" aria-pressed onClick={() => set('depto')('')}>{f.depto} ✕</button>}
           </div>
 
-          {vista === 'noy' ? (
+          {vista === 'slow' && r.slowEvt ? (
+            <>
+              <div className="tbl" style={{ maxHeight: 460 }}>
+                <table>
+                  <thead><tr><th>Clase</th><th>SKU</th><th>Descripción</th><th>Log. OSR</th><th className="num">Ingresado evento</th><th className="num">{osr} al inicio</th><th className="num">{osr} hoy</th><th className="num">Ubic. {osr}</th><th className="num">Se liberan</th><th className="num">Stock fuera</th></tr></thead>
+                  <tbody>{r.slowEvt.detalle.map((x) => (
+                    <tr key={x.sku}><td><span className={'pill ' + tono(x.matriz)}>{x.matriz}</span></td><td className="mono">{x.sku}</td>
+                      <td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td><td>{x.aptitud}</td>
+                      <td className="num">{fmt(x.ingresadas)}</td><td className="num">{fmt(x.uIni)}</td><td className="num">{fmt(x.osr)}</td><td className="num">{fmt(x.ubic)}</td><td className="num">{fmt(x.libera)}</td>
+                      <td className="num">{x.fuera ? fmt(x.fuera) : <span className="muted">—</span>}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              <p className="note">Ordenados por stock en {osr}. {r.slowEvt.filtrados > r.slowEvt.detalle.length ? `Se muestran ${fmt(r.slowEvt.detalle.length)} de ${fmt(r.slowEvt.filtrados)}; el Excel trae todos.` : ''}</p>
+            </>
+          ) : vista === 'noy' ? (
             <>
               <div className="tbl" style={{ maxHeight: 460 }}>
                 <table>
@@ -965,12 +1000,12 @@ function PotencialOsr() {
             <>
               <div className="tbl" style={{ maxHeight: 460 }}>
                 <table>
-                  <thead><tr><th>Clase</th><th>SKU</th><th>Descripción</th><th>Log. OSR</th><th className="num">En {osr}</th>{cdsVer.map((cd) => <th key={cd} className="num">{cd}</th>)}
+                  <thead><tr><th>Clase</th><th>SKU</th><th>Descripción</th><th>Log. OSR</th><th className="num">En {osr}</th>{pe && <th className="num" title="Unidades pickeadas en otros CD durante el evento">Venta otros CD (evento)</th>}{cdsVer.map((cd) => <th key={cd} className="num">{cd}</th>)}
                     <th className="num">Stock fuera</th><th className="num">Stock seg.</th><th className="num">A ingresar</th><th className="num">Queda fuera</th><th className="num">Ubic. a tomar</th><th className="num">Venta/día</th>{r.evento && <th className="num">Factor</th>}<th className="num">Cobertura</th><th>Almacenamiento {osr}</th><th className="num">Totes</th></tr></thead>
                   <tbody>{r.detalle.map((x) => (
                     <tr key={x.sku}><td><span className={'pill ' + tono(x.matriz)}>{x.matriz}</span></td><td className="mono">{x.sku}</td>
                       <td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td><td>{x.aptitud}</td>
-                      <td className="num">{x.osr ? fmt(x.osr) : <span className="muted">—</span>}</td>
+                      <td className="num">{x.osr ? fmt(x.osr) : <span className="muted">—</span>}</td>{pe && <td className="num"><b>{fmt(x.ventaOtrosEvt)}</b></td>}
                       {cdsVer.map((cd) => <td key={cd} className="num">{x.porCd[cd] ? fmt(x.porCd[cd]) : <span className="muted">—</span>}</td>)}
                       <td className="num">{fmt(x.fuera)}</td><td className="num">{fmt(x.ss)}</td><td className="num"><b>{fmt(x.ingresar)}</b></td><td className="num">{fmt(x.queda)}</td><td className="num">{fmt(x.nUb)}</td>
                       <td className="num">{fmt(x.ventaDia, 1)}</td>{r.evento && <td className="num" title={x.categoria}>×{fmt(x.factor, 2)}</td>}<td className="num">{x.cob === null ? 'sin venta' : `${fmt(x.cob, 0)} d`}</td>
@@ -1146,9 +1181,9 @@ function CapacidadOsr() {
 }
 
 function TotesOsr() {
-  const [f, setF] = useState({ tote: 'AUTO', capTote: '', maxDias: '', minOsr: '', minTotes: '', clases: [], aptitud: '', potClases: ['AX', 'AY', 'BX', 'BY'], depto: '', buscar: '', orden: '', dir: 'desc', top: '',
+  const [f, setF] = useRecordado('osr:totes', { tote: 'AUTO', capTote: '', maxDias: '', minOsr: '', minTotes: '', clases: [], aptitud: '', potClases: ['AX', 'AY', 'BX', 'BY'], depto: '', buscar: '', orden: '', dir: 'desc', top: '',
     temporadas: [], evento: 'NINGUNO', evtMin: '', filtroEvento: '', proteger: false, tempProteger: [] });
-  const [vista, setVista] = useState('sku');
+  const [vista, setVista] = useRecordado('osr:totes:vista', 'sku');
   const [vTipo, setVTipo] = useState('total');
   const [ordTipo, setOrdTipo] = useState({ k: 'totesHoy', dir: -1 });
   const cuerpo = { ...f, pot: { clases: f.potClases } };
@@ -1354,7 +1389,7 @@ function TotesOsr() {
 
 // Optimización de totes: capacidad y reempaque por SKU (distribución de totes) u ocupación por tote y recall (stock de KiSoft)
 function PestanaTotes() {
-  const [sub, setSub] = useState('recall');
+  const [sub, setSub] = useRecordado('osr:totes:sub', 'recall');
   return (
     <>
       <div className="chips" style={{ marginBottom: 10 }}>
@@ -1368,7 +1403,7 @@ function PestanaTotes() {
 /** Abastecimiento del OSR desde el agendamiento de recepción: de lo que llega, qué va directo al OSR al recibirlo. */
 const MOTIVO_TONO = { 'Al OSR': 'm-0', 'Al OSR (parcial)': 'm-1', 'Nuevo al OSR': 'm-1', 'OSR ya cubierto': 'm-2', 'Sin marca Y': 'm-4', 'Depto no OSR': 'm-n', 'Clase excluida': 'm-3', 'Bajo el mínimo': 'm-3', 'Nuevo (no está en la Base)': 'm-n', 'Sin venta': 'm-n' };
 function AgendaOsr() {
-  const [f, setF] = useState({ carga: '', desde: '', hasta: '', dias: '', clases: ['AX', 'AY', 'BX', 'BY'], aptitud: 'Y', soloDeptosOsr: true, nuevos: false, topeNuevo: '', minUnid: '', motivo: '', local: '100', tipoLote: '' });
+  const [f, setF] = useRecordado('osr:agenda', { carga: '', desde: '', hasta: '', dias: '', clases: ['AX', 'AY', 'BX', 'BY'], aptitud: 'Y', soloDeptosOsr: true, nuevos: false, topeNuevo: '', minUnid: '', motivo: '', local: '100', tipoLote: '' });
   const [r, cargando] = useSimulacion('/api/optimizacion/osr/agenda', f, [JSON.stringify(f)]);
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const alt = (c) => set('clases')(f.clases.includes(c) ? f.clases.filter((x) => x !== c) : [...f.clases, c]);
@@ -1475,7 +1510,7 @@ function AgendaOsr() {
 const ESTADO_DEP_TONO = { 'LLEGA AL TARGET': 'm-0', PARCIAL: 'm-2', 'PARCIAL · SIN STOCK': 'm-3', 'PARCIAL · SIN ESPACIO': 'm-4', 'NO ALCANZA CON APTOS': 'm-n' };
 const ESTADO_SKU_TONO = { SUBIR: 'm-0', 'SUBIR (PARCIAL)': 'm-1', 'SIN ESPACIO': 'm-4', 'SIN STOCK FUERA': 'm-n', 'SIN STOCK SOBRE EL SS': 'm-3' };
 function SubirParticipacion() {
-  const [f, setF] = useState({ target: '85', cob: '7', ssDias: '0', prioridad: 'BRECHA', ocupMax: leerTarget() || '85', tote: 'AUTO', soloOsr: true, deptos: '', depto: '', estado: '' });
+  const [f, setF] = useRecordado('osr:participacion', { target: '85', cob: '7', ssDias: '0', prioridad: 'BRECHA', ocupMax: leerTarget() || '85', tote: 'AUTO', soloOsr: true, deptos: '', depto: '', estado: '' });
   const [ver, setVer] = useState('sku');
   const cuerpo = { ...f, target: Number(f.target) / 100, ocupMax: Number(f.ocupMax) / 100 };
   const [r, cargando] = useSimulacion('/api/optimizacion/osr/participacion', cuerpo, [JSON.stringify(f)]);
@@ -1709,7 +1744,7 @@ const PRI_TONO = { 1: 'm-4', 2: 'm-2', 3: 'm-0' };
 const PRI_CORTO = { 1: '1 Urgente', 2: '2 Evento', 3: '3 Participación' };
 const EST_PLAN_TONO = { 'BAJO EL MÍNIMO': 'm-3', SUBIR: 'm-0', 'SUBIR (SOBRE LA META)': 'm-2', 'SUBIR (FALTA STOCK)': 'm-1', 'SIN ESPACIO': 'm-4', 'SIN STOCK FUERA': 'm-n', 'SIN NECESIDAD': 'm-n' };
 function AbastecimientoEvento() {
-  const [f, setF] = useState({ tipo: (() => { try { return localStorage.getItem('osrEventoTipo') || 'TAREA'; } catch { return 'TAREA'; } })(), dias: '2', ocupMax: leerTarget() || '85', target: '85', cob: '7', tote: 'AUTO', urgente: true, y: true, evento: true, participacion: true, minSku: '', minUrgente: true, verTodos: false, prioridad: '', estado: '', depto: '' });
+  const [f, setF] = useRecordado('osr:evento', { tipo: (() => { try { return localStorage.getItem('osrEventoTipo') || 'TAREA'; } catch { return 'TAREA'; } })(), dias: '2', ocupMax: leerTarget() || '85', target: '85', cob: '7', tote: 'AUTO', urgente: true, y: true, evento: true, participacion: true, minSku: '', minUrgente: true, verTodos: false, prioridad: '', estado: '', depto: '' });
   const [ver, setVer] = useState('sku');
   const cuerpo = { ...f, soloSube: !f.verTodos, ocupMax: Number(f.ocupMax) / 100, target: Number(f.target) / 100 };
   const [r, cargando] = useSimulacion('/api/optimizacion/osr/evento', cuerpo, [JSON.stringify(f)]);
@@ -1823,7 +1858,7 @@ function AbastecimientoEvento() {
 const PESTANAS = [['evento', 'Abastecimiento en evento'], ['eventos', 'Simulador de eventos'], ['reabasto', 'Reabasto por proyección'], ['agenda', 'Desde el agendamiento'], ['potencial', 'Potencial fuera de OSR'], ['participacion', 'Subir participación'], ['totes', 'Optimización de totes'], ['rotacion', 'Ingreso de alta rotación']];
 
 export default function AbastecimientoOsrVista() {
-  const [vista, setVista] = useState('reabasto');
+  const [vista, setVista] = useRecordado('osr:pestana', 'reabasto');
   return (
     <>
       <div className="top">

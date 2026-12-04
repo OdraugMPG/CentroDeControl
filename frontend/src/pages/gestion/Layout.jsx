@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, fmt, fFecha, urlApi, qs } from './api.js';
 import { toast, useCarga, IrACarga } from './ui.jsx';
 import Vista3D from './Layout3D.jsx';
+import RecorridoLayout from './RecorridoLayout.jsx';
 
 // Layout (Sloting): simulación de almacenamiento en SHELVING 3 con las ubicaciones del cronograma de inventario.
 const pc = (a, b, d = 0) => (b > 0 ? fmt((100 * a) / b, d) + '%' : '—');
@@ -58,6 +59,8 @@ export default function Layout() {
       cdsOrigen: op.cds.filter((c) => c.toUpperCase() !== op.cdOsr && !op.buffers.includes(c.toUpperCase())) }));
   }, [op]);
   const clave = JSON.stringify(f);
+  // los parámetros de la simulación quedan guardados para el Recorrido de picking (misma clase simulada en las dos pantallas)
+  useEffect(() => { if (f) try { sessionStorage.setItem('cc:layout:params', clave); } catch { /* sin almacenamiento */ } }, [clave]);
   useEffect(() => {
     if (!f) return undefined;
     setCalc(true);
@@ -175,8 +178,10 @@ export default function Layout() {
             <h2 style={{ margin: 0 }}>Vista 3D de {op.cdLayout}</h2>
             <button className="btn sm" onClick={() => setVer3d(!ver3d)}>{ver3d ? 'Ocultar vista 3D' : 'Ver en 3D'}</button>
           </div>
-          {ver3d && (r.vista ? <Vista3D key={r.dest} datos={r.vista} clases={orden} lineaPiso={r.prioridad === 'linea' ? r.lineaPiso : ''} lineaPasillo={r.linea?.tipo === 'pasillo' ? r.linea.pasillo : null} /> : <p className="muted">Preparando la vista 3D…</p>)}
+          {ver3d && (r.vista ? <Vista3D key={r.dest} datos={r.vista} clases={orden} lineaPiso={r.prioridad === 'linea' ? r.lineaPiso : ''} lineaPasillo={r.linea?.tipo === 'pasillo' ? r.linea.pasillo : null} skus={r.vistaSku} /> : <p className="muted">Preparando la vista 3D…</p>)}
         </div>
+
+        <RecorridoLayout f={f} r={r} orden={orden} />
 
         <div className="grid-2">
           <div className="sec">

@@ -7,13 +7,15 @@ import { api } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, css, hhmm, fechaHora, dmy, dm, diaNombre } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const COLOR_TURNO = { AM: '--teal', PM: '--blue', NOC: '--violet' };
 const colorTurno = (t, i) => css(COLOR_TURNO[t] || ['--yellow', '--slate', '--red'][i % 3]);
 const ms = (v) => (v ? new Date(v).getTime() : null);
 
 // Tabla ordenable por cualquier columna: cols = [clave, título, numérica, formato]
-export function TablaOrden({ filas, cols, inicial, max, clave }) {
+// alClic (opcional): la fila se puede abrir con clic o Enter (p. ej. para ver el detalle en una ventana)
+export function TablaOrden({ filas, cols, inicial, max, clave, alClic }) {
   const [orden, setOrden] = useState(inicial);
   const [todas, setTodas] = useState(false);
   const [k, dir] = orden;
@@ -32,7 +34,8 @@ export function TablaOrden({ filas, cols, inicial, max, clave }) {
           <th key={c} className={n ? 'num' : ''} aria-sort={k === c ? (dir > 0 ? 'ascending' : 'descending') : undefined}>
             <button type="button" className="link" style={{ font: 'inherit', color: 'inherit' }} onClick={() => setOrden([c, k === c ? -dir : n ? -1 : 1])}>
               {t}{k === c ? (dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>))}</tr></thead>
-        <tbody>{ver.map((f, i) => <tr key={clave ? clave(f) : i}>{cols.map(([c, , n, fmt]) => <td key={c} className={n ? 'num' : ''}>{fmt ? fmt(f[c], f) : f[c] || '—'}</td>)}</tr>)}</tbody>
+        <tbody>{ver.map((f, i) => <tr key={clave ? clave(f) : i} {...(alClic ? { className: 'fila-clic', tabIndex: 0, title: 'Clic para ver el detalle',
+          onClick: () => alClic(f), onKeyDown: (e) => { if (e.key === 'Enter') alClic(f); } } : {})}>{cols.map(([c, , n, fmt]) => <td key={c} className={n ? 'num' : ''}>{fmt ? fmt(f[c], f) : f[c] || '—'}</td>)}</tr>)}</tbody>
       </table></div>
       {max && ord.length > max && <p className="hint" style={{ marginTop: 6 }}>
         <button type="button" className="link" onClick={() => setTodas(!todas)}>{todas ? `Ver solo los primeros ${max}` : `Ver los ${N(ord.length)}`}</button></p>}
@@ -70,7 +73,7 @@ function Filtros({ r, f, set }) {
 }
 
 export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
-  const [f, setF] = useState({ desde: '', hasta: '', cd: '', turno: '', operacion: '' });
+  const [f, setF] = useRecordado('almacenado:filtros', { desde: '', hasta: '', cd: '', turno: '', operacion: '' });
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
   const d = useCarga(() => api.get(`/recepcion/almacenado${qs ? `?${qs}` : ''}`), [qs]);
   const r = d.data;

@@ -421,7 +421,7 @@ export default function AbcXyz() {
       </div>
 
       {!d.hayVentas && <div className="alert warn">La Base no trae columna VENTAS: todos los SKU quedan en C.</div>}
-      {pick && dm.atraso > 0 && <div className="alert warn">El picking por CD está cargado hasta el {fFecha(dm.hasta)}: faltan {dm.atraso} {dm.atraso === 1 ? 'día' : 'días'} hasta la Base del {fFecha(d.carga.fecha)}. Carga el archivo de Picking por CD para tener la clasificación al día.</div>}
+      {/* sin aviso de días faltantes: el picking se cuenta por fecha de entrega al cliente, así que es normal que el último día con venta quede antes de la Base (domingos, salidas futuras) */}
       {fuente === 'picking' && !d.picking && <div className="alert warn">No hay picking por CD cargado antes de la Base del {fFecha(d.carga.fecha)}: se usa la venta de la Base.</div>}
 
       <div className="sec flt">

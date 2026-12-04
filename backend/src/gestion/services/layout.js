@@ -143,7 +143,7 @@ async function calcular(o = {}) {
       : n0(a.lvl) - n0(b.lvl) || cmp(a.pasillo || '', b.pasillo || '') || n0(a.bahia) - n0(b.bahia)) || n0(a.posn) - n0(b.posn) || cmp(a.ubicacion, b.ubicacion))
     : esp.rows.sort((a, b) => (a.piso === pisoPrimero ? 0 : 1) - (b.piso === pisoPrimero ? 0 : 1) || cmp(a.piso || '', b.piso || '')
       || cmp(a.pasillo || '', b.pasillo || '') || n0(a.bahia) - n0(b.bahia) || n0(a.lvl) - n0(b.lvl) || n0(a.posn) - n0(b.posn) || cmp(a.ubicacion, b.ubicacion));
-  const slot = new Map(ubs.map((u, i) => [u.ubicacion, { ...u, i, usados: 0, fijos: 0, uni: 0, capU: capU(u.ubicacion), clases: {} }]));
+  const slot = new Map(ubs.map((u, i) => [u.ubicacion, { ...u, i, usados: 0, fijos: 0, uni: 0, capU: capU(u.ubicacion), clases: {}, skus: [] }]));
 
   // stock por SKU y CD, y SKU por ubicación (para saber qué ubicaciones de origen quedan vacías)
   const filas = (await filasDeCarga(d.carga.id)).filter((r) => r.cd && r.sku && r.ubic && r.qty > 0);
@@ -170,7 +170,7 @@ async function calcular(o = {}) {
     const m = matrizDe(s.sku);
     if (excluidos.has(s.depto) || !reordenar) {
       fijos.add(s.sku);
-      for (const [u, qty] of sh.ubic) { const sl = slot.get(u); if (sl) { sl.usados++; sl.fijos++; sl.uni += qty; sl.clases[m] = (sl.clases[m] || 0) + 1; } }
+      for (const [u, qty] of sh.ubic) { const sl = slot.get(u); if (sl) { sl.usados++; sl.fijos++; sl.uni += qty; sl.clases[m] = (sl.clases[m] || 0) + 1; sl.skus.push([s.sku, qty]); } }
     } else if (!enClases.has(m)) {
       salen.push({ sku: s.sku, desc: s.desc, depto: s.depto, matriz: m, uni: sh.uni, ubic: [...sh.ubic.keys()] });
     }
@@ -219,7 +219,7 @@ async function calcular(o = {}) {
         const sl = slot.get(ubs[j].ubicacion);
         const cupo = Number.isFinite(sl.capU) ? Math.max(1, Math.floor(sl.capU / cap)) : uniSku;
         const n = Math.max(1, Math.min(uniSku, cupo, Number.isFinite(sl.capU) ? sl.capU - sl.uni : uniSku));
-        sl.usados++; sl.uni += n; sl.clases[c.m] = (sl.clases[c.m] || 0) + 1;
+        sl.usados++; sl.uni += n; sl.clases[c.m] = (sl.clases[c.m] || 0) + 1; sl.skus.push([c.s.sku, n]);
         asig.push([sl, n]);
       }
     } else {
@@ -228,11 +228,11 @@ async function calcular(o = {}) {
         const sl = slot.get(ubs[j].ubicacion);
         if (lleno(sl)) { j++; continue; }
         const n = Math.min(resto, sl.capU - sl.uni);
-        sl.usados++; sl.uni += n; sl.clases[c.m] = (sl.clases[c.m] || 0) + 1;
+        sl.usados++; sl.uni += n; sl.clases[c.m] = (sl.clases[c.m] || 0) + 1; sl.skus.push([c.s.sku, n]);
         asig.push([sl, n]); resto -= n;
         if (lleno(sl)) j++;
       }
-      if (resto > 0) { for (const [sl, n] of asig) { sl.usados--; sl.uni -= n; sl.clases[c.m]--; } asig.length = 0; }
+      if (resto > 0) { for (const [sl, n] of asig) { sl.usados--; sl.uni -= n; sl.clases[c.m]--; sl.skus.pop(); } asig.length = 0; }
     }
     if (!asig.length) {
       noCaben.push({ sku: c.s.sku, desc: c.s.desc, depto: c.s.depto, matriz: c.m, ventas: c.ventas, uni: uniSku, cds: c.fuentes.map((f) => f.cd).join(' · ') });
@@ -294,7 +294,7 @@ async function calcular(o = {}) {
   const porDepto = new Map();
   for (const u of ubicados) { const k = u.c.s.depto; const x = porDepto.get(k) || { depto: k, skus: 0, uni: 0 }; x.skus++; x.uni += u.uni; porDepto.set(k, x); }
   // vista 3D: cada ubicación del CD destino con su posición (pasillo, bahía, nivel, posición), la clase simulada y la actual
-  let vista = null;
+  let vista = null, vistaSku = null;
   if (o.vista3d) {
     const mejor = (cl) => ORDEN.find((m) => cl[m] > 0) || null;
     const act = new Map();
@@ -302,18 +302,27 @@ async function calcular(o = {}) {
       const sh = s2.porCd.get(dest);
       if (!sh) continue;
       const m = matrizDe(s2.sku);
-      for (const [u, qty] of sh.ubic) { const a = act.get(u) || { cl: {}, n: 0, uni: 0 }; a.cl[m] = (a.cl[m] || 0) + 1; a.n++; a.uni += qty; act.set(u, a); }
+      for (const [u, qty] of sh.ubic) { const a = act.get(u) || { cl: {}, n: 0, uni: 0, skus: [] }; a.cl[m] = (a.cl[m] || 0) + 1; a.n++; a.uni += qty; a.skus.push([s2.sku, qty]); act.set(u, a); }
     }
     // todas las ubicaciones del CD (también las de estados no utilizables, que no entran en la simulación)
     const todas = opciones.estados.length ? (await ubicacionesDestino(dest, null)).rows : ubs;
     vista = [];
+    // SKU de cada ubicación (simulados y actuales, hasta 6) y un diccionario SKU → [descripción, clase] para el tooltip
+    const MAXS = 6;
+    vistaSku = {};
+    // cada SKU como [sku, unidades], de más a menos unidades
+    const dic = (l) => { for (const [k] of l) if (!vistaSku[k]) { const x = sku.get(k); vistaSku[k] = [x?.desc || '', matrizDe(k)]; } return l.map(([k, q]) => [k, Math.round(q)]); };
     for (const u of todas) {
       const sl = slot.get(u.ubicacion), a = act.get(u.ubicacion);
       // [ubicación, piso, pasillo, bahía, nivel, posición, clase sim., SKU sim., u. sim., capacidad, clase actual, SKU act., u. act., utilizable, estado]
       vista.push([u.ubicacion, u.piso || '', u.pasillo || '', u.bahia, u.lvl, u.posn, sl ? mejor(sl.clases) : null, sl ? sl.usados : 0, sl ? Math.round(sl.uni) : 0,
-        sl && Number.isFinite(sl.capU) ? Math.round(sl.capU) : null, a ? mejor(a.cl) : null, a ? a.n : 0, a ? Math.round(a.uni) : 0, !!sl, u.estado || null]);
+        sl && Number.isFinite(sl.capU) ? Math.round(sl.capU) : null, a ? mejor(a.cl) : null, a ? a.n : 0, a ? Math.round(a.uni) : 0, !!sl, u.estado || null,
+        sl ? dic([...sl.skus].sort((x, y) => y[1] - x[1]).slice(0, MAXS)) : [], a ? dic([...a.skus].sort((x, y) => y[1] - x[1]).slice(0, MAXS)) : []]);
     }
   }
+  // ubicación simulada de cada SKU en el CD destino (la de más unidades): la usa el recorrido de picking en el layout
+  const skuSim = new Map();
+  for (const sl of slot.values()) for (const [k, n] of sl.skus) { const x = skuSim.get(k); if (!x || n > x[1]) skuSim.set(k, [sl.ubicacion, n]); }
   const usadas = ubs.filter((u) => slot.get(u.ubicacion).usados > 0).length;
   const totCupos = ubs.length * cap, cuposUsados = ubs.reduce((t, u) => t + slot.get(u.ubicacion).usados, 0);
   return {
@@ -331,14 +340,28 @@ async function calcular(o = {}) {
     porPasillo: [...pasillos.values()],
     porDepto: [...porDepto.values()].sort((a, b) => b.skus - a.skus),
     retenidosDepto: [...retenidos.porDepto].map(([depto, skus]) => ({ depto, skus })).sort((a, b) => b.skus - a.skus),
-    movs, noCaben, salen, vista,
+    movs, noCaben, salen, vista, vistaSku, skuSim,
   };
 }
 
 export async function simularLayout(o = {}) {
   const r = await calcular(o);
-  const { movs, noCaben, salen, ...resto } = r;
+  const { movs, noCaben, salen, skuSim, ...resto } = r;
   return { ...resto, movimientos: movs.slice(0, 500), noCaben: noCaben.slice(0, 300), salen: salen.slice(0, 300).map((x) => ({ ...x, ubic: x.ubic.slice(0, 4) })) };
+}
+
+/** Ubicación simulada de cada SKU en el CD destino (Map SKU → ubicación), con los mismos parámetros del Layout. */
+const simCache = new Map();
+export async function ubicacionesSimuladas(o = {}) {
+  const { vista3d, fecha, turno, usuario, vuelta, corte, sep, ...p } = o;
+  const k = JSON.stringify(p);
+  const c = simCache.get(k);
+  if (c && Date.now() - c.t < 5 * 60000) return c.r;
+  const r = await calcular(p);
+  const out = { dest: r.dest, carga: r.carga, skuSim: new Map([...r.skuSim].map(([s, [u]]) => [s, u])) };
+  simCache.set(k, { t: Date.now(), r: out });
+  if (simCache.size > 4) simCache.delete(simCache.keys().next().value);
+  return out;
 }
 
 /** Excel de la simulación: movimientos, SKU que no caben, SKU que salen del CD destino y ocupación por pasillo. */

@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { api, qs, PROC } from './api.js';
 import { useCarga } from './ui.jsx';
 import TablaTareas from './TablaTareas.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 export default function Tareas({ fecha }) {
-  const [f, setF] = useState({ cd: '', turno: '', proceso: '', estado: '', q: '' });
+  const [f, setF] = useRecordado('tareas:filtros', { cd: '', turno: '', proceso: '', estado: '', q: '' });
   const [est] = useCarga(() => api.get('/api/estado' + qs({ fecha })), [fecha]);
   const [ts, err, , setTs] = useCarga(() => api.get('/api/tareas' + qs({ fecha, ...f })), [fecha, f.cd, f.turno, f.proceso, f.estado, f.q]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });

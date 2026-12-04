@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, qs, urlApi, fmt, fFecha } from './api.js';
 import { IrACarga, toast } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const COLOR_TRAMO = { '0-25': '--red', '25-50': '--yellow', '50-75': '--teal', '75-100': '--green', '100+': '--violet', sin: '--empty' };
 const NOM_TRAMO = { sin: 'Sin capacidad' };
@@ -205,7 +206,7 @@ function Evolucion({ r }) {
 }
 
 export default function RecallTotes() {
-  const [f, setF] = useState({ fecha: '', llenado: '', minAhorro: '', minTotes: '', maxTotes: '', tipo: '', depto: '', buscar: '', accion: 'RECALL', rangos: '' });
+  const [f, setF] = useRecordado('recall:filtros', { fecha: '', llenado: '', minAhorro: '', minTotes: '', maxTotes: '', tipo: '', depto: '', buscar: '', accion: 'RECALL', rangos: '' });
   const [r, cargando] = usar('/api/optimizacion/osr/recall', f, [JSON.stringify(f)]);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   if (!r) return <div className="sec"><p className="note">{cargando ? 'Calculando…' : ''}</p></div>;

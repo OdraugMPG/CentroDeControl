@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { api, qs, urlApi, fmt, fFecha } from './api.js';
 import { toast, useCarga } from './ui.jsx';
 import DispersionCds from './DispersionCd.jsx';
+import EvolucionClases from './EvolucionClases.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const pc = (a, b, d = 1) => (b > 0 ? fmt((100 * a) / b, d) + '%' : '—');
 const TONO = { A: 'm-0', B: 'm-2', C: 'm-4' };
@@ -47,8 +49,8 @@ const TIPOS_PICK = [['', 'Todos'], ['TAREA', 'Tarea'], ['ETIQUETA', 'Etiqueta'],
 
 /** SKU repartidos en varios CD: simulación para dejarlos en un solo CD, con stock de seguridad fuera de OSR, o de una ruta Desde → Hasta. */
 function ConsolidacionCds({ fecha }) {
-  const [f, setF] = useState({ criterio: 'unidades', diasSS: 7, estado: '', abc: '', desde: '', hasta: '', soloEnDestino: true, tipo: '', cdEtiqueta: null, mixtoPct: '', depto: '', orden: '', dir: 'desc', top: '' });
-  const [vista, setVista] = useState('sku');
+  const [f, setF] = useRecordado('optimizacion:consolidacion', { criterio: 'unidades', diasSS: 7, estado: '', abc: '', desde: '', hasta: '', soloEnDestino: true, tipo: '', cdEtiqueta: null, mixtoPct: '', depto: '', orden: '', dir: 'desc', top: '' });
+  const [vista, setVista] = useRecordado('optimizacion:consolidacion:vista', 'sku');
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   // la ruta se simula solo con los dos CD elegidos; mientras falte uno, sigue la consolidación general
@@ -324,7 +326,9 @@ const TONO_INT = { 'Queda en 1 ubicación': 'm-0', 'Consolidación parcial': 'm-
 
 /** SKU repartidos en varias ubicaciones de un mismo CD: simulación con el mismo motor de la asignación diaria. */
 function ConsolidacionInterna({ fecha }) {
-  const [f, setF] = useState({ cd: '', piso: '', estado: '', abc: '' });
+  const [f, setF] = useRecordado('optimizacion:interna', { cd: '', piso: '', estado: '', abc: '', orden: '', dir: '' });
+  const ord = { k: f.orden, dir: f.dir };
+  const onOrd = (k, num) => setF({ ...f, ...cambiarOrden(ord, k, num) });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   React.useEffect(() => {
@@ -396,8 +400,10 @@ function ConsolidacionInterna({ fecha }) {
             <table>
               <thead>
                 <tr><th colSpan={4} /><th colSpan={r.pisos.length + 1} className="grp">Unidades por piso hoy</th><th colSpan={6} /></tr>
-                <tr><th>Clase</th><th>SKU</th><th>Descripción</th><th className="num">Venta/día</th>{r.pisos.map((pi) => <th key={pi} className="num">{pi}</th>)}<th className="num">Total</th>
-                  <th className="num">Ubic. antes</th><th className="num">Movim.</th><th className="num">Mover</th><th className="num">Ubic. después</th><th>Ubicaciones destino</th><th>Estado</th></tr>
+                <tr><ThOrden k="matriz" orden={ord} onOrden={onOrd}>Clase</ThOrden><ThOrden k="sku" orden={ord} onOrden={onOrd}>SKU</ThOrden><ThOrden k="desc" orden={ord} onOrden={onOrd}>Descripción</ThOrden>
+                  <ThOrden k="ventaDia" num orden={ord} onOrden={onOrd}>Venta/día</ThOrden>{r.pisos.map((pi) => <ThOrden key={pi} k={'piso:' + pi} num orden={ord} onOrden={onOrd}>{pi}</ThOrden>)}<ThOrden k="total" num orden={ord} onOrden={onOrd}>Total</ThOrden>
+                  <ThOrden k="nUb" num orden={ord} onOrden={onOrd}>Ubic. antes</ThOrden><ThOrden k="nMov" num orden={ord} onOrden={onOrd}>Movim.</ThOrden><ThOrden k="uniMover" num orden={ord} onOrden={onOrd}>Mover</ThOrden>
+                  <ThOrden k="ubDespues" num orden={ord} onOrden={onOrd}>Ubic. después</ThOrden><ThOrden k="destinos" orden={ord} onOrden={onOrd}>Ubicaciones destino</ThOrden><ThOrden k="estado" orden={ord} onOrden={onOrd}>Estado</ThOrden></tr>
               </thead>
               <tbody>{r.detalle.map((x) => (
                 <tr key={x.sku}><td><span className={'pill ' + tono(x.matriz)}>{x.matriz}</span></td><td className="mono">{x.sku}</td><td className="wrap">{x.desc}</td>
@@ -411,7 +417,10 @@ function ConsolidacionInterna({ fecha }) {
               ))}</tbody>
             </table>
           </div>
-          {r.filtrados > r.detalle.length && <p className="note">Se muestran {fmt(r.detalle.length)} de {fmt(r.filtrados)} SKU (clase A primero, por movimientos). El Excel trae todos.</p>}
+          <div className="row spread" style={{ marginTop: 6 }}>
+            <p className="note" style={{ margin: 0 }}>{r.filtrados > r.detalle.length ? `Se muestran ${fmt(r.detalle.length)} de ${fmt(r.filtrados)} SKU` : `${fmt(r.filtrados)} SKU`}{f.orden ? ', ordenados por la columna elegida (sobre todos los SKU, no solo los visibles)' : ' (clase A primero, por movimientos)'}. Clic en un encabezado para ordenar; otro clic invierte el orden. El Excel trae todos.</p>
+            {f.orden && <button className="btn sm" onClick={() => setF({ ...f, orden: '', dir: '' })}>Quitar orden</button>}
+          </div>
         </>
       )}
     </div>
@@ -420,7 +429,7 @@ function ConsolidacionInterna({ fecha }) {
 
 // Pestañas bajo los indicadores (para no hacer scroll): cada vista se calcula solo al abrirla
 const SUBS_OPT = [
-  ['clases', () => 'Clases por CD'], ['reasignacion', (pri) => `Reasignación en ${pri}`], ['entreCd', () => 'Consolidación entre CD'],
+  ['clases', () => 'Clases por CD'], ['evolucion', () => 'Evolución de las clases'], ['reasignacion', (pri) => `Reasignación en ${pri}`], ['entreCd', () => 'Consolidación entre CD'],
   ['dispersion', () => 'Dispersión entre CD'], ['interna', () => 'Consolidación dentro del CD'], ['porClase', () => 'Por clase y flujo del día'],
 ];
 
@@ -542,6 +551,7 @@ export default function Optimizacion({ irA, fecha }) {
         </div>
       </div>}
 
+      {sub === 'evolucion' && <EvolucionClases />}
       {sub === 'entreCd' && <ConsolidacionCds fecha={fecha} />}
       {sub === 'dispersion' && <DispersionCds fecha={fecha} />}
       {sub === 'interna' && <ConsolidacionInterna fecha={fecha} />}

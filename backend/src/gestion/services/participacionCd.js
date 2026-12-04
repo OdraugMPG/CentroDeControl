@@ -22,7 +22,8 @@ const AL = {
   tipo: 'TIPO_PICKING|TIPO PICKING',
   estado: 'DESC_ESTADO|ESTADO',
   pedido: 'SOLICITUD|PEDIDO|NRO PEDIDO',
-  fecha: 'FECHA_SALIDA|FECHA SALIDA|FECHA_PICKING|FECHA_VENTA',
+  fecha: 'FECHA_SALIDA|FECHA SALIDA|FECHA_VENTA',
+  fechaPick: 'FECHA_PICKING|FECHA PICKING',
 };
 export const TIPOS_PICKING = ['TAREA', 'ETIQUETA'];
 export const TEMPS = ['T', 'V', 'I', 'SIN'];
@@ -60,11 +61,13 @@ export async function cargarVentaCd(buffer, archivo) {
     if (!(u > 0)) continue;
     const cd = (c.cd >= 0 ? up(r[c.cd]) : up(r[c.facility])) || '(SIN CD)';
     const tipo = c.tipo >= 0 ? tipoDe(r[c.tipo]) : '(SIN TIPO)';
-    const fecha = c.fecha >= 0 ? aIso(r[c.fecha]) : null;
+    // fecha de picking (el día que trabajó el CD) y de salida al cliente; sin columna de salida se usa la de picking
+    const fechaPick = c.fechaPick >= 0 ? aIso(r[c.fechaPick]) : null;
+    const fecha = c.fecha >= 0 ? aIso(r[c.fecha]) : fechaPick;
     if (!fecha) sinFecha++;
-    const k = `${fecha}|${cd}|${tipo}|${sku}`;
+    const k = `${fecha}|${fechaPick}|${cd}|${tipo}|${sku}`;
     let x = ag.get(k);
-    if (!x) ag.set(k, x = { fecha, cd, tipo, sku, dpto: c.dpto >= 0 ? txt(r[c.dpto]) : '', desc: c.desc >= 0 ? txt(r[c.desc]) : '', u: 0, l: 0 });
+    if (!x) ag.set(k, x = { fecha, fechaPick, cd, tipo, sku, dpto: c.dpto >= 0 ? txt(r[c.dpto]) : '', desc: c.desc >= 0 ? txt(r[c.desc]) : '', u: 0, l: 0 });
     x.u += u; x.l++;
     filas++;
     const nPed = c.pedido >= 0 ? txt(r[c.pedido]) : '';
@@ -102,13 +105,13 @@ export async function cargarVentaCd(buffer, archivo) {
     }
     for (let i = 0; i < regs.length; i += 5000) {
       const l = regs.slice(i, i + 5000);
-      await cn.query(`INSERT INTO venta_cd (fecha, cd, tipo, sku, dpto, descripcion, unidades, lineas)
-        SELECT * FROM unnest($1::date[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::numeric[], $8::int[])`,
-      [l.map((x) => x.fecha), l.map((x) => x.cd), l.map((x) => x.tipo), l.map((x) => x.sku), l.map((x) => x.dpto), l.map((x) => x.desc), l.map((x) => x.u), l.map((x) => x.l)]);
+      await cn.query(`INSERT INTO venta_cd (fecha, cd, tipo, sku, dpto, descripcion, unidades, lineas, fecha_pick, pick_cargado)
+        SELECT *, $10::boolean FROM unnest($1::date[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::numeric[], $8::int[], $9::date[])`,
+      [l.map((x) => x.fecha), l.map((x) => x.cd), l.map((x) => x.tipo), l.map((x) => x.sku), l.map((x) => x.dpto), l.map((x) => x.desc), l.map((x) => x.u), l.map((x) => x.l), l.map((x) => x.fechaPick), c.fechaPick >= 0]);
     }
   });
   return { archivo, hoja: t.hoja, filas, anuladas, pedidos: ped.size, pedidosMixtos: mixtos, registros: regs.length, desde: fechas[0] || null, hasta: fechas[fechas.length - 1] || null, dias: fechas.length, sinFecha,
-    unidades: 'QTY_PICKING', fecha: t.enc[c.fecha] || '', tipos: [...new Set(regs.map((x) => x.tipo))].sort(cmp) };
+    unidades: 'QTY_PICKING', fecha: t.enc[c.fecha] || '', fechaPicking: c.fechaPick >= 0 ? t.enc[c.fechaPick] : '', tipos: [...new Set(regs.map((x) => x.tipo))].sort(cmp) };
 }
 
 const columnas = (enc) => Object.fromEntries(Object.entries(AL).map(([k, a]) => [k, buscarCol(enc, a)]));
@@ -305,9 +308,17 @@ export async function pickingPorSku() {
   return { skus: m, dias: d[0].dias, hayPedidos: d[0].ped > 0 };
 }
 
+/**
+ * Fecha con la que se cuenta la venta: 'picking' (el día que se pickeó, FECHA_PICKING) o 'salida' (entrega al cliente).
+ * Por picking, las líneas cargadas antes de traer FECHA_PICKING usan su fecha de salida (no tienen otra).
+ */
+export const fechaBaseDe = (params = {}, p = {}) => (['picking', 'salida'].includes(params.fechaBase) ? params.fechaBase : p.partFechaBase === 'picking' ? 'picking' : 'salida');
+export const colFecha = (base) => (base === 'salida' ? 'fecha' : '(CASE WHEN pick_cargado THEN fecha_pick ELSE fecha END)');
+
 async function infoCarga() {
   const { rows } = await q(`SELECT min(fecha)::text AS desde, max(fecha)::text AS hasta, count(DISTINCT fecha)::int AS dias, count(*)::int AS registros,
-    coalesce(sum(unidades), 0)::float8 AS unidades, coalesce(array_agg(DISTINCT tipo), '{}') AS tipos, coalesce(array_agg(DISTINCT cd ORDER BY cd), '{}') AS cds FROM venta_cd`);
+    coalesce(sum(unidades), 0)::float8 AS unidades, coalesce(array_agg(DISTINCT tipo), '{}') AS tipos, coalesce(array_agg(DISTINCT cd ORDER BY cd), '{}') AS cds,
+    min(fecha_pick)::text AS pick_desde, max(fecha_pick)::text AS pick_hasta, count(*) FILTER (WHERE pick_cargado)::int AS con_pick FROM venta_cd`);
   return rows[0];
 }
 
@@ -341,6 +352,7 @@ async function calcular(params = {}) {
   const info = await infoCarga();
   const target = params.target !== undefined && params.target !== '' && params.target !== null ? pctNum(params.target) : pctNum(p.partTargetOsr);
   const tipo = TIPOS_PICKING.includes(up(params.tipo)) ? up(params.tipo) : up(params.tipo) === 'TODOS' ? 'TODOS' : 'TAREA';
+  const fechaBase = fechaBaseDe(params, p), F = colFecha(fechaBase);
   const modo = params.modo === 'depto' ? 'depto' : 'total';
   const excluir = (Array.isArray(params.excluir) ? params.excluir : txt(params.excluir).split(',')).map(up).filter(Boolean);
   // temporada: 'AUTO' = T + la temporada que corre al final del período (+ los SKU sin temporada, que no están en la Base y
@@ -350,13 +362,13 @@ async function calcular(params = {}) {
   const temporadas = tAuto ? ['T', tempActual, 'SIN'] : (Array.isArray(params.temporada) ? params.temporada : txt(params.temporada).split(',')).map(up).filter((t) => TEMPS.includes(t));
   // filtro de Logística OSR: 'Y' solo aptos, 'NOY' los que no son Y (incluye los que no están en la Base), vacío = todos
   const logOsr = ['Y', 'NOY'].includes(up(params.logOsr)) ? up(params.logOsr) : '';
-  const base0 = { info, target, tipo, modo, tipos: info.tipos, excluir, logOsr, temporada: { sel: temporadas, auto: tAuto, actual: tempActual, mesesVerano: p.mesesVerano } };
+  const base0 = { info, target, tipo, fechaBase, modo, tipos: info.tipos, excluir, logOsr, temporada: { sel: temporadas, auto: tAuto, actual: tempActual, mesesVerano: p.mesesVerano } };
   if (!info.registros) return { ...base0, sinDatos: true };
 
   const cond = [], val = [];
   if (tipo !== 'TODOS') { val.push(tipo); cond.push(`tipo = $${val.length}`); }
-  if (params.desde) { val.push(params.desde); cond.push(`fecha >= $${val.length}`); }
-  if (params.hasta) { val.push(params.hasta); cond.push(`fecha <= $${val.length}`); }
+  if (params.desde) { val.push(params.desde); cond.push(`${F} >= $${val.length}`); }
+  if (params.hasta) { val.push(params.hasta); cond.push(`${F} <= $${val.length}`); }
   if (excluir.length) { val.push(excluir); cond.push(`NOT (cd = ANY($${val.length}::text[]))`); }
   const where = cond.length ? 'WHERE ' + cond.join(' AND ') : '';
   const { rows } = await q(`SELECT cd, sku, max(dpto) AS dpto, max(descripcion) AS descripcion, sum(unidades)::float8 AS u, sum(lineas)::int AS l
@@ -480,7 +492,7 @@ async function calcular(params = {}) {
   let whereD = where;
   if (dptos) { valD.push(dptos); whereD += (whereD ? ' AND ' : 'WHERE ') + `dpto = ANY($${valD.length}::text[])`; }
   if (temporadas.length || filtraLog) { valD.push(skus.map((x) => x.sku)); whereD += (whereD ? ' AND ' : 'WHERE ') + `sku = ANY($${valD.length}::text[])`; }
-  const { rows: dia } = await q(`SELECT fecha::text AS fecha, cd, sum(unidades)::float8 AS u FROM venta_cd ${whereD} GROUP BY fecha, cd ORDER BY fecha`, valD);
+  const { rows: dia } = await q(`SELECT ${F}::text AS fecha, cd, sum(unidades)::float8 AS u FROM venta_cd ${whereD} GROUP BY 1, cd ORDER BY 1`, valD);
   const diaM = new Map();
   for (const r of dia) {
     const k = r.fecha || '(sin fecha)';
@@ -548,7 +560,7 @@ export async function archivoParticipacion(params = {}) {
   const fila = (x) => [x.sku, x.desc, x.cod, nomDep.get(x.dkey) || x.dkey, NOM_TEMP[x.temp], x.b?.matriz || '', x.u, x.uObj, x.otros, x.cdPrincipal, x.estado, x.b?.log || '', x.b ? x.b.osr : '', x.b ? x.b.fuera : ''];
   const sel = [[...encSku, 'Acumulado', `% ${cdObj} acumulado`], ...sim.sel.map((x) => [...fila(x), x.acum, r1(x.pctAcum)])];
   const otros = [[...encSku, 'Seleccionado'], ...d.skus.filter((x) => x.otros > 0).sort((a, b) => b.otros - a.otros).map((x) => [...fila(x), d.selSet.has(x.sku) ? 'SI' : ''])];
-  const dia = [['Fecha salida', 'Unidades', ...cdsCol.map((c) => `Unid. ${c}`), `% ${cdObj}`], ...d.porDia.map((x) => [x.fecha, x.u, ...cdsCol.map((c) => x.porCd[c] || 0), r1(x.pct)])];
+  const dia = [[d.fechaBase === 'salida' ? 'Fecha salida' : 'Fecha picking', 'Unidades', ...cdsCol.map((c) => `Unid. ${c}`), `% ${cdObj}`], ...d.porDia.map((x) => [x.fecha, x.u, ...cdsCol.map((c) => x.porCd[c] || 0), r1(x.pct)])];
   const anchos = [12, 40, 9, 26, 7, 11, 11, 11, 12, 22, 12, 11, 12, 11, 11];
   return {
     buffer: libro([['Resumen', resumen, [34, 14, 14, 10]], ['Deptos', dep, [9, 30, 9, 11]], ['SKU a ingresar', sel, anchos], ['SKU venta otros CD', otros, anchos], ['Por dia', dia, [12, 11]]]),

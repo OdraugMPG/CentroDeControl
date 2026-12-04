@@ -19,6 +19,7 @@ import HeadcountOsr from './HeadcountOsr.jsx';
 import HistoriaOsr from './HistoriaOsr.jsx';
 import Layout from './Layout.jsx';
 import StockGeneral from './StockGeneral.jsx';
+import RecorridoPicking from './RecorridoPicking.jsx';
 import Config from './Config.jsx';
 import './gestion.css';
 
@@ -26,10 +27,10 @@ import './gestion.css';
 const VISTAS_GD = [
   ['', Hoy, 'gd.asignacion'], ['tareas', Tareas, 'gd.tareas'], ['conciliacion', Conciliacion, 'gd.conciliacion'],
   ['turno', MiTurno, 'gd.turno'], ['cierre', Cierre, 'gd.cierre'], ['slow', Slow, 'gd.slow'], ['abc', AbcXyz, 'gd.abc'],
-  ['stock', StockGeneral, 'gd.abc'], ['optimizacion', Optimizacion, 'gd.optimizacion'], ['osr', AbastecimientoOsr, 'gd.osr'], ['osr-historia', HistoriaOsr, 'gd.osr'], ['participacion', ParticipacionCd, 'gd.participacion'], ['osr-headcount', HeadcountOsr, 'gd.participacion'], ['layout', Layout, 'gd.layout'], ['config', Config, 'gd.config']
+  ['stock', StockGeneral, 'gd.abc'], ['optimizacion', Optimizacion, 'gd.optimizacion'], ['osr', AbastecimientoOsr, 'gd.osr'], ['osr-historia', HistoriaOsr, 'gd.osr'], ['participacion', ParticipacionCd, 'gd.participacion'], ['osr-headcount', HeadcountOsr, 'gd.participacion'], ['layout', Layout, 'gd.layout'], ['recorrido', RecorridoPicking, 'gd.recorrido'], ['config', Config, 'gd.config']
 ];
 // Vistas que no usan la jornada (analizan las Bases y la venta cargadas): no muestran su selector
-const SIN_JORNADA = new Set(['osr-historia', 'layout', 'stock']);
+const SIN_JORNADA = new Set(['osr-historia', 'layout', 'stock', 'recorrido']);
 // Nombres de las vistas en el proyecto original (para irA)
 const ALIAS = { hoy: '', opt: 'optimizacion' };
 

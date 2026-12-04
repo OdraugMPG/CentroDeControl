@@ -14,6 +14,9 @@ import { controlPorHora, referencia } from './control.js';
 import { paramsInv, finales } from './inventarioCe.js';
 import { precisionProgramacion } from './inventarioComparacion.js';
 import { prepararPares } from './movimientosSku.js';
+import { ventasYOsr } from './gerencialVentas.js';
+import { slowEventoDashboard } from '../gestion/services/eventoSlowOsr.js';
+import { proyeccionOsrEvento } from '../gestion/services/proyeccionOsrEvento.js';
 
 const div = (a, b) => (b > 0 ? a / b : null);
 const dias = (a, b) => Math.round((Date.parse(`${b}T12:00:00`) - Date.parse(`${a}T12:00:00`)) / 864e5) + 1;
@@ -170,12 +173,18 @@ async function calcular({ desde, hasta }) {
   const n = dias(desde, hasta);
   const antHasta = addDias(desde, -1), antDesde = addDias(antHasta, -(n - 1));
   const { cds: CDS, eriSano, eriCritico, eruSano, eruCritico } = await paramsInv();
-  const [act, ant, pend, sm] = await Promise.all([
-    periodo(desde, hasta, c, R, CDS), periodo(antDesde, antHasta, c, R, CDS), porAlmacenar(c), stockYMovimientos(desde, hasta)
+  const [act, ant, pend, sm, vo, slowEv, proyEv] = await Promise.all([
+    periodo(desde, hasta, c, R, CDS), periodo(antDesde, antHasta, c, R, CDS), porAlmacenar(c), stockYMovimientos(desde, hasta),
+    ventasYOsr(desde, hasta, antDesde, antHasta).catch((e) => ({ ventas: { error: e.message }, osrBloque: { error: e.message } })),
+    // slow moving del evento del calendario en el OSR (no depende del periodo elegido)
+    slowEventoDashboard().catch((e) => ({ error: e.message })),
+    // proyección de la participación del OSR al final del evento (con y sin reabastecer)
+    // (sin el detalle por SKU de los que arriesgan quiebre: ese va en el reporte del evento)
+    proyeccionOsrEvento().then(({ riesgoSku, ...x }) => x).catch((e) => ({ error: e.message }))
   ]);
   const P = c.p;
   return {
-    hoy, ...act, ant: resumenAnt(ant), pend, ...sm,
+    hoy, ...act, ant: resumenAnt(ant), pend, ...sm, ventas: vo.ventas, osrB: vo.osrBloque, slowEv, proyEv,
     metas: { cumplimiento: P.metaCumplimiento ?? 0.95, umbral: P.umbralDesvio ?? 0.85, eri: eriSano, eriCritico, eru: eruSano, eruCritico,
       programacion: P.metaProgramacionCe ?? 0.9, recepcionHora: P.metaRecepcionHora ?? null, minUbicar: P.minUbicar ?? 90 }
   };

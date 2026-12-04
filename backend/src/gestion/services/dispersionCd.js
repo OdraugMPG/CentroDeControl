@@ -23,7 +23,7 @@ async function cargaVigente(fecha) {
 async function stockDe(id) {
   if (cacheS.id === id) return cacheS.rows;
   const { rows } = await q(`SELECT upper(trim(cd)) AS cd, sku, sum(qty)::float8 AS u, count(DISTINCT ubicacion)::int AS ub,
-      max(descripcion) AS descripcion, max(coalesce(nullif(trim(depto), ''), '(SIN DEPTO)')) AS depto
+      max(descripcion) AS descripcion, max(coalesce(nullif(trim(depto), ''), '(SIN DEPTO)')) AS depto, max(upper(trim(log_osr))) AS log
     FROM stock WHERE carga_id = $1 AND qty > 0 AND sku IS NOT NULL GROUP BY 1, 2`, [id]);
   cacheS = { id, rows };
   return rows;
@@ -58,7 +58,8 @@ async function calcular(params = {}) {
   for (const r of st) {
     const k = skuKey(r.sku);
     let x = m.get(k);
-    if (!x) m.set(k, x = { sku: k, desc: txt(r.descripcion), depto: r.depto, s: {}, ub: {}, v: {}, sTot: 0, vTot: 0, ubTot: 0 });
+    if (!x) m.set(k, x = { sku: k, desc: txt(r.descripcion), depto: r.depto, log: '', s: {}, ub: {}, v: {}, sTot: 0, vTot: 0, ubTot: 0 });
+    if (r.log === 'Y') x.log = 'Y'; else if (!x.log && r.log) x.log = r.log;
     x.s[r.cd] = (x.s[r.cd] || 0) + r.u; x.ub[r.cd] = (x.ub[r.cd] || 0) + r.ub;
     x.sTot += r.u; x.ubTot += r.ub;
   }
@@ -77,7 +78,7 @@ async function calcular(params = {}) {
     for (const c of Object.keys(x.v)) cdsVenta.add(c);
   }
   const disp = todos.filter((x) => x.n >= 2);
-  for (const x of disp) {
+  for (const x of todos) {
     // stock en CD donde el SKU no tuvo venta en el período (habiendo vendido en otro CD o en ninguno)
     x.sinVentaU = 0; x.sinVentaCds = [];
     for (const c of x.cds) if (!(x.v[c] > 0)) { x.sinVentaU += x.s[c]; x.sinVentaCds.push(c); }
@@ -94,12 +95,19 @@ async function calcular(params = {}) {
     x.ventaDia = v.dias ? x.vTot / v.dias : 0;
     x.cobertura = x.ventaDia > 0 ? x.sTot / x.ventaDia : null;
     x.combo = x.cds.join(' + ');
+    // participación del OSR en la venta del SKU (para la apertura de SKU «Y» bajo el mínimo)
+    x.pctVentaOsr = x.vTot ? (x.v[osr] || 0) / x.vTot : null;
+    x.vFuera = x.vTot - (x.v[osr] || 0);
   }
   // CD en el orden de su stock disperso (el OSR primero)
   const sCd = new Map();
   for (const x of disp) for (const c of x.cds) sCd.set(c, (sCd.get(c) || 0) + x.s[c]);
   const cds = [...new Set([...cdsStock, ...cdsVenta])].sort((a, b) => (a === osr ? -1 : b === osr ? 1 : (sCd.get(b) || 0) - (sCd.get(a) || 0) || cmp(a, b)));
-  return { carga, osr, v, hayVenta, todos, disp, cds };
+  // apertura: SKU con Logística OSR = Y, con venta, de la que menos del mínimo sale del OSR (el resto sale de otros CD).
+  // Incluye los SKU con stock en un solo CD (un «Y» que hoy está solo en CD1 es el que hay que llevar al OSR).
+  const bajo = Number(params.bajoOsr) > 0 ? (Number(params.bajoOsr) > 1 ? Number(params.bajoOsr) / 100 : Number(params.bajoOsr)) : 0;
+  const base = bajo ? todos.filter((x) => x.log === 'Y' && x.vTot > 0 && x.pctVentaOsr < bajo && x.vTot - (x.v[osr] || 0) > 0) : disp;
+  return { carga, osr, v, hayVenta, todos, disp, cds, bajo, base };
 }
 
 function filtrar(disp, p) {
@@ -108,13 +116,13 @@ function filtrar(disp, p) {
     && (!p.sinVenta || x.sinVentaU > 0) && (!buscar || normTxt(x.sku).includes(buscar) || normTxt(x.desc).includes(buscar)));
 }
 
-const ORDENES = { sinVentaU: (x) => x.sinVentaU, sTot: (x) => x.sTot, vTot: (x) => x.vTot, n: (x) => x.n, calce: (x) => (x.calce === null ? 2 : -x.calce), ubTot: (x) => x.ubTot };
+const ORDENES = { ventaFuera: (x) => x.vFuera || 0, pctOsr: (x) => (x.pctVentaOsr === null ? -2 : -x.pctVentaOsr), sinVentaU: (x) => x.sinVentaU, sTot: (x) => x.sTot, vTot: (x) => x.vTot, n: (x) => x.n, calce: (x) => (x.calce === null ? 2 : -x.calce), ubTot: (x) => x.ubTot };
 
 export async function dispersionCds(params = {}) {
   const c = await calcular(params);
   if (c.sinBase) return c;
-  const { carga, osr, v, hayVenta, todos, disp, cds } = c;
-  const sel = filtrar(disp, params);
+  const { carga, osr, v, hayVenta, todos, disp, cds, bajo, base } = c;
+  const sel = filtrar(base, params);
   // resumen general (sobre todos los SKU dispersos, sin filtros)
   const tot = { skus: todos.length, unCd: todos.length - disp.length, disp: disp.length, sDisp: 0, sTot: 0, ubDisp: 0, vDisp: 0, vTot: 0, sinVentaU: 0, sinVentaSkus: 0 };
   for (const x of todos) { tot.sTot += x.sTot; tot.vTot += x.vTot; }
@@ -147,10 +155,11 @@ export async function dispersionCds(params = {}) {
   const lista = [...sel].sort((a, b) => f(b) - f(a) || b.sTot - a.sTot || cmp(a.sku, b.sku));
   const deptos = [...new Set(disp.map((x) => x.depto))].sort();
   return {
-    carga, osr, venta: { hay: hayVenta, dias: v.dias, desde: v.desde, hasta: v.hasta }, cds: porCd.map((r) => r.cd), tot, porN, porCd, combos, deptos,
+    carga, osr, bajo, bajoTot: bajo ? { skus: base.length, venta: base.reduce((a, x) => a + x.vTot, 0), ventaFuera: base.reduce((a, x) => a + x.vTot - (x.v[osr] || 0), 0), stockFuera: base.reduce((a, x) => a + x.sTot - (x.s[osr] || 0), 0) } : null,
+    venta: { hay: hayVenta, dias: v.dias, desde: v.desde, hasta: v.hasta }, cds: porCd.map((r) => r.cd), tot, porN, porCd, combos, deptos,
     filtrados: sel.length, sSel, vSel, orden: ord, limite: LIM,
     lista: lista.slice(0, LIM).map((x) => ({ sku: x.sku, desc: x.desc, depto: x.depto, n: x.n, sTot: x.sTot, vTot: x.vTot, ubTot: x.ubTot, s: x.s, v: x.v,
-      cdVenta: x.cdVenta, pctVentaPrincipal: x.pctVentaPrincipal, sinVentaU: x.sinVentaU, sinVentaCds: x.sinVentaCds, calce: x.calce, ventaDia: x.ventaDia, cobertura: x.cobertura })),
+      log: x.log, pctVentaOsr: x.pctVentaOsr, cdVenta: x.cdVenta, pctVentaPrincipal: x.pctVentaPrincipal, sinVentaU: x.sinVentaU, sinVentaCds: x.sinVentaCds, calce: x.calce, ventaDia: x.ventaDia, cobertura: x.cobertura })),
   };
 }
 
@@ -159,14 +168,14 @@ export async function archivoDispersionCds(params = {}) {
   const r = await dispersionCds({ ...params });
   if (r.sinBase) throw Object.assign(new Error('No hay Base de stock cargada.'), { status: 400 });
   const c = await calcular(params);
-  const sel = filtrar(c.disp, params);
+  const sel = filtrar(c.base, params);
   const f = ORDENES[r.orden];
   sel.sort((a, b) => f(b) - f(a) || b.sTot - a.sTot);
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : '');
-  const enc = ['SKU', 'Descripción', 'Depto', 'N° CD con stock', 'Stock total', 'Ubicaciones', 'Venta período', 'Venta/día', 'Días de cobertura', 'CD que más vende', '% venta de ese CD',
+  const enc = ['SKU', 'Descripción', 'Depto', 'Logística OSR', `% venta ${c.osr}`, 'N° CD con stock', 'Stock total', 'Ubicaciones', 'Venta período', 'Venta/día', 'Días de cobertura', 'CD que más vende', '% venta de ese CD',
     'Calce stock vs venta %', 'Stock en CD sin venta', 'CD con stock sin venta',
     ...r.cds.flatMap((cd) => [`${cd} stock`, `${cd} % stock`, `${cd} venta`, `${cd} % venta`])];
-  const det = [enc, ...sel.map((x) => [x.sku, x.desc, x.depto, x.n, x.sTot, x.ubTot, x.vTot, Math.round(x.ventaDia * 10) / 10, x.cobertura === null ? '' : Math.round(x.cobertura),
+  const det = [enc, ...sel.map((x) => [x.sku, x.desc, x.depto, x.log, x.pctVentaOsr === null ? '' : Math.round(x.pctVentaOsr * 1000) / 10, x.n, x.sTot, x.ubTot, x.vTot, Math.round(x.ventaDia * 10) / 10, x.cobertura === null ? '' : Math.round(x.cobertura),
     x.cdVenta, x.vTot ? pct(x.v[x.cdVenta] || 0, x.vTot) : '', x.calce === null ? '' : Math.round(x.calce * 1000) / 10, x.sinVentaU, x.sinVentaCds.join(', '),
     ...r.cds.flatMap((cd) => [x.s[cd] || 0, pct(x.s[cd] || 0, x.sTot), x.v[cd] || 0, pct(x.v[cd] || 0, x.vTot)])])];
   const cdH = [['CD', 'SKU dispersos con stock', 'Stock', '% del stock', 'Ubicaciones', 'Venta', '% de la venta', 'SKU con stock sin venta en el CD', 'Stock sin venta en el CD', 'SKU donde es el CD que más vende'],

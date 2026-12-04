@@ -50,6 +50,15 @@ async function asegurar(ids, osr) {
   }
 }
 
+/** Stock en el OSR por SKU de una Base: el mismo resumen de Evolución OSR (osr_hist_sku). Lo usa el reporte del evento. */
+export async function stockOsrBase(id) {
+  if (!id) return [];
+  const p = await leerParametros();
+  await asegurar([id], up(p.cdOsr));
+  const { rows } = await q('SELECT sku, depto, u::float8 AS u FROM osr_hist_sku WHERE carga_id = $1', [id]);
+  return rows;
+}
+
 export async function historiaOsr(params = {}) {
   const p = await leerParametros();
   const osr = up(p.cdOsr);

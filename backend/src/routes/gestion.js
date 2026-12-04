@@ -23,13 +23,19 @@ import { cargarVentaCd, borrarVentaCd, participacion, archivoParticipacion } fro
 import { subirParticipacion, archivoSubirParticipacion } from '../gestion/services/subirParticipacionOsr.js';
 import { planEvento, archivoPlanEvento, ventaEvento } from '../gestion/services/planEvento.js';
 import { stockGeneral, archivoStockGeneral } from '../gestion/services/stockGeneral.js';
+import { opcionesRecorrido, recorridoPicking } from '../gestion/services/recorridoPicking.js';
+import { recorridoLayout } from '../gestion/services/recorridoLayout.js';
 import { potencialOsr, archivoPotencialOsr } from '../gestion/services/potencialOsr.js';
 import { sugerenciaOsr } from '../gestion/services/sugerenciaOsr.js';
 import { pickingOsr } from '../gestion/services/pickingOsr.js';
 import { historiaOsr } from '../gestion/services/historiaOsr.js';
 import { sugeridoTotes } from '../gestion/services/reabastoTotes.js';
 import { dispersionCds, archivoDispersionCds } from '../gestion/services/dispersionCd.js';
+import { slowEventoOsr } from '../gestion/services/eventoSlowOsr.js';
+import { reporteEventoOsr, archivoReporteEvento } from '../gestion/services/reporteEventoOsr.js';
+import { comparativoProyeccionOsr } from '../gestion/services/proyeccionOsrEvento.js';
 import { recallTotes, archivoRecallTotes, cargarSlotsOsr, borrarSlotsOsr } from '../gestion/services/recallTotes.js';
+import { vaciosOsr, archivoVaciosOsr, cargarVaciosOsr, borrarVaciosOsr } from '../gestion/services/vaciosOsr.js';
 import { totesOsr, archivoTotesOsr, cargarDistribucionOsr, borrarDistribucionOsr, cargarCapacidadOsr, borrarCapacidadOsr, capacidadOsr } from '../gestion/services/totesOsr.js';
 import { leerReservadas } from '../gestion/engine/base.js';
 import { hoyIso, up } from '../gestion/engine/util.js';
@@ -169,6 +175,9 @@ app.post('/optimizacion/osr/evento', r((req) => planEvento(req.body || {})));
 app.post('/optimizacion/osr/evento/venta', r((req) => ventaEvento(req.body || {})));
 app.get('/optimizacion/osr/evento/excel', r(async (req, res) => enviarXlsx(res, await archivoPlanEvento(req.query))));
 app.get('/stock/general', r((req) => stockGeneral(req.query || {})));
+app.get('/recorrido/opciones', r(() => opcionesRecorrido()));
+app.get('/recorrido', r((req) => recorridoPicking(req.query || {})));
+app.post('/layout/recorrido', r((req) => recorridoLayout(req.body || {})));
 app.get('/stock/general/excel', r(async (req, res) => enviarXlsx(res, await archivoStockGeneral(req.query))));
 app.get('/optimizacion/osr/participacion/excel', r(async (req, res) => enviarXlsx(res, await archivoSubirParticipacion(req.query))));
 app.get('/optimizacion/osr/agenda/excel', r(async (req, res) => enviarXlsx(res, await archivoAgendaOsr(req.query))));
@@ -199,6 +208,14 @@ app.get('/optimizacion/osr/potencial/excel', r(async (req, res) => enviarXlsx(re
 app.post('/optimizacion/osr/generar', r((req) => generarIngresoOsr(req.body || {})));
 app.post('/optimizacion/dispersion', r((req) => dispersionCds(req.body || {})));
 app.get('/optimizacion/dispersion/excel', r(async (req, res) => enviarXlsx(res, await archivoDispersionCds(req.query))));
+// slow moving del evento en el OSR (Dashboard gerencial)
+app.get('/osr/evento-slow', r(async (req) => { const { lista, proyectados, ...x } = await slowEventoOsr(req.query); return x; }));
+// reporte gerencial del evento (submenú del Dashboard gerencial): ingreso vs proyección, slow moving, quebrados a otro CD,
+// riesgo de quiebre y más vendidos, por depto y SKU
+app.get('/osr/evento-reporte', r((req) => reporteEventoOsr(req.query)));
+app.get('/osr/evento-reporte/excel', r(async (req, res) => enviarXlsx(res, await archivoReporteEvento(req.query))));
+// proyección de la participación del OSR en el evento vs lo real (Dashboard gerencial)
+app.get('/osr/evento-proyeccion/comparativo', r((req) => comparativoProyeccionOsr(req.query)));
 app.post('/optimizacion/consolidacion/simular', r((req) => consolidacionCds(req.body || {})));
 app.get('/optimizacion/consolidacion/excel', r(async (req, res) => enviarXlsx(res, await archivoConsolidacionCds(req.query))));
 app.post('/optimizacion/interna/simular', r((req) => consolidacionInterna(req.body || {})));
@@ -222,6 +239,14 @@ app.post('/participacion/simular', r((req) => participacion(req.body || {})));
 app.post('/participacion/sugerencia', r((req) => sugerenciaOsr(req.body || {})));
 app.post('/participacion/picking', r((req) => pickingOsr(req.body || {})));
 app.get('/osr/historia', r((req) => historiaOsr(req.query || {})));
+// totes vacíos del OSR (foto diaria de KiSoft): evolución en Sloting, Evolución OSR
+app.post('/osr/vacios/cargar', subir.single('archivo'), r(async (req) => {
+  if (!req.file) throw Object.assign(new Error('Adjunta el archivo de totes vacíos del OSR.'), { status: 400 });
+  return cargarVaciosOsr(req.file.buffer, nombreArchivo(req.file), req.body?.fecha);
+}));
+app.post('/osr/vacios/borrar', r((req) => borrarVaciosOsr(req.body?.fecha)));
+app.get('/osr/vacios', r((req) => vaciosOsr(req.query || {})));
+app.get('/osr/vacios/excel', r(async (req, res) => enviarXlsx(res, await archivoVaciosOsr(req.query))));
 app.get('/participacion/excel', r(async (req, res) => enviarXlsx(res, await archivoParticipacion({ ...req.query, soloOsr: req.query.soloOsr === '1' }))));
 app.get('/optimizacion/eventos/config', r(() => configEventos()));
 app.post('/optimizacion/eventos/config', r((req) => guardarConfigEventos(req.body || {})));

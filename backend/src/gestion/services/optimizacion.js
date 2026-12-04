@@ -459,10 +459,10 @@ export async function consolidacionCds(params = {}) {
   return { ...r, depto: dep, filtrados: sel.length, detalle: sel.slice(0, top), movimientos: movs.length, porDepto: porDepto(filt) };
 }
 
-/** Orden de la tabla por SKU: clave de columna ("cd:CD1" = unidades en ese CD), asc o desc; los vacíos siempre al final. */
+/** Orden de la tabla por SKU: clave de columna ("cd:CD1" = unidades en ese CD, "piso:X" = unidades en ese piso), asc o desc; los vacíos siempre al final. */
 function ordenarPor(l, k, dir) {
   const s = dir === 'asc' ? 1 : -1;
-  const v = (x) => (k.startsWith('cd:') ? x.unidades[k.slice(3)] || 0 : x[k]);
+  const v = (x) => (k.startsWith('cd:') ? x.unidades[k.slice(3)] || 0 : k.startsWith('piso:') ? x.porPiso?.[k.slice(5)] || 0 : k === 'destinos' ? x.destinos?.[0] ?? null : x[k]);
   l.sort((a, b) => {
     const va = v(a), vb = v(b);
     if (va === null || va === undefined) return vb === null || vb === undefined ? 0 : 1;
@@ -622,6 +622,7 @@ export async function consolidacionInterna(params = {}) {
   const { lista, movs, ...r } = await calcularConsolidacionInterna(params);
   const est = params.estado || '', abc = up(params.abc);
   const sel = lista.filter((x) => (!est || x.estado === est) && (!abc || x.abc === abc));
+  if (params.orden) ordenarPor(sel, params.orden, params.dir);
   return { ...r, filtrados: sel.length, detalle: sel.slice(0, 500) };
 }
 
