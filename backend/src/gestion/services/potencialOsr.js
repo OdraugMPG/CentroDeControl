@@ -352,10 +352,10 @@ export async function archivoPotencialOsr(params = {}) {
     ...d.slowEvt.lista.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.ingresadas, x.uIni, x.osr, x.ubic, x.libera, x.fuera])] : null;
   const noy = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', `Stock ${d.osr}`, `Ubic. ${d.osr}`, 'Ubic. que se liberan', 'Stock fuera', 'Venta/día'],
     ...d.noY.lista.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, x.ubic, x.libera, x.fuera, r1(x.ventaDia)])];
-  const ub = [['Clase', 'SKU', 'Descripción', 'CD origen', 'Ubicación', 'Stock en ubicación', 'A sacar'],
-    ...d.elegidos.flatMap((x) => x.toma.map((o) => [x.matriz, x.sku, x.desc, o.cd, o.ubic, o.stock, o.qty]))];
+  const ub = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', 'CD origen', 'Ubicación', 'Stock en ubicación', 'A sacar'],
+    ...d.elegidos.flatMap((x) => x.toma.map((o) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, o.cd, o.ubic, o.stock, o.qty]))];
   return {
-    buffer: libro([['Resumen', resumen, [40, 30, 14, 12]], ['Por depto', dep, [7, 30, 9, 8, 10]], ['Por SKU', sku, [7, 14, 36, 26, 12, 10]], ['Ubicaciones origen', ub, [7, 14, 36, 10, 18, 12, 10]], [`En ${d.osr} sin Y`, noy, [7, 14, 36, 26, 12, 10, 10, 12, 10, 10]],
+    buffer: libro([['Resumen', resumen, [40, 30, 14, 12]], ['Por depto', dep, [7, 30, 9, 8, 10]], ['Por SKU', sku, [7, 14, 36, 26, 12, 10]], ['Ubicaciones origen', ub, [7, 14, 36, 26, 12, 10, 18, 12, 10]], [`En ${d.osr} sin Y`, noy, [7, 14, 36, 26, 12, 10, 10, 12, 10, 10]],
       ...(slw ? [['Slow del evento (retirar)', slw, [7, 14, 36, 26, 12, 12, 12, 10, 10, 12, 10]]] : [])]),
     nombre: `Potencial_${d.osr}_${pe ? `post_${d.post.clave}_` : ''}${d.evento ? d.evento.clave + '_' : ''}${c.clases.join('')}_${fecha}.xlsx`,
   };

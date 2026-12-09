@@ -16,6 +16,7 @@ import auth from './routes/auth.js';
 import admin from './routes/admin.js';
 import auditoria from './routes/auditoria.js';
 import { iniciarAutoCarga } from './services/actividadActive.js';
+import { iniciarOlasSql } from './import/olasSql.js';
 import { proteger } from './lib/auth.js';
 
 const app = express();
@@ -91,6 +92,7 @@ async function soyLider() {
 seed()   // aplica migraciones pendientes y catálogos base
   .then(() => {
     iniciarAutoCarga();   // carga automática de Active desde la carpeta del robot (si está encendida)
+    iniciarOlasSql();     // Simulador de olas desde SQL Server (si está encendida)
     app.listen(port, () => console.log(servirWeb
       ? `Centro de control publicado en http://localhost:${port} (y en la red: http://<IP de este equipo>:${port}, zona ${process.env.TZ})`
       : `API del centro de control en http://localhost:${port}/api (zona ${process.env.TZ}, CORS: ${origenes.join(', ')})`));

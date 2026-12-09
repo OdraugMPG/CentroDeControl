@@ -315,6 +315,49 @@ function CargaRapida({ alTerminar }) {
 
 const Grupo = ({ titulo }) => <h2 style={{ margin: '22px 0 0', fontSize: 18 }}>{titulo}</h2>;
 
+/** Simulador de olas desde SQL Server: estado de la conexión, carga automática cada N minutos y lectura inmediata. */
+function OlasSql({ alCargar }) {
+  const { avisar } = useApp();
+  const e = useCarga(() => api.get('/olas/sql'), []);
+  const [ocupado, setOcupado] = useState(false);
+  const [cada, setCada] = useState('');
+  const x = e.data;
+  if (!x) return <p className="hint" style={{ marginTop: 10 }}>{e.error ? `Conexión SQL: ${e.error}` : 'Revisando la conexión SQL…'}</p>;
+  const c = x.conexion, u = x.ultimo;
+  const guardar = async (activo, cadaMin) => {
+    try { await api.post('/olas/sql', { activo, cadaMin }); e.recargar(); avisar(activo ? `Carga automática encendida: cada ${cadaMin} min.` : 'Carga automática apagada.'); } catch (er) { avisar(er.message, 'err'); }
+  };
+  const ahora = async () => {
+    setOcupado(true);
+    try {
+      const r = await api.post('/olas/sql/actualizar', {});
+      e.recargar();
+      if (r.resultado) { avisar(`Simulador de olas actualizado desde SQL: ${N(r.resultado.filas)} líneas, ${N(r.resultado.pedidos)} OD en ${r.resultado.segundos} s.`); alCargar?.(); }
+      else avisar('Otro proceso estaba leyendo la vista; intenta de nuevo en un momento.', 'err');
+    } catch (er) { e.recargar(); avisar(er.message, 'err'); }
+    setOcupado(false);
+  };
+  const min = Number(cada) || x.cada_min;
+  return (
+    <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
+      <b>Desde SQL Server</b> <span className="hint">{c.server ? `${c.server} · base ${c.database} · ${c.vista}` : 'sin configurar'}</span>
+      {!c.lista
+        ? <p className="msg err" role="status" style={{ marginTop: 6 }}>Falta configurar en backend/.env: {c.falta.join(', ')}. Luego reinicia el servidor.</p>
+        : <>
+          <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+            <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={!!x.activo} onChange={(ev) => guardar(ev.target.checked, min)} /> Actualizar automáticamente cada</label>
+            <input type="number" min="5" max="1440" style={{ width: 70 }} value={cada || x.cada_min} onChange={(ev) => setCada(ev.target.value)} onBlur={() => { if (Number(cada) && Number(cada) !== x.cada_min) guardar(!!x.activo, Number(cada)); }} />
+            <span style={{ fontSize: 13 }}>min</span>
+            <button type="button" className="btn sm" disabled={ocupado || x.leyendo} onClick={ahora}>{ocupado || x.leyendo ? 'Leyendo la vista…' : 'Actualizar ahora'}</button>
+          </div>
+          <p className="hint" style={{ marginTop: 6 }}>Usuario {c.usuario}. {u
+            ? (u.ok ? <>Última lectura {fechaHora(new Date(u.en).getTime())}: {N(u.filas)} líneas, {N(u.pedidos)} OD, {u.segundos} s.</> : <span style={{ color: 'var(--red)' }}>Última lectura {fechaHora(new Date(u.en).getTime())} con error: {u.error}</span>)
+            : 'Aún no se ha leído la vista.'}{x.activo && x.cambiado_por ? ` Encendida por ${x.cambiado_por}.` : ''}</p>
+        </>}
+    </div>
+  );
+}
+
 export default function Cargas() {
   const { avisar, refrescar, puede } = useApp();
   const ops = puede('da.cargas');
@@ -361,6 +404,7 @@ export default function Cargas() {
               <SubirArchivo onFile={f => subir(tipo, f)} disabled={!!subiendo} texto={subiendo === tipo ? 'Procesando…' : 'Elegir archivo'} />
               <p className="hint" style={{ marginTop: 8 }}>{tipo === 'almacenamiento' ? <><LinkModelo tipo="pendiente" texto="Modelo pendiente por almacenar" /> · <LinkModelo tipo="almacenado" texto="Modelo almacenados" /></> : <LinkModelo tipo={tipo} />}</p>
               {res[tipo] && <p className={`msg ${res[tipo].ok ? '' : 'err'}`} role="status">{res[tipo].t}</p>}
+              {tipo === 'olas' && <OlasSql alCargar={() => { d.recargar(); refrescar(); }} />}
             </section>))}
         </div>
       </>}

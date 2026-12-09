@@ -4,7 +4,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { ah, bad, usuarioDe } from './util.js';
 import { importarReclamos, reclamos, archivoReclamos, trazabilidadReclamos } from '../services/auditoria.js';
-import { importarActividad, importarCarpeta, resumenCarga, estadoActividad, estadoAuto, configurarAuto } from '../services/actividadActive.js';
+import { importarActividad, importarCarpeta, resumenCarga, estadoActividad, estadoAuto, configurarAuto, trazaCartones } from '../services/actividadActive.js';
 import { diagnosticoReclamos, archivoDiagnostico, reconstruirResumen, estadoResumen } from '../services/diagnosticoReclamos.js';
 
 const r = Router();
@@ -32,6 +32,8 @@ r.post('/reclamos/cargar', upload.single('archivo'), ah(async (req, res) => {
 
 // ---------- Seguimiento de la actividad del almacén (Active) ----------
 r.get('/actividad', ah(async (req, res) => { res.json(await estadoActividad()); }));
+// trazabilidad de uno o varios cartones u órdenes de Active, sin necesidad de reclamo
+r.get('/actividad/carton', ah(async (req, res) => { res.json(await trazaCartones(req.query?.q)); }));
 // varios CSV a la vez (el robot baja 12 por día); cada uno se valida y se carga por separado
 r.post('/actividad/cargar', upload.array('archivos', 500), ah(async (req, res) => {
   if (!req.files?.length) throw bad('Adjunta los archivos CSV de Active en el campo "archivos".');

@@ -70,6 +70,58 @@ function Ocupacion({ r }) {
   );
 }
 
+/** Detalle de los totes «Más de 100%»: por SKU (capacidad registrada contra lo que guarda hoy) y por tote (sus compartimentos). */
+function SobreCapacidad({ r, excel }) {
+  const S = r.sobre;
+  const [ver, setVer] = useState('sku');
+  const [abierto, setAbierto] = useState(null);
+  const [buscar, setBuscar] = useState('');
+  if (!S || !S.tot.totes) return null;
+  const b = buscar.trim().toLowerCase();
+  const T = S.tot;
+  const capTxt = (cap, max, i, t) => (cap[i] || max[t] ? <>{fmt(cap[i])}{max[t] ? <> → <b style={{ color: 'var(--red)' }}>{fmt(max[t])}</b></> : ''}</> : '—');
+  const skus = S.porSku.filter((k) => !b || k.sku.toLowerCase().includes(b) || (k.nombre || '').toLowerCase().includes(b) || (k.depto || '').toLowerCase().includes(b));
+  const totes = S.totes.filter((t) => !b || t.lu.toLowerCase().includes(b) || t.comps.some((c) => c.sku.toLowerCase().includes(b) || (c.nombre || '').toLowerCase().includes(b)));
+  return (
+    <>
+      <h3 style={{ margin: '18px 0 4px' }}>Totes sobre el 100% de su capacidad</h3>
+      <p className="note" style={{ marginTop: 0 }}><b>{fmt(T.totes)}</b> totes ({fmt(T.porTipo['111'])} Full, {fmt(T.porTipo['121'])} Half, {fmt(T.porTipo['141'])} Quarter) con
+        <b> {fmt(T.comps)}</b> compartimentos sobre la capacidad registrada del SKU: <b>{fmt(T.exceso)}</b> unidades por encima de lo que dice el maestro, en <b>{fmt(T.skus)}</b> SKU.
+        Si el SKU cabe físicamente, su capacidad en el maestro (CAPACITY_111 / 121 / 141) está baja y conviene actualizarla; si no cabe, el tote está sobrecargado.</p>
+      <div className="row spread" style={{ gap: 8, flexWrap: 'wrap', margin: '6px 0' }}>
+        <div className="chips">
+          <button className="chip" aria-pressed={ver === 'sku'} onClick={() => setVer('sku')}>Por SKU ({fmt(S.tot.skus)})</button>
+          <button className="chip" aria-pressed={ver === 'tote'} onClick={() => setVer('tote')}>Por tote ({fmt(S.tot.totes)})</button>
+        </div>
+        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <input type="search" placeholder="Buscar SKU, descripción, depto o tote…" value={buscar} onChange={(e) => setBuscar(e.target.value)} style={{ width: 260 }} />
+          <a className="btn" href={excel}>Excel con todo el detalle</a>
+        </div>
+      </div>
+      {ver === 'sku' ? <div className="tbl" style={{ maxHeight: 420 }}><table>
+        <thead><tr><th>SKU</th><th>Descripción</th><th>Depto</th><th className="num">Compart. sobre 100%</th><th className="num">Totes</th><th className="num">Unid. sobre la capacidad</th>
+          <th className="num" title="Capacidad registrada → máximo que guarda hoy en un compartimento">Full (111)</th><th className="num">Half (121)</th><th className="num">Quarter (141)</th></tr></thead>
+        <tbody>{skus.map((k) => <tr key={k.sku}><td className="mono">{k.sku}</td><td>{k.nombre}</td><td>{k.depto}</td><td className="num">{fmt(k.comps)}</td><td className="num">{fmt(k.totes)}</td>
+          <td className="num"><b>{fmt(k.exceso)}</b></td><td className="num">{capTxt(k.cap, k.max, 0, 111)}</td><td className="num">{capTxt(k.cap, k.max, 1, 121)}</td><td className="num">{capTxt(k.cap, k.max, 2, 141)}</td></tr>)}</tbody>
+      </table></div>
+        : <div className="tbl" style={{ maxHeight: 420 }}><table>
+          <thead><tr><th>LOAD_UNIT</th><th>Tipo</th><th className="num">Uso del tote</th><th className="num">Compart.</th><th className="num">Unidades</th><th>SKU (unidades / capacidad)</th></tr></thead>
+          <tbody>{totes.map((t) => <React.Fragment key={t.lu}>
+            <tr style={{ cursor: 'pointer' }} onClick={() => setAbierto(abierto === t.lu ? null : t.lu)} title="Clic para ver sus compartimentos">
+              <td className="mono">{abierto === t.lu ? '▾' : '▸'} {t.lu}</td><td>{t.nom} <span className="muted">{t.tipo}</span></td><td className="num"><b style={{ color: 'var(--red)' }}>{pct1(t.uso)}</b></td>
+              <td className="num">{fmt(t.slots)}</td><td className="num">{fmt(t.qty)}</td>
+              <td>{t.comps.map((c) => <span key={c.slot} className="mono" style={{ marginRight: 10 }}>{c.sku} ({fmt(c.qty)}/{c.cap ? fmt(c.cap) : '—'})</span>)}</td></tr>
+            {abierto === t.lu && t.comps.map((c) => <tr key={c.slot} style={{ background: 'var(--band, transparent)' }}>
+              <td className="muted">slot {c.slot}</td><td colSpan={2}>{c.nombre} <span className="muted">· {c.depto}</span></td>
+              <td className="num">{fmt(c.qty)} u.</td><td className="num">cap. {c.cap ? fmt(c.cap) : '—'}</td>
+              <td>{c.uso !== null ? <>uso <b style={{ color: c.uso > 1 ? 'var(--red)' : undefined }}>{pct1(c.uso)}</b></> : 'sin capacidad'}{c.exceso ? ` · ${fmt(c.exceso)} u. sobre la capacidad` : ''}{c.falm ? ` · almacenado ${fFecha(c.falm)}` : ''}</td></tr>)}
+          </React.Fragment>)}</tbody>
+        </table></div>}
+      <p className="note">{ver === 'sku' ? 'Ordenados por unidades sobre la capacidad. En Full / Half / Quarter: capacidad registrada → máximo que guarda hoy un compartimento de ese tipo (en rojo, si la pasa).' : 'Ordenados por uso del tote (los más sobrecargados primero). Clic en un tote para ver cada compartimento.'} En pantalla se muestran los primeros 300; el Excel trae todos (hojas «Totes sobre 100%» y «SKU sobre capacidad»).</p>
+    </>
+  );
+}
+
 /** Resumen gerencial: cómo están hoy los totes y cómo quedarían aplicando cada criterio del recall. */
 function Gerencial({ r }) {
   const l = r.esc.lista, osr = r.esc.osr, hoy = l[0], rc = l.find((e) => e.k === 'recall');
@@ -236,6 +288,7 @@ export default function RecallTotes() {
       {r.comp && <Comparacion c={r.comp} />}
 
       <Ocupacion r={r} />
+      <SobreCapacidad r={r} excel={excel} />
 
       <h3 style={{ margin: '18px 0 6px' }}>Recall para optimizar los totes</h3>
       <p className="note" style={{ marginTop: 0 }}>Por SKU se calcula el empaque que usa menos tote para sus unidades: compartimentos Full, Half y Quarter con la capacidad del SKU en cada tipo, llenados hasta el {fmt(o.llenado * 100)}%, sin dejar el SKU en menos de {o.minTotes} {o.minTotes === 1 ? 'tote' : 'totes distintos'} (o los que tiene hoy si son menos): si la máquina falla en un tote, el SKU se puede pickear desde otro. Las unidades se reparten entre esos totes según su capacidad. Si libera al menos {fmt(o.minAhorro, 2)} tote, sus totes se llaman a la puerta (recall) para consolidar o cambiar de tipo. Totes que libera = totes equivalentes (Half = ½, Quarter = ¼): los Half y Quarter de distintos SKU comparten tote.</p>

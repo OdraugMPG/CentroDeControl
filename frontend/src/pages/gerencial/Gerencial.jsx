@@ -12,6 +12,8 @@ import MapaChile, { regionesDe } from '../../components/MapaChile.jsx';
 import { filtrar } from '../../lib/ops.jsx';
 
 const div = (a, b) => (b > 0 ? a / b : null);
+// dos decimales: OTIF y Fill rate se mueven en décimas cerca del 100%
+const pct2 = (v) => (v === null || v === undefined ? '—' : `${(Math.round(v * 10000) / 100).toLocaleString('es-CL', { minimumFractionDigits: 2 })}%`);
 const pct1 = (v) => (v === null || v === undefined ? '—' : `${(Math.round(v * 1000) / 10).toLocaleString('es-CL', { minimumFractionDigits: 1 })}%`);
 const $M = (v) => (v === null || v === undefined ? '—' : v >= 1e9 ? `$${(v / 1e9).toLocaleString('es-CL', { maximumFractionDigits: 1 })} mil M` : v >= 1e6 ? `$${(v / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 })} M` : `$${N(v)}`);
 const sumar = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return ymd(d); };
@@ -108,7 +110,7 @@ export default function Gerencial() {
 // ---------- vista ejecutiva: franja de 6 indicadores con medidor circular y 4 bloques (pestañas; en pantalla completa rotan cada 30 s) ----------
 const COL_CD = { OSR: '--teal', CD1: '--blue', CD2: '--violet', RCI: '--yellow', 'SHELVING 3': '--green', VE: '--red' };
 const colCd = (cd) => COL_CD[cd] || '--slate';
-const BLOQUES = [['ventas', 'Ventas'], ['osr', 'OSR'], ['alm', 'Almacenamiento'], ['inv', 'Inventario']];
+const BLOQUES = [['ventas', 'Ventas'], ['osr', 'OSR'], ['alm', 'Almacenamiento'], ['inv', 'Inventario'], ['serv', 'Servicio']];
 const ROTA_MS = 30000, PAUSA_MS = 60000;
 
 /** Medidor circular (anillo) con el valor en %, la marca de la meta y el color del estado */
@@ -121,7 +123,8 @@ function Anillo({ v, meta, estado, tam = 86 }) {
       <circle cx="40" cy="40" r={r} fill="none" stroke="var(--empty, var(--line))" strokeWidth="8" />
       <circle cx="40" cy="40" r={r} fill="none" stroke={`var(${col})`} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${x * c} ${c}`} transform="rotate(-90 40 40)" />
       {ang !== null && <line x1={40 + 27 * Math.cos(ang)} y1={40 + 27 * Math.sin(ang)} x2={40 + 41 * Math.cos(ang)} y2={40 + 41 * Math.sin(ang)} stroke="var(--ink)" strokeWidth="2.5" />}
-      <text x="40" y="45" textAnchor="middle" style={{ font: '700 15px var(--display)', fill: 'var(--ink)' }}>{v === null || v === undefined ? '—' : `${Math.round(v * 1000) / 10}%`.replace('.', ',')}</text>
+      {/* un valor bajo 100% nunca se muestra como 100% (99,97% → 99,9%) */}
+      <text x="40" y="45" textAnchor="middle" style={{ font: '700 15px var(--display)', fill: 'var(--ink)' }}>{v === null || v === undefined ? '—' : `${v < 1 && Math.round(v * 1000) >= 1000 ? Math.floor(v * 1000) / 10 : Math.round(v * 1000) / 10}%`.replace('.', ',')}</text>
     </svg>
   );
 }
@@ -606,7 +609,74 @@ function Tablero({ r, full }) {
     </>);
   };
 
-  const CONTENIDO = { ventas, osr, alm, inv };
+  // ---------- bloque Servicio: OTIF por reclamos y Fill rate ----------
+  const servicio = () => {
+    const S = r.serv || {}, OT = S.otif || {}, FR = S.fill || {};
+    if (S.error) return sinDatos(`Servicio: ${S.error}`);
+    const ejePct = (min) => ({ ticks: { callback: (v) => pct2(v) }, min, max: 1 });
+    const tip2 = { plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${pct2(c.parsed.y)}` } } } };
+    // OTIF por semana de despacho; las semanas en maduración van punteadas (sus reclamos aún no llegan)
+    const SEM = OT.porSemana || [];
+    const inmadura = (ctx) => (SEM[ctx.p1DataIndex] && !SEM[ctx.p1DataIndex].madura ? [5, 4] : undefined);
+    const lnS = (label, k, color, extra = {}) => linea(label, SEM.map((x) => x[k]), color, { segment: { borderDash: inmadura }, pointStyle: SEM.map((x) => (x.madura ? 'circle' : 'rectRot')), ...extra });
+    const minOt = Math.min(M.otif ?? 1, ...SEM.flatMap((x) => [x.otif, x.onTime, x.inFull]).filter((v) => v !== null && v !== undefined));
+    const otSem = { labels: SEM.map((x) => `sem. ${dm(x.semana)}`), datasets: [
+      lnS('OTIF', 'otif', '--blue', { borderWidth: 3, pointRadius: 4 }), lnS('On time', 'onTime', '--teal'), lnS('In full', 'inFull', '--violet'),
+      linea(`Meta ${pct1(M.otif)}`, SEM.map(() => M.otif), '--muted', { borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 })] };
+    const FD = FR.porDia || [];
+    const minFr = Math.min(M.fillRate ?? 1, ...FD.flatMap((x) => [x.frLineas, x.frUnidades, x.frPedidos]).filter((v) => v !== null && v !== undefined));
+    const frDia = { labels: FD.map((x) => dm(x.fecha)), datasets: [
+      linea('Por líneas', FD.map((x) => x.frLineas), '--blue', { borderWidth: 3, pointRadius: 3 }),
+      ...(FR.conQty ? [linea('Por unidades', FD.map((x) => x.frUnidades), '--teal')] : []),
+      linea('Por pedidos', FD.map((x) => x.frPedidos), '--violet'),
+      linea(`Meta ${pct1(M.fillRate)}`, FD.map(() => M.fillRate), '--muted', { borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 })] };
+    const piso = (m) => Math.max(0, Math.floor((m - 0.002) * 200) / 200);
+    const sinFill = !FR.dias;
+    return (<>
+      <div className="ger-kpis">
+        <KpiEj titulo="OTIF por reclamos" anillo={OT.otif} meta={M.otif} estado={estadoDe(OT.otif, M.otif, M.otif - 0.005)}
+          sub={OT.pedidos ? <>{pct2(OT.otif)} · {N(OT.pedidos - OT.fallas)} de {N(OT.pedidos)} pedidos sin reclamo<br />meta {pct2(M.otif)} · {N(OT.diasMaduros)} días maduros</> : 'Sin despachos maduros en el período'}
+          delta={<Delta v={OT.otif} ant={OT.ant?.otif} tasa />} />
+        <KpiEj titulo="On time (reclamos)" anillo={OT.onTime} meta={M.otif} estado={estadoDe(OT.onTime, M.otif, M.otif - 0.005)}
+          sub={OT.pedidos ? <>{pct2(OT.onTime)} · {N(OT.atraso)} con reclamo de atraso<br />{N(OT.atrasoCd)} salieron del CD el día comprometido o después</> : '—'}
+          delta={<Delta v={OT.onTime} ant={OT.ant?.onTime} tasa />} />
+        <KpiEj titulo="In full (reclamos)" anillo={OT.inFull} meta={M.otif} estado={estadoDe(OT.inFull, M.otif, M.otif - 0.005)}
+          sub={OT.pedidos ? <>{pct2(OT.inFull)} · {N(OT.incompleto)} incompletos, equivocados o dañados</> : '—'}
+          delta={<Delta v={OT.inFull} ant={OT.ant?.inFull} tasa />} />
+        <KpiEj titulo="Fill rate (líneas)" anillo={sinFill ? null : FR.frLineas} meta={M.fillRate} estado={sinFill ? null : estadoDe(FR.frLineas, M.fillRate, M.fillRate - 0.02)}
+          sub={sinFill ? 'Vuelve a cargar Picking por CD para calcularlo' : <>{pct2(FR.frLineas)} · {N(FR.lineasAnul)} de {N(FR.lineas)} líneas canceladas<br />meta {pct1(M.fillRate)} · {N(FR.dias)} días de salida</>}
+          delta={sinFill ? null : <Delta v={FR.frLineas} ant={FR.ant?.frLineas} tasa />} to="/gestion/participacion" />
+        <KpiEj titulo="Fill rate (unidades)" anillo={sinFill || !FR.conQty ? null : FR.frUnidades} meta={M.fillRate} estado={sinFill || !FR.conQty ? null : estadoDe(FR.frUnidades, M.fillRate, M.fillRate - 0.02)}
+          sub={sinFill ? '—' : !FR.conQty ? 'El archivo de Picking por CD no trae la columna QTY (lo pedido)' : <>{pct2(FR.frUnidades)} · {N(FR.uPick)} de {N(FR.uPedida)} u. pedidas<br />{N(FR.uAnul)} u. canceladas</>}
+          delta={sinFill || !FR.conQty ? null : <Delta v={FR.frUnidades} ant={FR.ant?.frUnidades} tasa />} />
+        <KpiEj titulo="Fill rate (pedidos completos)" anillo={sinFill ? null : FR.frPedidos} meta={M.fillRate} estado={sinFill ? null : estadoDe(FR.frPedidos, M.fillRate, M.fillRate - 0.02)}
+          sub={sinFill ? '—' : <>{pct2(FR.frPedidos)} · {N(FR.pedidosIncompletos)} de {N(FR.pedidos)} pedidos con alguna línea cancelada</>}
+          delta={sinFill ? null : <Delta v={FR.frPedidos} ant={FR.ant?.frPedidos} tasa />} />
+      </div>
+      <div className="grid" style={{ marginTop: 12 }}>
+        <Card className="s7" title="OTIF por reclamos por semana de despacho" actions={verDetalle('/auditoria')}>
+          {SEM.length ? <Grafico alto={240} label="OTIF, On time e In full por semana de despacho; punteado = semanas en maduración" datos={otSem} opciones={{ scales: { y: ejePct(piso(minOt)) }, ...tip2 }} />
+            : sinDatos('Sin despachos de Active en el período.')}
+          <p className="muted ger-nota" style={{ margin: '6px 0 0' }}>Pedidos despachados (LOAD en Active) sin reclamo de atraso (On time) ni de despacho incompleto, equivocado o dañado (In full). Mide lo que el cliente reclamó, no todos los incumplimientos.
+            {OT.ultimaCarga ? ` Última carga de reclamos: ${dmy(OT.ultimaCarga)}; lo despachado después del ${dmy(OT.corte)} está en maduración (punteado: sus reclamos aún llegan, ${N(OT.pedidosMaduracion)} pedidos) y no entra en los indicadores.` : ''}</p>
+        </Card>
+        <Card className="s5" title="Reclamos de despacho del período">
+          {(OT.porSubtipo || []).length ? <div className="tscroll"><table>
+            <thead><tr><th>Tipo de reclamo</th><th className="num">Pedidos</th><th>Cuenta en</th><th className="num">Salió tarde del CD</th></tr></thead>
+            <tbody>{OT.porSubtipo.map((x) => <tr key={x.subtipo}><td>{x.subtipo}</td><td className="num">{N(x.pedidos)}</td><td>{x.cuenta}</td><td className="num">{x.cuenta === 'On time' ? N(x.cd) : '—'}</td></tr>)}</tbody>
+          </table></div> : sinDatos('Sin reclamos de despacho de pedidos despachados en el período.')}
+          <p className="muted ger-nota" style={{ margin: '6px 0 0' }}>Incluye los días en maduración. «Salió tarde del CD»: el cartón reclamado se cargó el día comprometido o después; el resto de los atrasos se produjo en el transporte. Desconocimiento de entrega no entra en el OTIF.</p>
+        </Card>
+        <Card className="s12" title="Fill rate por día de salida" actions={verDetalle('/gestion/participacion')}>
+          {FD.length ? <Grafico alto={220} label="Fill rate por líneas, unidades y pedidos por día de salida" datos={frDia} opciones={{ scales: { y: ejePct(piso(minFr)) }, ...tip2 }} />
+            : sinDatos('Sin Fill rate en el período: vuelve a cargar los archivos de Picking por CD (Datos → Cargas). Desde ahora cada carga guarda también las líneas canceladas.')}
+          <p className="muted ger-nota" style={{ margin: '6px 0 0' }}>Del Picking por CD: líneas cerradas (pickeadas o canceladas) de cada día de salida; las que aún no se pickean no entran. Por líneas = líneas no canceladas ÷ líneas cerradas; por unidades = QTY_PICKING ÷ QTY; por pedidos = pedidos sin ninguna línea cancelada ÷ pedidos.</p>
+        </Card>
+      </div>
+    </>);
+  };
+
+  const CONTENIDO = { ventas, osr, alm, inv, serv: servicio };
   return (
     <>
       {franja}

@@ -27,6 +27,11 @@ export async function importarOlas(buffer, archivo, { usuario = null } = {}) {
   if (!tablas.length) throw Object.assign(new Error('No encontré las columnas FECHA_SALIDA, TIPO_PICKING y QTY en el archivo.'), { status: 400 });
   const filas = tablas[0].filas.map(normalizarFila).filter(f => f.qty);
   if (!filas.length) throw Object.assign(new Error('El archivo no tiene líneas con QTY.'), { status: 400 });
+  return guardarOlas(filas, archivo, { usuario });
+}
+
+/** Reemplaza la carga del Simulador de olas con las líneas ya normalizadas (desde el Excel o desde SQL Server). */
+export async function guardarOlas(filas, archivo, { usuario = null } = {}) {
   const tiempos = filas.filter(f => f.fecha_mod).map(f => f.fecha_mod.getTime());
   const corte = tiempos.length ? tiempos.reduce((a, b) => Math.max(a, b)) : Date.now();
   const unidades = filas.reduce((s, f) => s + f.qty, 0);

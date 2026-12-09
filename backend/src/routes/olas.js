@@ -1,7 +1,8 @@
 // Simulador de olas: tabla dinámica sobre la última extracción cargada (filtros, filas, columnas y valor).
 import { Router } from 'express';
 import { q } from '../db.js';
-import { ah, bad } from './util.js';
+import { ah, bad, usuarioDe } from './util.js';
+import { estadoOlasSql, configurarOlasSql, actualizarOlasSql } from '../import/olasSql.js';
 import { consumoVsStock } from '../services/olasConsumo.js';
 
 const r = Router();
@@ -118,5 +119,10 @@ r.post('/consumo', ah(async (req, res) => {
   const b = req.body || {};
   res.json({ carga, ...(await consumoVsStock(donde(carga.id, b.filtros, b.salida), { minOsr: Math.max(0, Number(b.minOsr) || 0), incluirY: !!b.incluirY })) });
 }));
+
+// carga desde SQL Server (vista VIEW_WAVE_SIMULATION): estado, encender/apagar con su intervalo y leer ahora
+r.get('/sql', ah(async (req, res) => { res.json(await estadoOlasSql()); }));
+r.post('/sql', ah(async (req, res) => { res.json(await configurarOlasSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/sql/actualizar', ah(async (req, res) => { res.json(await actualizarOlasSql(usuarioDe(req))); }));
 
 export default r;

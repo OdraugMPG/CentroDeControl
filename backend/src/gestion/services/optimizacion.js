@@ -223,15 +223,18 @@ export async function simularOsr(params = {}) {
   const atendDesp = tot.atendA + sel.filter((x) => x.abc === 'A').reduce((s, x) => s + (Math.min(x.ventaDia, (x.osr + x.unidades) / D) - Math.min(x.ventaDia, x.osr / D)), 0);
   const delta = atendDesp - tot.atendA;
   const hh = delta / Math.max(1, p.pickUnHH);
+  // búsqueda por SKU o descripción: filtra solo el detalle (los indicadores y el ingreso a generar no cambian)
+  const b = String(params.buscar || '').trim().toUpperCase();
+  const vis = b ? sel.filter((x) => String(x.sku).toUpperCase().includes(b) || String(x.desc || '').toUpperCase().includes(b)) : sel;
   return {
-    carga, osr, cdPri, dias: D, clases: cls, hayCol, aptos: tot.aptos, aptosEnOsr: tot.aptosEnOsr, existeOsr: tot.osr > 0,
+    carga, osr, cdPri, dias: D, clases: cls, hayCol, aptos: tot.aptos, aptosEnOsr: tot.aptosEnOsr, existeOsr: tot.osr > 0, buscar: b, encontrados: vis.length,
     candidatos: sug.length, skus: sel.length, unidades: uni, ubicaciones: sel.reduce((s, x) => s + x.tomar.length, 0),
     pctA: { antes: tot.osr ? tot.osrA / tot.osr : 0, despues: tot.osr + uni ? (tot.osrA + uniA) / (tot.osr + uni) : 0 },
     atendidaA: { antes: tot.atendA, despues: atendDesp, ventaA: tot.ventaA },
     // unidades por día que dejan de pickearse a mano → horas-hombre y operarios por día (estimación)
     ahorro: { unidadesDia: delta, hhDia: hh, operarios: hh / Math.max(1, p.horasTurno), pickUnHH: p.pickUnHH },
     porCd: Object.entries(sel.flatMap((x) => x.tomar).reduce((a, t) => ({ ...a, [t.cd]: (a[t.cd] || 0) + t.qty }), {})).map(([cd, unidades]) => ({ cd, unidades })).sort((a, b) => b.unidades - a.unidades),
-    detalle: sel.slice(0, 500).map(({ tomar, ...x }) => ({ ...x, nUb: tomar.length, desde: tomar.map((t) => ({ cd: t.cd, ubic: t.ubic, qty: t.qty })) })),
+    detalle: vis.slice(0, 500).map(({ tomar, ...x }) => ({ ...x, nUb: tomar.length, desde: tomar.map((t) => ({ cd: t.cd, ubic: t.ubic, qty: t.qty })) })),
     // REVISION primero, después N y otros valores
     noAptos: Object.values(noAptos).sort((a, b) => (b.estado === 'REVISION') - (a.estado === 'REVISION') || cmp(a.estado, b.estado)),
   };

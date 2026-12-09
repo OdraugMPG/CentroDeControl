@@ -1,15 +1,16 @@
 // Recorrido de picking en el Layout (Sloting): el mismo trabajo de un picker (los SKU que pickeó en Active, vuelta por vuelta)
 // hecho con el almacenamiento actual y con el almacenamiento mejorado que simula el Layout.
-// - Picks comparables: los de SKU que siguen en el CD con el layout mejorado. Los SKU que la simulación saca del CD se
+// - Picks comparables: los de SKU que siguen en el CD con el layout mejorado (y siempre los de pasillos de seguridad, que no se
+//   mueven). Los SKU que la simulación saca del CD se
 //   pickearían en otro CD: se informan aparte y no entran en la comparación (los dos escenarios hacen el mismo trabajo).
 // - Actual: cada pick en su ubicación real y en el orden real de Active.
 // - Mejorado: cada SKU en la ubicación que le da la simulación del Layout, recorriendo los picks de la vuelta en serpentina.
 //   Además se informa el actual ordenado (mismas ubicaciones de hoy, en serpentina) para separar cuánto aporta ordenar el
 //   picking y cuánto el almacenamiento.
-// - Distancia: la del Recorrido de picking (bahías; para cambiar de pasillo, por la cabecera más corta).
-// - Tiempo, igual para los dos escenarios: a segundos por pick + b segundos por bahía caminada. b es un parámetro (por
-//   defecto 1 s por bahía, hasta tener las medidas físicas) y a se calibra para que el escenario actual reproduzca el tiempo
-//   activo real de todas las vueltas del CD en ese día y turno.
+// - Distancia: la del Recorrido de picking (metros con las medidas de cada CD; para cambiar de pasillo, por la cabecera más corta).
+// - Tiempo, igual para los dos escenarios: a segundos por pick + b segundos por metro caminado. b es un parámetro (por
+//   defecto 1 s por metro, caminando con el carro) y a se calibra para que el escenario actual reproduzca el tiempo activo
+//   real de todas las vueltas del CD en ese día y turno.
 import { up } from '../engine/util.js';
 import { ubicacionesSimuladas } from './layout.js';
 import { parametros, picksPorUsuario, medir, ordenar, tramo } from './recorridoPicking.js';
@@ -20,9 +21,10 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const num = (v, d) => (v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
 
 export async function recorridoLayout(o = {}) {
-  const P = parametros({ cd: up(o.cdDestino || 'SHELVING 3'), fecha: o.fecha, turno: o.turno, corte: o.corte, sep: o.sep, zona: o.zona });
-  const segBahia = Math.min(30, Math.max(0, num(o.segBahia, 1)));
-  const [sim, { desde, hasta, geo, vueltasDe }] = await Promise.all([ubicacionesSimuladas(o), picksPorUsuario(P)]);
+  const P = parametros({ ...o, cd: up(o.cdDestino || 'SHELVING 3') });
+  const segBahia = Math.min(30, Math.max(0, num(o.segMetro, 1)));   // segundos por metro caminado
+  const [sim, { desde, hasta, geo, vueltasDe, xDe }] = await Promise.all([ubicacionesSimuladas(o), picksPorUsuario(P)]);
+  const posX = (u) => { const q = pos(u); return q ? { ...q, x: xDe(q.z, q.p, q.b, q.n) } : null; };
   const L = (z) => geo[z]?.L || 1;
   const largo = (seq) => medir(seq, geo, P.sep, P.zona).d;
   const enOrden = (seq) => ordenar(seq, geo, P.sep).map((k) => seq[k]);
@@ -34,9 +36,10 @@ export async function recorridoLayout(o = {}) {
       const todo = l.map((x) => ({ ...x, u: x.u.replace(/-/g, '') }));
       // para calibrar: la vuelta completa, como ocurrió
       if (todo.length > 1) { spanTot += todo[todo.length - 1].t - todo[0].t; interTot += todo.length - 1; dTot += largo(todo); }
-      const act = todo.filter((x) => sim.skuSim.has(x.sku) && pos(sim.skuSim.get(x.sku)));
+      // un pick en un pasillo de seguridad se queda en esa misma ubicación (acceso restringido: el layout no la mueve)
+      const act = todo.filter((x) => x.seg || (sim.skuSim.has(x.sku) && pos(sim.skuSim.get(x.sku))));
       // mejorado en el orden real (efecto de reubicar solo) y ordenado en serpentina (reubicar y ordenar)
-      const mejR = act.map((x) => ({ ...x, ua: x.u, u: sim.skuSim.get(x.sku), ...pos(sim.skuSim.get(x.sku)) }));
+      const mejR = act.map((x) => (x.seg ? { ...x, ua: x.u } : { ...x, ua: x.u, u: sim.skuSim.get(x.sku), ...posX(sim.skuSim.get(x.sku)) }));
       const mej = enOrden(mejR);
       todas.push({ usuario, todo, act, mej, mejR, n: act.length, fuera: todo.length - act.length,
         dReal: largo(act), dOrden: largo(enOrden(act)), dMejorReal: largo(mejR), dMejor: largo(mej), reubic: mej.filter((x) => x.u !== x.ua).length });
@@ -57,7 +60,7 @@ export async function recorridoLayout(o = {}) {
   const usuario = vueltasDe.has(o.usuario) ? o.usuario : pickers[0]?.usuario;
   const mias = todas.filter((v) => v.usuario === usuario);
   const out = { dest: sim.dest, base: sim.carga?.fecha || null, fecha: P.fecha, turno: P.turno, desde, hasta, sep: P.sep, zona: P.zona, corte: P.corte,
-    segPick: r1(segPick), segBahia, total, pickers, usuario };
+    segPick: r1(segPick), segMetro: segBahia, med: P.med, total, pickers, usuario };
   if (!mias.length) return out;
 
   // vuelta elegida (por defecto, la de más picks comparables)

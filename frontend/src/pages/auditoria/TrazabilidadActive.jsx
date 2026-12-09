@@ -77,6 +77,59 @@ function CargaActive({ alCargar }) {
   );
 }
 
+/** Trazabilidad de cualquier cartón (u orden) de Active, tenga o no un reclamo asociado. */
+function BuscarCarton() {
+  const [txt, setTxt] = useState('');
+  const [r, setR] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState(null);
+  const buscar = async (v = txt) => {
+    if (!v.trim()) return;
+    setTxt(v); setCargando(true); setError(null);
+    try { setR(await api.get(`/auditoria/actividad/carton?q=${encodeURIComponent(v)}`)); } catch (e) { setError(e.message); } finally { setCargando(false); }
+  };
+  const fila = (k, v) => <div style={{ display: 'grid', gridTemplateColumns: '150px 1fr', gap: 8, fontSize: 13.5, padding: '2px 0' }}><span className="muted">{k}</span><span>{v || '—'}</span></div>;
+  return (
+    <Card title="Buscar un cartón u orden en Active" hint="La trazabilidad de cualquier cartón, tenga o no un reclamo: escribe uno o varios cartones (o una orden de Active, para ver todos sus cartones) separados por espacio o coma.">
+      <form className="row" style={{ gap: 8, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); buscar(); }}>
+        <input type="search" value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="Ej.: DDA10817155 o 199401439" style={{ width: 320 }} aria-label="Cartón u orden de Active" />
+        <button type="submit" className="btn" disabled={cargando || !txt.trim()}>{cargando ? 'Buscando…' : 'Buscar'}</button>
+        {r && <button type="button" className="ghost" onClick={() => { setR(null); setTxt(''); }}>Limpiar</button>}
+      </form>
+      {error && <p className="msg err" role="alert">{error}</p>}
+      {r && <>
+        {r.noEncontrados?.length > 0 && <p className="hint" style={{ marginTop: 8 }}>Sin movimientos en los archivos de Active cargados: {r.noEncontrados.join(', ')}.</p>}
+        {r.cartones.map((c) => (
+          <div key={c.carton} style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 10 }}>
+            <h4 style={{ margin: '0 0 6px' }}>Cartón <span className="mono">{c.carton}</span>{c.cancelado && <span className="bad" style={{ marginLeft: 8 }}>Cancelado</span>}</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '0 24px' }}>
+              <div>
+                {fila('Orden', c.orden)}
+                {fila('SKU empacados', c.skusEmpacados)}
+                {fila('Pick', c.pick || (c.otros.length ? 'en otro contenedor de la orden (tote de picking)' : null))}
+                {fila('Pack', c.pack)}
+                {fila('LOAD', c.load)}
+              </div>
+              <div>
+                {fila('Turno Pick → LOAD', c.turnoPick ? `${c.turnoPick} → ${c.turnoLoad || '—'}${c.mismoDiaTurno === true ? ' (mismo día y turno)' : c.mismoDiaTurno === false ? ' (pasó a otro turno)' : ''}` : null)}
+                {fila('Personas Pack → LOAD', c.usuariosEntre != null ? `${c.usuariosEntre} · ${c.listaUsuarios || '—'}` : null)}
+                {fila('Cancelación', c.cancelado ? c.detalleCancel : 'No')}
+                {fila('Alertas', c.alertas ? <span className="warn">{c.alertas}</span> : 'Sin alertas')}
+                {fila('Otros contenedores de la orden', c.otros.length ? <span>{c.otros.map((o) => <button key={o} type="button" className="link mono" style={{ padding: '0 6px 0 0' }} onClick={() => buscar(o)} title="Ver su trazabilidad">{o}</button>)}</span> : null)}
+              </div>
+            </div>
+            <div className="tscroll" style={{ marginTop: 8, maxHeight: 340 }}><table>
+              <thead><tr><th>Fecha y hora</th><th>Transacción</th><th>Tipo</th><th>Usuario</th><th>SKU</th><th className="num">Cant.</th><th>Desde</th><th>Hacia</th><th>Pallet</th><th>Excepción</th></tr></thead>
+              <tbody>{c.movimientos.map((m, i) => <tr key={i}><td className="mono" style={{ whiteSpace: 'nowrap' }}>{m.f}</td><td>{m.trx || '—'}</td><td className="muted">{m.tipo_trx || '—'}</td><td className="mono">{m.usuario || '—'}</td>
+                <td className="mono">{m.sku || '—'}</td><td className="num">{m.cantidad ?? '—'}</td><td className="mono">{m.ubic_ant || '—'}</td><td className="mono">{m.ubic_obj || '—'}</td><td className="mono">{m.pale || '—'}</td><td>{m.excepcion || '—'}</td></tr>)}</tbody>
+            </table></div>
+          </div>
+        ))}
+      </>}
+    </Card>
+  );
+}
+
 export default function TrazabilidadActive({ q }) {
   const [fil, setFil] = useState('');
   const est = useCarga(() => api.get('/auditoria/actividad'), []);
@@ -85,6 +138,7 @@ export default function TrazabilidadActive({ q }) {
   const e = est.data, r = d.data;
   return (
     <>
+      <BuscarCarton />
       <CargaActive alCargar={recargar} />
       {e && <p className="hint" style={{ margin: '8px 0' }}>
         {e.archivos ? <>Cargado de Active: {N(e.archivos)} archivo(s), {N(e.movimientos)} movimientos, del {fechaHora(new Date(e.desde.replace(' ', 'T')).getTime())} al {fechaHora(new Date(e.hasta.replace(' ', 'T')).getTime())}.</> : 'Aún no se ha cargado ningún archivo de Active.'}

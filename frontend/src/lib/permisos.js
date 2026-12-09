@@ -9,7 +9,7 @@ export const MODULOS = [
   ['ctl', 'Operación', [
     ['/', 'Resumen', 'op.resumen'], ['/almacenamiento', 'Por almacenar', 'op.almacenamiento'], ['/recepcion', 'Almacenado', 'op.recepcion'],
     ['/pedidos', 'Flujo de pedidos', 'op.pedidos'], ['/control', 'Control por hora', 'op.control'], ['/cierre', 'Cierre de turno', 'op.cierre'],
-    ['/mapa', 'Pedidos por región', 'op.mapa'], ['/olas', 'Simulador de olas', 'op.olas'], ['/agendamiento', 'Agendamiento', 'op.agendamiento']]],
+    ['/mapa', 'Pedidos por región', 'op.mapa'], ['/olas', 'Simulador de olas', 'op.olas'], ['/empaque', 'Simulador de empaque', 'op.empaque'], ['/agendamiento', 'Agendamiento', 'op.agendamiento']]],
   ['gd', 'Gestión diaria', [
     ['/gestion', 'Asignación del día', 'gd.asignacion'], ['/gestion/tareas', 'Tareas', 'gd.tareas'], ['/gestion/conciliacion', 'Conciliación', 'gd.conciliacion'],
     ['/gestion/turno', 'Mi turno', 'gd.turno'], ['/gestion/cierre', 'Cierre por tareas', 'gd.cierre']]],

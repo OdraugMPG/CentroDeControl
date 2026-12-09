@@ -5,6 +5,7 @@
 // - Almacenado: unidades y LPN almacenados por día y CD; lo pendiente por almacenar de la última carga.
 // - Inventario: ERI / ERU de la toma de la operación y precisión de la programación de CE.
 // - Stock y movimientos internos: fotos diarias de la Base de stock (Gestión diaria).
+// - Servicio: Fill rate (Picking por CD) y OTIF por reclamos (reclamos de clientes cruzados con los despachos de Active).
 import { q } from '../db.js';
 import { q as qg } from '../gestion/db.js';
 import { cat } from '../lib/catalogos.js';
@@ -15,6 +16,7 @@ import { paramsInv, finales } from './inventarioCe.js';
 import { precisionProgramacion } from './inventarioComparacion.js';
 import { prepararPares } from './movimientosSku.js';
 import { ventasYOsr } from './gerencialVentas.js';
+import { servicio } from './gerencialServicio.js';
 import { slowEventoDashboard } from '../gestion/services/eventoSlowOsr.js';
 import { proyeccionOsrEvento } from '../gestion/services/proyeccionOsrEvento.js';
 
@@ -173,19 +175,22 @@ async function calcular({ desde, hasta }) {
   const n = dias(desde, hasta);
   const antHasta = addDias(desde, -1), antDesde = addDias(antHasta, -(n - 1));
   const { cds: CDS, eriSano, eriCritico, eruSano, eruCritico } = await paramsInv();
-  const [act, ant, pend, sm, vo, slowEv, proyEv] = await Promise.all([
+  const [act, ant, pend, sm, vo, slowEv, proyEv, serv] = await Promise.all([
     periodo(desde, hasta, c, R, CDS), periodo(antDesde, antHasta, c, R, CDS), porAlmacenar(c), stockYMovimientos(desde, hasta),
     ventasYOsr(desde, hasta, antDesde, antHasta).catch((e) => ({ ventas: { error: e.message }, osrBloque: { error: e.message } })),
     // slow moving del evento del calendario en el OSR (no depende del periodo elegido)
     slowEventoDashboard().catch((e) => ({ error: e.message })),
     // proyección de la participación del OSR al final del evento (con y sin reabastecer)
     // (sin el detalle por SKU de los que arriesgan quiebre: ese va en el reporte del evento)
-    proyeccionOsrEvento().then(({ riesgoSku, ...x }) => x).catch((e) => ({ error: e.message }))
+    proyeccionOsrEvento().then(({ riesgoSku, ...x }) => x).catch((e) => ({ error: e.message })),
+    // nivel de servicio: Fill rate y OTIF por reclamos
+    servicio(desde, hasta, antDesde, antHasta).catch((e) => ({ error: e.message }))
   ]);
   const P = c.p;
   return {
-    hoy, ...act, ant: resumenAnt(ant), pend, ...sm, ventas: vo.ventas, osrB: vo.osrBloque, slowEv, proyEv,
+    hoy, ...act, ant: resumenAnt(ant), pend, ...sm, ventas: vo.ventas, osrB: vo.osrBloque, slowEv, proyEv, serv,
     metas: { cumplimiento: P.metaCumplimiento ?? 0.95, umbral: P.umbralDesvio ?? 0.85, eri: eriSano, eriCritico, eru: eruSano, eruCritico,
-      programacion: P.metaProgramacionCe ?? 0.9, recepcionHora: P.metaRecepcionHora ?? null, minUbicar: P.minUbicar ?? 90 }
+      programacion: P.metaProgramacionCe ?? 0.9, recepcionHora: P.metaRecepcionHora ?? null, minUbicar: P.minUbicar ?? 90,
+      otif: P.metaOtif ?? 0.995, fillRate: P.metaFillRate ?? 0.98 }
   };
 }

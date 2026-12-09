@@ -35,6 +35,65 @@ function pintarCubo(ctx, it, vacio) {
   }
   ctx.globalAlpha = 1;
 }
+// ---- vista realista: estructura del rack (pilares azules, vigas naranjas) y cajas de cartón con la etiqueta de la clase ----
+const AZUL_RACK = '#2f5fb3', NARANJA_VIGA = '#e8862a', CARTON = '#c99a62', BARRA = '#6b7280';
+/** Caras visibles de una caja (x, y, z) → (x1, y1, z1) según el ángulo de la cámara, con su factor de luz. */
+function carasCaja(P, sp, sy, cy, x, y, z, x1, y1, z1) {
+  const c = [];
+  if (sp > 0) c.push([[P(x, y1, z), P(x1, y1, z), P(x1, y1, z1), P(x, y1, z1)], 1.14]);
+  if (sy > 0) c.push([[P(x1, y, z), P(x1, y1, z), P(x1, y1, z1), P(x1, y, z1)], 0.86]);
+  else c.push([[P(x, y, z), P(x, y1, z), P(x, y1, z1), P(x, y, z1)], 0.86]);
+  if (cy > 0) c.push([[P(x, y, z1), P(x1, y, z1), P(x1, y1, z1), P(x, y1, z1)], 0.72]);
+  else c.push([[P(x, y, z), P(x1, y, z), P(x1, y1, z), P(x, y1, z)], 0.72]);
+  return c;
+}
+/**
+ * Una ubicación en la vista realista. Rack: pilares en el inicio y el fin del tramo y vigas bajo la repisa, adelante y atrás;
+ * con stock, una caja de cartón con una etiqueta del color de la clase (o del modo elegido); vacía, solo la repisa.
+ * Zonas de colgado: una barra con prendas del color de la clase.
+ */
+function pintarRealista(ctx, it, R) {
+  const { P, sp, sy, cy, esc } = R, k = it.k;
+  const x = k.x, y = k.y, z = k.z, x1 = x + k.dx / 0.86, zf = z, zb = z + 0.86;
+  const lw = Math.max(0.7, Math.min(4, esc * 0.055));
+  const seg = (a, b, col, w) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); };
+  ctx.lineCap = 'butt';
+  if (k.colgado) {
+    const zm = z + 0.43;
+    seg(P(x, y, zm), P(x, y + 1, zm), AZUL_RACK, lw);
+    seg(P(x, y + 0.92, zm), P(x1, y + 0.92, zm), BARRA, lw * 0.9);
+    if (it.base) {
+      if (it.noUtil) ctx.globalAlpha = 0.55;
+      for (let i = 0; i < 3; i++) {
+        const xi = x + ((i + 0.5) * (x1 - x)) / 3, w = (x1 - x) / 7;
+        polyEn(ctx, [P(xi - w, y + 0.88, zm - 0.2), P(xi + w, y + 0.88, zm - 0.2), P(xi + w * 1.3, y + 0.22, zm), P(xi - w * 1.3, y + 0.22, zm)]);
+        ctx.fillStyle = tono(it.base, i % 2 ? 0.88 : 1.06); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    return;
+  }
+  // repisa (plano de la viga) y vigas adelante y atrás
+  // repisa: las no utilizables (estado del maestro) con un gris más marcado y sin caja
+  polyEn(ctx, [P(x, y, zf), P(x1, y, zf), P(x1, y, zb), P(x, y, zb)]);
+  ctx.fillStyle = it.noUtil ? 'rgba(150,158,168,.45)' : 'rgba(120,130,140,.12)'; ctx.fill();
+  for (const zz of [zb, zf]) seg(P(x, y, zz), P(x1, y, zz), NARANJA_VIGA, lw * 0.85);
+  // pilares en las cuatro esquinas del tramo (el siguiente tramo comparte los de su inicio)
+  for (const zz of [zb, zf]) for (const xx of [x, x1]) seg(P(xx, y, zz), P(xx, y + 1, zz), AZUL_RACK, lw);
+  if (!it.base || it.noUtil) return;
+  // caja de cartón sobre la repisa
+  const bx = x + 0.06, bx1 = x1 - 0.06, by = y + 0.03, by1 = y + 0.76, bz = z + 0.07, bz1 = zb - 0.07;
+  for (const [pts, f] of carasCaja(P, sp, sy, cy, bx, by, bz, bx1, by1, bz1)) {
+    polyEn(ctx, pts); ctx.fillStyle = tono(CARTON, f); ctx.fill();
+    ctx.strokeStyle = tono(CARTON, 0.62); ctx.lineWidth = 0.5; ctx.stroke();
+  }
+  // cinta sobre la tapa y etiqueta con el color de la clase en la cara que mira a la cámara
+  if (sp > 0) { const xm = (bx + bx1) / 2; seg(P(xm, by1, bz), P(xm, by1, bz1), '#e9cf9b', Math.max(0.6, lw * 0.6)); }
+  const zl = cy > 0 ? bz1 : bz, lx = bx + (bx1 - bx) * 0.18, lx1 = bx1 - (bx1 - bx) * 0.18;
+  polyEn(ctx, [P(lx, by + 0.16, zl), P(lx1, by + 0.16, zl), P(lx1, by + 0.52, zl), P(lx, by + 0.52, zl)]);
+  ctx.fillStyle = it.base; ctx.fill();
+  ctx.globalAlpha = 1;
+}
 const cajaDe = (caras) => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [pts] of caras) for (const [a, b] of pts) { if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b; }
@@ -103,6 +162,9 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
   const [piso, setPiso] = useState(() => (datos.length > 20000 ? [...new Set(datos.map((r) => r[1]))].sort()[0] || '' : ''));
   useEffect(() => { if (pisoRuta != null) setPiso(pisoRuta); }, [pisoRuta]);
   const [ocultar, setOcultar] = useState(false);
+  // vista realista (racks, cajas y piso con pasillos marcados) o de análisis (cubos de color); se recuerda en el navegador
+  const [realista, setRealistaE] = useState(() => { try { return localStorage.getItem('layout3d:realista') !== '0'; } catch { return true; } });
+  const setRealista = (x) => { setRealistaE(x); try { localStorage.setItem('layout3d:realista', x ? '1' : '0'); } catch { /* sin almacenamiento */ } };
   const [dosLados, setDosLados] = useState(true);
   const [verNoUtil, setVerNoUtil] = useState(true);
   // racks de 6 alturas: en CD2 cada bahía trae 6, 12, 18, 30, 36 o 42 niveles = columnas de 6 repisas a lo largo de la
@@ -201,6 +263,7 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
           const xi = (dosLados ? (lado ? b1 : b0) : b0).indexOf(r[3] ?? 0);
           k = { r, c, x: x0 + xi + pi / np, dx: 0.86 / np, y: niveles.indexOf(r[4] ?? 0), z };
         }
+        k.colgado = /COLGADO/i.test(String(r[1] || ''));   // zonas de prendas colgadas (CD1)
         ubicPos.set(r[0], { x: k.x + k.dx / 2, z: zMedio, zc: z + 0.43, y: k.y, pa: r[2], ps });
         if (!c && ocultar) continue;
         if (c?.noUtil && !verNoUtil) continue;
@@ -346,6 +409,13 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
         ctx.strokeStyle = v('--line', '#dde2e8'); ctx.lineWidth = 0.6;
         for (let x = Math.ceil(s.x0); x <= s.x1; x += 2) { const a = P(x, 0, s.z0), b = P(x, 0, s.z1); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
         for (let z = Math.ceil(s.z0); z <= s.z1; z += 2) { const a = P(s.x0, 0, z), b = P(s.x1, 0, z); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+        if (realista) { poly([P(s.x0, 0, s.z0), P(s.x1, 0, s.z0), P(s.x1, 0, s.z1), P(s.x0, 0, s.z1)]); ctx.strokeStyle = '#e0b100'; ctx.lineWidth = Math.max(1, proj.esc * 0.06); ctx.stroke(); }
+      }
+      // vista realista: línea amarilla de seguridad a lo largo de cada pasillo
+      if (realista) {
+        ctx.save(); ctx.setLineDash([Math.max(4, proj.esc * 0.5), Math.max(3, proj.esc * 0.35)]); ctx.strokeStyle = '#e0b100'; ctx.lineWidth = Math.max(1, proj.esc * 0.05);
+        for (const pi of geo.pasInfo.values()) { const a = P(pi.x0 + 0.4, 0.01, pi.z), b = P(pi.x1 - 0.2, 0.01, pi.z); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+        ctx.restore();
       }
       // línea de transporte: una cinta baja a lo largo de todos los pasillos
       if (geo.linea) {
@@ -383,7 +453,7 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
         if (cy > 0) caras.push([[P(x, y, z1), P(x1, y, z1), P(x1, y1, z1), P(x, y1, z1)], 0.72]);
         else caras.push([[P(x, y, z), P(x1, y, z), P(x1, y1, z), P(x, y1, z)], 0.72]);
         const it = { k, d, caras, base: k.c ? k.c.col : null, noUtil: !!k.c?.noUtil, bb: cajaDe(caras) };
-        pintarCubo(ctx, it, vacio);
+        if (realista) pintarRealista(ctx, it, { P, sp, sy, cy, esc: proj.esc }); else pintarCubo(ctx, it, vacio);
         lista.push(it);
       }
       dibujados.current = lista;
@@ -411,7 +481,7 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
       for (const c of geo.cintas) { const [a, b] = P(c.x0 - 0.6, 0.9, (c.z0 + c.z1) / 2); ctx.fillText('Línea → empaque', a, b); }
       setPintado((n) => n + 1);
     });
-  }, [geo, proj, w, H, rutaActiva]);
+  }, [geo, proj, w, H, rutaActiva, realista]);
 
   // capa animada: el recorrido, el operario y el pick actual. Lo que queda detrás de un rack se ve tenue («rayos X»): el
   // operario va por dentro del pasillo, no flotando encima, y se le puede seguir aunque un rack lo tape.
@@ -557,6 +627,9 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
           {datos.some((r) => r[13] === false) && <button className="chip" aria-pressed={verNoUtil} title="Ubicaciones del maestro con un ESTADO que no se usa en la simulación" onClick={() => setVerNoUtil(!verNoUtil)}>No utilizables</button>}
           <button className="chip" aria-pressed={ocultar} onClick={() => setOcultar(!ocultar)}>{ocultar ? 'Mostrar vacíos' : 'Ocultar vacíos'}</button>
           </>}
+          <button className="chip" aria-pressed={realista} title="Racks con pilares y vigas, cajas con la etiqueta del color y pasillos marcados; apagado: cubos de color (vista de análisis)" onClick={() => setRealista(!realista)}>Vista realista</button>
+          {!compacta && <>
+          </>}
         </div>
       </div>
       <div ref={caja} style={{ position: 'relative', border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden' }}>
@@ -595,6 +668,7 @@ export default function Vista3D({ datos, clases, lineaPiso, lineaPasillo = null,
         {verNoUtil && datos.some((r) => r[13] === false) && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 14, height: 14, borderRadius: 3, background: '#aeb6c0', opacity: 0.7, display: 'inline-block' }} />No utilizable (estado)</span>}
         {geo.segs.length > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 14, height: 14, borderRadius: 3, background: 'rgba(240,160,60,.35)', border: '1px solid #d9822b', display: 'inline-block' }} />Pasillos de seguridad ({[...new Set(geo.segs.map((x) => x.txt))].join(', ')})</span>}
         {(geo.linea || geo.cintas.length > 0) && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 14, height: 6, borderRadius: 2, background: '#3d6fb6', display: 'inline-block' }} />{geo.cintas.length ? `Línea transportadora a empaque (pasillo ${String(lineaPasillo).padStart(2, '0')})` : 'Línea de transporte'}</span>}
+        {realista && <span className="muted">Vista realista: cada caja es una ubicación con stock y su etiqueta lleva el color de la leyenda; una repisa sin caja es una ubicación vacía (gris más marcado: no utilizable); en las zonas de colgado, las prendas llevan el color.</span>}
         <span className="muted">La clase de una ubicación es la mejor de los SKU que guarda{clases?.length ? ` (clases simuladas: ${clases.join(', ')})` : ''}. "Cambio" compara la clase simulada con la de hoy.</span>
       </div>
     </div>

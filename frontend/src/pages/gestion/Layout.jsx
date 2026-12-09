@@ -168,8 +168,9 @@ export default function Layout() {
           <div className="kpi"><div className="k">Unidades a mover</div><div className="v">{fmt(T.uniMovidas)}</div><div className="n">{T.capUnidades ? `${pc(T.uniSh3, T.capUnidades)} de la capacidad de unidades` : 'sin límite de unidades'}</div></div>
           <div className="kpi"><div className="k">Quedan de reserva</div><div className="v">{fmt(T.reserva)}</div><div className="n">unidades en su CD de origen</div></div>
           <div className="kpi"><div className="k">Salen de {op.cdLayout}</div><div className="v">{fmt(T.salen)}</div><div className="n">SKU de otras clases · {fmt(T.uniSalen)} unidades</div></div>
-          <div className="kpi"><div className="k">Se quedan fijos</div><div className="v">{fmt(T.fijos)}</div><div className="n">SKU en {op.cdLayout} {r.reordenar ? 'de deptos excluidos' : '(lo actual)'}</div></div>
+          <div className="kpi"><div className="k">Se quedan fijos</div><div className="v">{fmt(T.fijos)}</div><div className="n">SKU en {op.cdLayout} {r.reordenar ? 'de deptos excluidos y de seguridad' : '(lo actual)'}{T.segFijos ? ` · ${fmt(T.segFijos)} de seguridad (${fmt(T.ubicSeg)} ubic. de acceso restringido)` : ''}</div></div>
           <div className="kpi"><div className="k">Retenidos por depto</div><div className="v">{fmt(T.retenidos)}</div><div className="n">SKU de las clases que no se mueven · {fmt(T.uniRetenidos)} u.</div></div>
+          {T.segRetenidos > 0 && <div className="kpi"><div className="k">Retenidos por seguridad</div><div className="v">{fmt(T.segRetenidos)}</div><div className="n">SKU en zonas de seguridad de otros CD que no se mueven · {fmt(T.uniSegRetenidos)} u.</div></div>}
           {T.minOrigen > 0 && <div className="kpi"><div className="k">Bajo el mínimo en origen</div><div className="v">{fmt(T.bajoMinimo)}</div><div className="n">SKU con menos de {fmt(T.minOrigen)} u. en su CD · {fmt(T.uniBajoMinimo)} u. en {fmt(T.ubicBajoMinimo)} ubicaciones se quedan</div></div>}
         </div>
 

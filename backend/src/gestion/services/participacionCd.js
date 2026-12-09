@@ -16,6 +16,7 @@ const AL = {
   sku: 'SKU|COD SKU|CODIGO SKU',
   desc: 'DESCRIPCION|DESC SKU|DESCRIPCION SKU',
   qtyPick: 'QTY_PICKING|QTY PICKING',
+  qty: 'QTY|QTY_SOLICITADA|CANTIDAD',     // lo pedido de la línea (solo para el Fill rate)
   dpto: 'DPTO|DEPTO|DEPARTAMENTO',
   cd: 'CD_PICKING|CD PICKING',
   facility: 'FACILITY',
@@ -52,18 +53,31 @@ export async function cargarVentaCd(buffer, archivo) {
   const ag = new Map();
   const ped = new Map(); // pedido (SOLICITUD) → tipos de picking (1 = tarea, 2 = etiqueta), fecha y SKU
   let filas = 0, sinFecha = 0, anuladas = 0;
+  // Fill rate por día de salida (todos los tipos juntos, para no contar dos veces un pedido mixto): líneas cerradas (pickeadas o canceladas), unidades pedidas y pickeadas, pedidos
+  const fill = new Map();
   for await (const r of t.filas()) {
     const sku = skuKey(r[c.sku]);
     if (!sku) continue;
-    if (c.estado >= 0 && /CANCEL|ANULAD/.test(up(r[c.estado]))) { anuladas++; continue; }
-    // las unidades son solo QTY_PICKING (lo pickeado, igual que la tabla dinámica "Suma de QTY_PICKING"); QTY y NEW_QTY no se usan
+    const anul = c.estado >= 0 && /CANCEL|ANULAD/.test(up(r[c.estado]));
+    // las unidades son solo QTY_PICKING (lo pickeado, igual que la tabla dinámica "Suma de QTY_PICKING"); QTY solo para el Fill rate
     const u = num(r[c.qtyPick]);
-    if (!(u > 0)) continue;
-    const cd = (c.cd >= 0 ? up(r[c.cd]) : up(r[c.facility])) || '(SIN CD)';
     const tipo = c.tipo >= 0 ? tipoDe(r[c.tipo]) : '(SIN TIPO)';
     // fecha de picking (el día que trabajó el CD) y de salida al cliente; sin columna de salida se usa la de picking
     const fechaPick = c.fechaPick >= 0 ? aIso(r[c.fechaPick]) : null;
     const fecha = c.fecha >= 0 ? aIso(r[c.fecha]) : fechaPick;
+    if (anul || u > 0) {
+      const kf = String(fecha);
+      let f = fill.get(kf);
+      if (!f) fill.set(kf, f = { fecha, tipo: 'TODOS', lineas: 0, anul: 0, uPed: 0, uPick: 0, uAnul: 0, ped: new Map() });
+      const qp = c.qty >= 0 ? num(r[c.qty]) : 0;
+      f.lineas++; f.uPed += qp;
+      if (anul) { f.anul++; f.uAnul += qp; } else f.uPick += u;
+      const nPed = c.pedido >= 0 ? txt(r[c.pedido]) : '';
+      if (nPed) f.ped.set(nPed, (f.ped.get(nPed) || false) || anul);
+    }
+    if (anul) { anuladas++; continue; }
+    if (!(u > 0)) continue;
+    const cd = (c.cd >= 0 ? up(r[c.cd]) : up(r[c.facility])) || '(SIN CD)';
     if (!fecha) sinFecha++;
     const k = `${fecha}|${fechaPick}|${cd}|${tipo}|${sku}`;
     let x = ag.get(k);
@@ -94,10 +108,19 @@ export async function cargarVentaCd(buffer, archivo) {
     }
   }
   const regsPed = [...pk.values()];
+  const regsFill = [...fill.values()];
+  const fechasFill = [...new Set([...fechas, ...regsFill.map((x) => x.fecha).filter(Boolean)])];
   await tx(async (cn) => {
     await cn.query('DELETE FROM venta_cd WHERE fecha = ANY($1::date[])', [fechas]);
     await cn.query('DELETE FROM venta_cd_ped WHERE fecha = ANY($1::date[])', [fechas]);
-    if (sinFecha) { await cn.query('DELETE FROM venta_cd WHERE fecha IS NULL'); await cn.query('DELETE FROM venta_cd_ped WHERE fecha IS NULL'); }
+    await cn.query('DELETE FROM venta_cd_fill WHERE fecha = ANY($1::date[])', [fechasFill]);
+    if (sinFecha) { await cn.query('DELETE FROM venta_cd WHERE fecha IS NULL'); await cn.query('DELETE FROM venta_cd_ped WHERE fecha IS NULL'); await cn.query('DELETE FROM venta_cd_fill WHERE fecha IS NULL'); }
+    if (regsFill.length) {
+      await cn.query(`INSERT INTO venta_cd_fill (fecha, tipo, lineas, lineas_anul, u_pedida, u_pick, u_anul, pedidos, pedidos_incompletos, con_qty)
+        SELECT *, $10::boolean FROM unnest($1::date[], $2::text[], $3::int[], $4::int[], $5::numeric[], $6::numeric[], $7::numeric[], $8::int[], $9::int[])`,
+      [regsFill.map((x) => x.fecha), regsFill.map((x) => x.tipo), regsFill.map((x) => x.lineas), regsFill.map((x) => x.anul), regsFill.map((x) => x.uPed),
+        regsFill.map((x) => x.uPick), regsFill.map((x) => x.uAnul), regsFill.map((x) => x.ped.size), regsFill.map((x) => [...x.ped.values()].filter(Boolean).length), c.qty >= 0]);
+    }
     for (let i = 0; i < regsPed.length; i += 5000) {
       const l = regsPed.slice(i, i + 5000);
       await cn.query('INSERT INTO venta_cd_ped (fecha, sku, pedidos, mixtos) SELECT * FROM unnest($1::date[], $2::text[], $3::int[], $4::int[])',
@@ -110,7 +133,8 @@ export async function cargarVentaCd(buffer, archivo) {
       [l.map((x) => x.fecha), l.map((x) => x.cd), l.map((x) => x.tipo), l.map((x) => x.sku), l.map((x) => x.dpto), l.map((x) => x.desc), l.map((x) => x.u), l.map((x) => x.l), l.map((x) => x.fechaPick), c.fechaPick >= 0]);
     }
   });
-  return { archivo, hoja: t.hoja, filas, anuladas, pedidos: ped.size, pedidosMixtos: mixtos, registros: regs.length, desde: fechas[0] || null, hasta: fechas[fechas.length - 1] || null, dias: fechas.length, sinFecha,
+  const lineasCerradas = regsFill.reduce((a, x) => a + x.lineas, 0);
+  return { archivo, hoja: t.hoja, filas, anuladas, lineasCerradas, fillConQty: c.qty >= 0, pedidos: ped.size, pedidosMixtos: mixtos, registros: regs.length, desde: fechas[0] || null, hasta: fechas[fechas.length - 1] || null, dias: fechas.length, sinFecha,
     unidades: 'QTY_PICKING', fecha: t.enc[c.fecha] || '', fechaPicking: c.fechaPick >= 0 ? t.enc[c.fechaPick] : '', tipos: [...new Set(regs.map((x) => x.tipo))].sort(cmp) };
 }
 

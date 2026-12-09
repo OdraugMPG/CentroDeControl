@@ -1,11 +1,12 @@
 // Layout (Sloting) → Recorrido de picking: el mismo trabajo de un picker real (sus picks de Active, vuelta por vuelta) hecho
 // con el almacenamiento actual y con el almacenamiento mejorado que simula el Layout, animado sobre la vista 3D con el
 // mismo reloj en las dos vistas.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmt, fFecha } from './api.js';
 import { toast, useCarga } from './ui.jsx';
 import { useRecordado } from '../../lib/recordar.js';
 import Vista3D from './Layout3D.jsx';
+import { usePantallaCompleta, ESTILO_COMPLETA } from './pantallaCompleta.js';
 
 export const CDS_RUTA = ['CD1', 'CD2', 'SHELVING 3'];
 const VELS = [10, 30, 60, 120, 300];
@@ -21,7 +22,7 @@ function Escenarios({ x, picks }) {
     ['Almacenamiento mejorado · orden real de Active', x.dMejorReal, x.tMejorReal], ['Almacenamiento mejorado · picks ordenados', x.dMejor, x.tMejor]];
   return (
     <table className="tbl" style={{ fontSize: 13 }}>
-      <thead><tr><th>Escenario</th><th className="num">Distancia (bahías)</th><th className="num">vs actual</th><th className="num">Tiempo estimado</th><th className="num">vs actual</th><th className="num">Picks / h</th></tr></thead>
+      <thead><tr><th>Escenario</th><th className="num">Distancia (m)</th><th className="num">vs actual</th><th className="num">Tiempo estimado</th><th className="num">vs actual</th><th className="num">Picks / h</th></tr></thead>
       <tbody>{filas.map(([n, d, t], i) => (
         <tr key={n} style={i === 3 ? { fontWeight: 600 } : undefined}>
           <td>{n}</td><td className="num">{fmt(d)}</td><td className="num">{i ? vs(d, x.dReal) : ''}</td>
@@ -33,7 +34,7 @@ function Escenarios({ x, picks }) {
 
 export default function RecorridoLayout({ f, r, orden }) {
   const [op] = useCarga(() => api.get('/api/recorrido/opciones'), []);
-  const [p, setP] = useRecordado('layoutRuta:filtros', { activo: false, fecha: '', turno: 'PM', segBahia: 1 });
+  const [p, setP] = useRecordado('layoutRuta:filtros', { activo: false, fecha: '', turno: 'PM', segMetro: 1 });
   const [usuario, setUsuario] = useState('');
   const [vuelta, setVuelta] = useState('');
   const [d, setD] = useState(null);
@@ -42,16 +43,20 @@ export default function RecorridoLayout({ f, r, orden }) {
   const [play, setPlay] = useState(false);
   const [vel, setVel] = useState(60);
   const [cam, setCam] = useState(null);
+  const anim = useRef(null);
+  const [completa, alternarCompleta, altoVentana, hayCompleta] = usePantallaCompleta(anim);
   const dest = r.dest;
 
   useEffect(() => { if (op?.hasta && !p.fecha) setP({ ...p, fecha: diaAntes(op.hasta) }); }, [op]);
   useEffect(() => { setUsuario(''); setVuelta(''); }, [dest, p.fecha, p.turno]);
-  const clave = JSON.stringify([f, p.fecha, p.turno, p.segBahia, usuario, vuelta]);
+  // medidas del CD ajustadas en Recorrido de picking (misma sesión); si no hay, las de referencia del servidor
+  const med = (() => { try { return JSON.parse(sessionStorage.getItem('cc:filtros:recorrido:filtros') || 'null')?.med?.[dest] || {}; } catch { return {}; } })();
+  const clave = JSON.stringify([f, p.fecha, p.turno, p.segMetro, usuario, vuelta, med]);
   useEffect(() => {
     if (!p.activo || !p.fecha) return undefined;
     setCargando(true);
     let vivo = true;
-    const tm = setTimeout(() => api.post('/api/layout/recorrido', { ...f, fecha: p.fecha, turno: p.turno, segBahia: p.segBahia, usuario, vuelta })
+    const tm = setTimeout(() => api.post('/api/layout/recorrido', { ...f, ...med, fecha: p.fecha, turno: p.turno, segMetro: p.segMetro, usuario, vuelta })
       .then((x) => { if (vivo) { setD(x); setCargando(false); } })
       .catch((e) => { if (vivo) { toast(e.message, true); setCargando(false); } }), 400);
     return () => { vivo = false; clearTimeout(tm); };
@@ -111,13 +116,14 @@ export default function RecorridoLayout({ f, r, orden }) {
             <select value={d.usuario || ''} onChange={(e) => { setUsuario(e.target.value); setVuelta(''); }}>
               {d.pickers.map((x) => <option key={x.usuario} value={x.usuario}>{x.usuario} · {fmt(x.picks)} picks</option>)}
             </select></label>}
-          <label className="flt-campo">Segundos por bahía caminada
-            <input className="w70" type="number" min="0" max="30" step="0.1" value={p.segBahia} onChange={(e) => set('segBahia')(e.target.value)} /></label>
+          <label className="flt-campo">Segundos por metro caminado
+            <input className="w70" type="number" min="0" max="30" step="0.1" value={p.segMetro} onChange={(e) => set('segMetro')(e.target.value)} /></label>
           {cargando && <span className="muted">Calculando… (la primera vez de cada simulación puede tardar unos segundos)</span>}
         </div>
 
         {d && !d.total.picks && <div className="alert" style={{ marginTop: 10 }}>No hay picks manuales de {dest} en ese día y turno con SKU que sigan en {dest} en la simulación.</div>}
-        {d && d.total.picks > 0 && <div style={{ opacity: cargando ? 0.6 : 1 }}>
+        {d && d.total.picks > 0 && <div ref={anim} style={{ opacity: cargando ? 0.6 : 1, ...(completa ? ESTILO_COMPLETA : {}) }}>
+          {completa && <h3 style={{ margin: '0 0 4px' }}>Recorrido de {d.usuario} en {dest}: almacenamiento actual vs mejorado</h3>}
           <div className="viz-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 460px), 1fr))', alignItems: 'start', marginTop: 12 }}>
             <div>
               <h3 style={{ marginTop: 0 }}>Turno completo · {fmt(d.total.pickers)} pickers · {fmt(d.total.picks)} picks</h3>
@@ -128,7 +134,7 @@ export default function RecorridoLayout({ f, r, orden }) {
               <Escenarios x={v} picks={v.n} />
             </div>}
           </div>
-          <p className="note">Se comparan los mismos picks en los dos escenarios: los de SKU que siguen en {dest} con el layout mejorado. {fmt(d.total.fuera)} picks del turno son de SKU que la simulación saca de {dest} (se pickearían en otro CD) y no entran en la comparación. Tiempo estimado = {fmt(d.segPick, 1)} s por pick + {fmt(d.segBahia, 1)} s por bahía caminada. Los segundos por pick se calibran para que el escenario actual dé el tiempo activo real del turno. Los segundos por bahía se pueden ajustar arriba hasta que tengamos los metros. Distancia en bahías: para cambiar de pasillo, por la cabecera más corta (cada pasillo cruzado vale {fmt(d.sep)} bahías), y cada cambio de zona o piso vale {fmt(d.zona)} bahías. Picks ordenados: zona por zona y pasillo por pasillo, cada pasillo en el sentido que da menos distancia. No incluye el ir y volver a la línea o al punto de entrega. Ubicaciones mejoradas: simulación con la Base del {fFecha(String(d.base || '').slice(0, 10))}.</p>
+          <p className="note">Se comparan los mismos picks en los dos escenarios: los de SKU que siguen en {dest} con el layout mejorado. {fmt(d.total.fuera)} picks del turno son de SKU que la simulación saca de {dest} (se pickearían en otro CD) y no entran en la comparación. Tiempo estimado = {fmt(d.segPick, 1)} s por pick + {fmt(d.segMetro, 1)} s por metro caminado. Los segundos por pick se calibran para que el escenario actual dé el tiempo activo real del turno. Distancia en metros con las medidas de {dest} ({fmt(d.med?.mB, 2)} m por bahía{d.med?.columnas ? ' y la columna de 6 niveles dentro de la bahía' : ''}; para cambiar de pasillo, por la cabecera más corta, y cada pasillo cruzado vale {fmt(d.sep, 2)} m: pasillo de {fmt(d.med?.ancho, 2)} m + 2 racks de {fmt(d.med?.fondo, 2)} m; cada cambio de zona o piso vale {fmt(d.zona)} m). Las medidas se ajustan en Recorrido de picking. Picks ordenados: zona por zona y pasillo por pasillo, cada pasillo en el sentido que da menos distancia. No incluye el ir y volver a la línea o al punto de entrega. Ubicaciones mejoradas: simulación con la Base del {fFecha(String(d.base || '').slice(0, 10))}.</p>
 
           {d.vueltas?.length > 1 && <>
             <span className="lbl">Vuelta de {d.usuario}</span>
@@ -145,21 +151,22 @@ export default function RecorridoLayout({ f, r, orden }) {
               <span>Actual <b className="mono">{mmss(Math.min(t, finA))}</b> / {mmss(finA)}</span>
               <span>Mejorado <b className="mono">{mmss(Math.min(t, finM))}</b> / {mmss(finM)}</span>
               {finA > 0 && <span className="muted">{finM <= finA ? `el mejorado termina ${mmss(finA - finM)} antes` : `el mejorado tarda ${mmss(finM - finA)} más`}</span>}
+              {hayCompleta && <button className="chip" style={{ marginLeft: 'auto' }} aria-pressed={completa} title={completa ? 'Salir de pantalla completa (Esc)' : 'Ver la animación en pantalla completa'} onClick={alternarCompleta}>{completa ? '✕ Salir de pantalla completa' : '⛶ Pantalla completa'}</button>}
             </div>
             <input type="range" min="0" max={fin || 1} step="1" value={t} style={{ width: '100%', marginTop: 6 }} aria-label="Momento de la vuelta" onChange={(e) => { setPlay(false); setT(Number(e.target.value)); }} />
             <div className="viz-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 460px), 1fr))', alignItems: 'start', marginTop: 8 }}>
               <div>
-                <h3 style={{ margin: '0 0 6px' }}>Almacenamiento actual <small className="muted">orden real de Active · {fmt(v.dReal)} bahías</small></h3>
+                <h3 style={{ margin: '0 0 6px' }}>Almacenamiento actual <small className="muted">orden real de Active · {fmt(v.dReal)} m</small></h3>
                 <Vista3D key={'a' + dest} datos={r.vista} clases={orden} lineaPiso={r.prioridad === 'linea' ? r.lineaPiso : ''} lineaPasillo={r.linea?.tipo === 'pasillo' ? r.linea.pasillo : null} skus={r.vistaSku}
-                  modoIni="act" cam={cam} onCam={setCam} pisoRuta={pisoMas(det.actual)} alto={460} compacta ruta={{ ...rutaA, t }} />
+                  modoIni="act" cam={cam} onCam={setCam} pisoRuta={pisoMas(det.actual)} alto={completa ? Math.max(340, altoVentana - 520) : 460} compacta ruta={{ ...rutaA, t }} />
               </div>
               <div>
-                <h3 style={{ margin: '0 0 6px' }}>Almacenamiento mejorado <small className="muted">picks ordenados · {fmt(v.dMejor)} bahías</small></h3>
+                <h3 style={{ margin: '0 0 6px' }}>Almacenamiento mejorado <small className="muted">picks ordenados · {fmt(v.dMejor)} m</small></h3>
                 <Vista3D key={'m' + dest} datos={r.vista} clases={orden} lineaPiso={r.prioridad === 'linea' ? r.lineaPiso : ''} lineaPasillo={r.linea?.tipo === 'pasillo' ? r.linea.pasillo : null} skus={r.vistaSku}
-                  modoIni="sim" cam={cam} onCam={setCam} pisoRuta={pisoMas(det.mejor)} alto={460} compacta ruta={{ ...rutaM, t }} />
+                  modoIni="sim" cam={cam} onCam={setCam} pisoRuta={pisoMas(det.mejor)} alto={completa ? Math.max(340, altoVentana - 520) : 460} compacta ruta={{ ...rutaM, t }} />
               </div>
             </div>
-            <p className="note">Las dos vistas comparten la cámara (girar o acercar una mueve la otra). A la izquierda los colores son la clase actual de cada ubicación; a la derecha, la clase simulada. La línea firme es lo ya recorrido y la tenue lo que falta. La figura roja es el picker y el círculo marca la ubicación que está pickeando.</p>
+            <p className="note">Las dos vistas comparten la cámara (girar o acercar una mueve la otra). A la izquierda los colores son la clase actual de cada ubicación; a la derecha, la clase simulada. La línea firme es lo ya recorrido y la tenue lo que falta. El operario con el carro es el picker (atenuado cuando un rack lo tapa) y el círculo marca la ubicación que está pickeando.</p>
 
             <details style={{ marginTop: 6 }}>
               <summary style={{ cursor: 'pointer', color: 'var(--blue)' }}>Picks de la vuelta: ubicación actual y mejorada ({fmt(det.mejor.length)}{det.fuera.length ? ` · ${fmt(det.fuera.length)} fuera de ${dest}` : ''})</summary>

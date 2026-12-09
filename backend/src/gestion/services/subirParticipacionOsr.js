@@ -6,6 +6,8 @@
 // tote (capacidad por depto: percentil 90 de las unidades por tote del OSR). Si las posiciones libres hasta el target de
 // ocupación no alcanzan, entran primero los deptos más lejos del target (o los de más venta) y, dentro, los SKU de más venta.
 // Al ingresar un SKU se supone que el OSR pasa a despachar toda su venta (igual que en Participación por CD).
+// Mínimo a extraer por SKU (opcional): si lo que se subiría de un SKU es menos que esa cantidad, no se extrae (evita traslados
+// chicos) y queda «BAJO EL MÍNIMO», como en Abastecimiento en evento.
 import { calcularParticipacion } from './participacionCd.js';
 import { diasPeriodo } from './pickingOsr.js';
 import { baseSku } from './abastecimientoOsr.js';
@@ -29,6 +31,7 @@ async function calcular(params = {}) {
   if (d.cdObj !== osr) return { aplica: false, cdObj: d.cdObj, osr };
   const cob = num0(params.cob, 7) || 7;
   const ssDias = num0(params.ssDias, 0);
+  const minSku = Math.floor(num0(params.minSku, 0));
   const prioridad = params.prioridad in PRIORIDAD ? params.prioridad : 'BRECHA';
   const modoTote = ['AUTO', 'HALF', 'QUARTER', 'ENTERO'].includes(params.tote) ? params.tote : 'AUTO';
   let ocupMax = Number(params.ocupMax);
@@ -68,6 +71,7 @@ async function calcular(params = {}) {
       const e = subir > 0 ? empaque(subir, capT, modoTote) : { comps: { ENTERO: 0, HALF: 0, QUARTER: 0 }, totes: 0, almac: '' };
       let estado;
       if (!(subir > 0)) estado = fuera > 0 ? 'SIN STOCK SOBRE EL SS' : 'SIN STOCK FUERA';
+      else if (minSku > 0 && subir < minSku) estado = 'BAJO EL MÍNIMO';
       else if (usados + e.totes > tope + 1e-9) estado = 'SIN ESPACIO';
       else { estado = subir < necesita ? 'SUBIR (PARCIAL)' : 'SUBIR'; usados += e.totes; }
       const sube = estado.startsWith('SUBIR');
@@ -83,7 +87,7 @@ async function calcular(params = {}) {
       }
       filas.push({ prioridad: ++nro, depto: dep.key, deptoNom: dep.nom, sku: x.sku, desc: x.desc, matriz: b?.matriz || '', cdPrincipal: x.cdPrincipal,
         u: x.u, otros: x.otros, ventaDia, necesita, fuera, ss, subir: sube ? subir : 0, cob: sube && ventaDia > 0 ? subir / ventaDia : null,
-        cap: capT, almac: sube ? e.almac : '', totes: sube ? e.totes : 0, totesNec: e.totes, comps: e.comps, estado, acumTotes: usados, toma });
+        subirNec: subir, cap: capT, almac: sube ? e.almac : '', totes: sube ? e.totes : 0, totesNec: e.totes, comps: e.comps, estado, acumTotes: usados, toma });
     }
   }
 
@@ -94,11 +98,12 @@ async function calcular(params = {}) {
     const pctCon = dep.u ? (dep.obj + gana) / dep.u : 0;
     const estado = pctCon >= d.target - 1e-9 ? 'LLEGA AL TARGET'
       : l.some((f) => f.estado === 'SIN ESPACIO') ? 'PARCIAL · SIN ESPACIO'
+        : l.some((f) => f.estado === 'BAJO EL MÍNIMO') ? 'PARCIAL · BAJO EL MÍNIMO'
         : !dep.alcanza ? 'NO ALCANZA CON APTOS'
           : l.some((f) => f.estado.startsWith('SIN STOCK')) ? 'PARCIAL · SIN STOCK' : 'PARCIAL';
     return { key: dep.key, cod: dep.cod, nom: dep.nom, enLista: dep.enLista, u: dep.u, pct: dep.pct, brecha: dep.brecha, pctMax: dep.pctRes,
       skus: l.length, skusSube: s.length, gana, pctCon, unidades: sum(s, 'subir'), totes: sum(s, 'totes'), sinEspacio: l.filter((f) => f.estado === 'SIN ESPACIO').length,
-      sinStock: l.filter((f) => f.estado.startsWith('SIN STOCK')).length, estado };
+      sinStock: l.filter((f) => f.estado.startsWith('SIN STOCK')).length, bajoMin: l.filter((f) => f.estado === 'BAJO EL MÍNIMO').length, estado };
   });
 
   const sube = filas.filter((f) => f.subir > 0);
@@ -116,11 +121,12 @@ async function calcular(params = {}) {
     deptosBajo: bajos.length, deptosLlegan: deptos.filter((x) => x.estado === 'LLEGA AL TARGET').length,
     skus: filas.length, skusSube: sube.length, unidades: sumF(sube, 'subir'), totes: Math.ceil(sumF(sube, 'totes')), totesNec: Math.ceil(sumF(filas.filter((f) => f.totesNec), 'totesNec')),
     sinEspacio: filas.filter((f) => f.estado === 'SIN ESPACIO').length, sinStock: filas.filter((f) => f.estado.startsWith('SIN STOCK')).length,
+    bajoMin: filas.filter((f) => f.estado === 'BAJO EL MÍNIMO').length, uBajoMin: sumF(filas.filter((f) => f.estado === 'BAJO EL MÍNIMO'), 'subirNec'),
     ubicaciones: picking.length, pctHoy: d.sim.pct, pctCon: d.sim.u ? (d.sim.obj + gana) / d.sim.u : 0, gana, ventaDiaGana: gana / dias,
   };
   return {
     aplica: true, osr, cdObj: d.cdObj, target: d.target, dias, info: d.info, baseCarga: d.baseCarga, temporada: d.temporada,
-    conf: { cob, ssDias, prioridad, tote: modoTote, ocupMax, soloOsr, deptosSel: [...depSel], capGlobal: caps.global },
+    conf: { cob, ssDias, minSku, prioridad, tote: modoTote, ocupMax, soloOsr, deptosSel: [...depSel], capGlobal: caps.global },
     opcDeptos: d.deptos.filter((x) => x.brecha > 0.5).map((x) => ({ depto: x.key, nom: x.nom, osr: x.enLista, pct: x.pct })).sort((a, b) => cmp(a.nom, b.nom)),
     espacio, tot, deptos, porCd, filas, picking,
   };
@@ -144,16 +150,16 @@ export async function archivoSubirParticipacion(params = {}) {
   const e = r.espacio, t = r.tot, c = r.conf;
   const resumen = [
     [`SUBIR LA PARTICIPACIÓN DEL ${r.osr} POR DEPTO · venta del ${fmtFecha(params.desde || r.info.desde)} al ${fmtFecha(params.hasta || r.info.hasta)} (${r.dias} días)`],
-    [`Target ${R(r.target * 100, 1)}% · cobertura ${c.cob} días · stock de seguridad fuera ${c.ssDias} días · ${PRIORIDAD[c.prioridad]} · ${c.soloOsr ? 'solo deptos OSR' : 'todos los deptos'}${c.deptosSel.length ? ` · deptos: ${c.deptosSel.join(', ')}` : ''}`],
+    [`Target ${R(r.target * 100, 1)}% · cobertura ${c.cob} días · stock de seguridad fuera ${c.ssDias} días · ${c.minSku > 0 ? `mínimo a extraer ${c.minSku} u. por SKU` : 'sin mínimo a extraer'} · ${PRIORIDAD[c.prioridad]} · ${c.soloOsr ? 'solo deptos OSR' : 'todos los deptos'}${c.deptosSel.length ? ` · deptos: ${c.deptosSel.join(', ')}` : ''}`],
     [],
     ['Deptos bajo el target', t.deptosBajo], ['Deptos que llegan al target', t.deptosLlegan],
     ['SKU a ingresar (aptos sin OSR)', t.skus], ['SKU que se suben', t.skusSube], ['Unidades a subir', t.unidades], ['Totes', t.totes], ['Ubicaciones de origen', t.ubicaciones],
-    ['SKU sin espacio', t.sinEspacio], ['SKU sin stock fuera', t.sinStock],
+    ['SKU sin espacio', t.sinEspacio], ['SKU sin stock fuera', t.sinStock], ['SKU bajo el mínimo a extraer', t.bajoMin], ['Unidades de los SKU bajo el mínimo (no se suben)', t.uBajoMin],
     [`% ${r.osr} hoy (deptos del alcance)`, R(t.pctHoy)], [`% ${r.osr} con el ingreso`, R(t.pctCon)],
     ...(e.cargada ? [[`Posiciones libres en ${r.osr}`, e.libre], [`Hasta el target de ocupación (${R(e.ocupMax * 100, 0)}%)`, e.hastaMeta], ['Ocupación hoy', R(e.ocup)]] : [['Capacidad del OSR', 'sin cargar: no se limita por espacio']]),
   ];
-  const deps = [['Cod.', 'Depto', 'Lista OSR', 'Unidades vendidas', `% ${r.osr} hoy`, 'Unid. faltan p/ target', 'SKU a ingresar', 'SKU que se suben', 'Unidades a subir', 'Totes', `% ${r.osr} con ingreso`, '% máximo aptos', 'SKU sin espacio', 'SKU sin stock', 'Estado'],
-    ...r.deptos.map((x) => [x.cod, x.nom, x.enLista ? 'SI' : 'NO', x.u, R(x.pct), Math.round(x.brecha), x.skus, x.skusSube, x.unidades, R(x.totes, 2), R(x.pctCon), R(x.pctMax), x.sinEspacio, x.sinStock, x.estado])];
+  const deps = [['Cod.', 'Depto', 'Lista OSR', 'Unidades vendidas', `% ${r.osr} hoy`, 'Unid. faltan p/ target', 'SKU a ingresar', 'SKU que se suben', 'Unidades a subir', 'Totes', `% ${r.osr} con ingreso`, '% máximo aptos', 'SKU sin espacio', 'SKU sin stock', 'SKU bajo el mínimo', 'Estado'],
+    ...r.deptos.map((x) => [x.cod, x.nom, x.enLista ? 'SI' : 'NO', x.u, R(x.pct), Math.round(x.brecha), x.skus, x.skusSube, x.unidades, R(x.totes, 2), R(x.pctCon), R(x.pctMax), x.sinEspacio, x.sinStock, x.bajoMin, x.estado])];
   const skus = [['Prioridad', 'Depto', 'SKU', 'Descripción', 'Clase', 'Unid. vendidas', 'Unid. otros CD', 'CD principal', 'Venta/día', 'Necesita (cobertura)', 'Stock fuera', 'Stock seguridad', 'A subir', 'Cobertura (días)', 'Capacidad tote', 'Almacenamiento', 'Totes', 'Estado'],
     ...r.filas.map((f) => [f.prioridad, f.deptoNom, f.sku, f.desc, f.matriz, f.u, f.otros, f.cdPrincipal, R(f.ventaDia, 2), f.necesita, f.fuera, f.ss, f.subir, f.cob === null ? '' : R(f.cob, 1), f.cap, f.almac, R(f.totes, 2), f.estado])];
   const pick = [['Nro', 'CD origen', 'Ubicación', 'SKU', 'Descripción', 'Depto', 'Unid. a mover', 'Stock en la ubicación', 'Saldo', 'Prioridad SKU'],

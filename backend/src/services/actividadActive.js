@@ -269,3 +269,36 @@ export async function trazabilidad(lineas) {
   });
   return { lineas: res, cargado: true };
 }
+
+/**
+ * Trazabilidad de cartones sin reclamo: uno o varios cartones (contenedor de Active) u órdenes de Active (todos sus cartones).
+ * Por cartón: el mismo resumen que la trazabilidad de los reclamos y todos sus movimientos en orden; además, los otros
+ * cartones de la misma orden.
+ */
+export async function trazaCartones(texto) {
+  const tokens = [...new Set(String(texto || '').toUpperCase().split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x.length >= 4))].slice(0, 30);
+  if (!tokens.length) return { tokens: [], cartones: [] };
+  const { rows: cs } = await q(`SELECT DISTINCT contenedor FROM actividad_alm WHERE contenedor = ANY($1)
+    UNION SELECT DISTINCT contenedor FROM actividad_alm WHERE orden = ANY($1) AND contenedor IS NOT NULL LIMIT 60`, [tokens]);
+  const cartones = cs.map((x) => x.contenedor).filter(Boolean).sort();
+  if (!cartones.length) return { tokens, cartones: [], noEncontrados: tokens };
+  const t = await trazabilidad(cartones.map((c) => ({ codigo: c, sku: null, cartones: [c] })));
+  const { rows } = await q(`SELECT contenedor, usuario, sku, tipo_trx, trx, excepcion, orden, pale, ubic_ant, ubic_obj, cantidad::float8 AS cantidad, envio,
+      to_char(fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS f FROM actividad_alm WHERE contenedor = ANY($1) ORDER BY fecha_act NULLS LAST, trx`, [cartones]);
+  const movs = new Map();
+  for (const r of rows) (movs.get(r.contenedor) || movs.set(r.contenedor, []).get(r.contenedor)).push(r);
+  // otros cartones de las mismas órdenes
+  const ordenes = [...new Set(rows.map((r) => r.orden).filter(Boolean))];
+  const { rows: hermanos } = ordenes.length ? await q(`SELECT orden, array_agg(DISTINCT contenedor ORDER BY contenedor) AS cartones FROM actividad_alm
+    WHERE orden = ANY($1) AND contenedor IS NOT NULL GROUP BY orden`, [ordenes]) : { rows: [] };
+  const porOrden = new Map(hermanos.map((h) => [h.orden, h.cartones]));
+  const encontrados = new Set([...cartones, ...rows.map((r) => r.orden).filter(Boolean)]);
+  return {
+    tokens, noEncontrados: tokens.filter((x) => !encontrados.has(x)),
+    cartones: t.lineas.map((l) => {
+      const m = movs.get(l.codigo) || [];
+      const ords = [...new Set(m.map((x) => x.orden).filter(Boolean))];
+      return { ...l, carton: l.codigo, movimientos: m, ordenes: ords, otros: [...new Set(ords.flatMap((o) => porOrden.get(o) || []))].filter((c) => c !== l.codigo) };
+    }),
+  };
+}

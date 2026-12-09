@@ -62,7 +62,7 @@ function NoAptosOsr({ grupos, osr }) {
 
 /** Simulador de ingreso de alta rotación a OSR por días de cobertura. */
 function IngresoOsr({ onCola = () => {} }) {
-  const [f, setF] = useRecordado('osr:ingreso', { dias: 7, clases: ['AX', 'AY'], incluirSinOsr: false, skus: '' });
+  const [f, setF] = useRecordado('osr:ingreso', { dias: 7, clases: ['AX', 'AY'], incluirSinOsr: false, skus: '', buscar: '' });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   React.useEffect(() => {
@@ -91,6 +91,7 @@ function IngresoOsr({ onCola = () => {} }) {
         <div><span className="lbl">Clases</span><div className="chips">{CLASES_OSR.map((c) => <button key={c} className="chip" aria-pressed={f.clases.includes(c)} onClick={() => alt(c)}>{c}</button>)}</div></div>
         <div><label className="lbl" htmlFor="o-s">Máx. SKU</label><input id="o-s" type="number" className="w90" min="1" placeholder="todos" value={f.skus} onChange={(e) => set('skus')(e.target.value)} /></div>
         <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={f.incluirSinOsr} onChange={(e) => set('incluirSinOsr')(e.target.checked)} /> Incluir aptos que aún no están en OSR</label>
+        <div><label className="lbl" htmlFor="o-b">Buscar SKU</label><input id="o-b" type="search" style={{ width: 220 }} placeholder="SKU o descripción" value={f.buscar || ''} onChange={(e) => set('buscar')(e.target.value)} /></div>
         {cargando && <span className="note">Simulando…</span>}
       </div>
       {r && (
@@ -116,7 +117,9 @@ function IngresoOsr({ onCola = () => {} }) {
               ))}</tbody>
             </table>
           </div>
-          {r.skus > r.detalle.length && <p className="note">Se muestran {fmt(r.detalle.length)} de {fmt(r.skus)} SKU (ordenados por venta diaria).</p>}
+          {r.buscar ? <p className="note">{r.encontrados ? <>Búsqueda «{f.buscar}»: {fmt(r.encontrados)} de {fmt(r.skus)} SKU de la sugerencia{r.encontrados > r.detalle.length ? ` (se muestran ${fmt(r.detalle.length)})` : ''}. Los indicadores y el ingreso a generar son de toda la sugerencia.</>
+            : <>«{f.buscar}» no está en la sugerencia: el SKU no es de las clases elegidas, no es apto para OSR (Logística OSR distinta de «Y»), ya tiene cobertura para {r.dias} días{f.incluirSinOsr ? '' : ', aún no está en OSR (marca «Incluir aptos que aún no están en OSR»)'} o no tiene stock en otros CD{f.skus ? `, o quedó fuera del máximo de ${fmt(Number(f.skus))} SKU` : ''}.</>}</p>
+            : r.skus > r.detalle.length && <p className="note">Se muestran {fmt(r.detalle.length)} de {fmt(r.skus)} SKU (ordenados por venta diaria).</p>}
           {r.hayCol && <NoAptosOsr grupos={r.noAptos} osr={r.osr} />}
         </>
       )}
@@ -1507,10 +1510,10 @@ function AgendaOsr() {
 
 /** Subir la participación del OSR por depto: los deptos bajo el target de Participación por CD, qué SKU aptos subir, desde dónde,
  *  cuántos totes y si caben en el OSR hasta la ocupación máxima. */
-const ESTADO_DEP_TONO = { 'LLEGA AL TARGET': 'm-0', PARCIAL: 'm-2', 'PARCIAL · SIN STOCK': 'm-3', 'PARCIAL · SIN ESPACIO': 'm-4', 'NO ALCANZA CON APTOS': 'm-n' };
-const ESTADO_SKU_TONO = { SUBIR: 'm-0', 'SUBIR (PARCIAL)': 'm-1', 'SIN ESPACIO': 'm-4', 'SIN STOCK FUERA': 'm-n', 'SIN STOCK SOBRE EL SS': 'm-3' };
+const ESTADO_DEP_TONO = { 'LLEGA AL TARGET': 'm-0', PARCIAL: 'm-2', 'PARCIAL · SIN STOCK': 'm-3', 'PARCIAL · SIN ESPACIO': 'm-4', 'PARCIAL · BAJO EL MÍNIMO': 'm-3', 'NO ALCANZA CON APTOS': 'm-n' };
+const ESTADO_SKU_TONO = { SUBIR: 'm-0', 'SUBIR (PARCIAL)': 'm-1', 'SIN ESPACIO': 'm-4', 'SIN STOCK FUERA': 'm-n', 'SIN STOCK SOBRE EL SS': 'm-3', 'BAJO EL MÍNIMO': 'm-3' };
 function SubirParticipacion() {
-  const [f, setF] = useRecordado('osr:participacion', { target: '85', cob: '7', ssDias: '0', prioridad: 'BRECHA', ocupMax: leerTarget() || '85', tote: 'AUTO', soloOsr: true, deptos: '', depto: '', estado: '' });
+  const [f, setF] = useRecordado('osr:participacion', { target: '85', cob: '7', ssDias: '0', minSku: '', prioridad: 'BRECHA', ocupMax: leerTarget() || '85', tote: 'AUTO', soloOsr: true, deptos: '', depto: '', estado: '' });
   const [ver, setVer] = useState('sku');
   const cuerpo = { ...f, target: Number(f.target) / 100, ocupMax: Number(f.ocupMax) / 100 };
   const [r, cargando] = useSimulacion('/api/optimizacion/osr/participacion', cuerpo, [JSON.stringify(f)]);
@@ -1540,6 +1543,8 @@ function SubirParticipacion() {
         <div><label className="lbl" htmlFor="sp-t">Target de participación (%)</label><input id="sp-t" type="number" className="w90" min="1" max="100" value={f.target} onChange={(x) => set('target')(x.target.value)} /></div>
         <div><label className="lbl" htmlFor="sp-c">Días de cobertura a subir</label><input id="sp-c" type="number" className="w90" min="1" value={f.cob} onChange={(x) => set('cob')(x.target.value)} /></div>
         <div><label className="lbl" htmlFor="sp-s" title="Días de venta que quedan fuera del OSR como respaldo; se sube solo lo que hay sobre ese stock">Stock de seguridad fuera (días)</label><input id="sp-s" type="number" className="w90" min="0" value={f.ssDias} onChange={(x) => set('ssDias')(x.target.value)} /></div>
+        <div><label className="lbl" htmlFor="sp-m" title="Solo se extrae un SKU de los otros CD si lo que se sube es al menos esta cantidad (evita traslados chicos)">Mínimo a extraer por SKU (u.)</label>
+          <input id="sp-m" type="number" className="w90" min="0" placeholder="sin mínimo" value={f.minSku} onChange={(x) => set('minSku')(x.target.value)} /></div>
         <div><label className="lbl" htmlFor="sp-o">Ocupación máxima del {osr} (%)</label><input id="sp-o" type="number" className="w90" min="1" max="100" value={f.ocupMax} onChange={(x) => set('ocupMax')(x.target.value)} /></div>
         <div><label className="lbl" htmlFor="sp-p">Si no cabe todo</label>
           <select id="sp-p" value={f.prioridad} onChange={(x) => set('prioridad')(x.target.value)}><option value="BRECHA">Primero los deptos más lejos del target</option><option value="VENTA">Primero los deptos que más venden</option></select></div>
@@ -1553,7 +1558,7 @@ function SubirParticipacion() {
       <div className="grid-kpi kpi-fila">
         {tile('Deptos bajo el target', fmt(t.deptosBajo), '', `${fmt(t.deptosLlegan)} llegan al ${fmt(r.target * 100, 0)}% con lo que cabe`)}
         {tile(`% ${osr} de los deptos`, `${pc(t.pctHoy)} → ${pc(t.pctCon)}`, t.pctCon > t.pctHoy ? 'good' : '', `hoy → con el ingreso · +${fmt(t.ventaDiaGana, 0)} u./día al ${osr}`)}
-        {tile('SKU a subir', fmt(t.skusSube), '', `de ${fmt(t.skus)} aptos sin ${osr} que elige Participación${t.sinStock ? ` · ${fmt(t.sinStock)} sin stock fuera` : ''}`)}
+        {tile('SKU a subir', fmt(t.skusSube), '', `de ${fmt(t.skus)} aptos sin ${osr} que elige Participación${t.sinStock ? ` · ${fmt(t.sinStock)} sin stock fuera` : ''}${t.bajoMin ? ` · ${fmt(t.bajoMin)} bajo el mínimo de ${fmt(r.conf.minSku)} u. (${fmt(t.uBajoMin)} u. no se suben)` : ''}`)}
         {tile('Unidades a subir', fmt(t.unidades), '', `${fmt(t.ubicaciones)} ubicaciones de origen · ${r.conf.cob} días de cobertura`)}
         {tile(`Totes de ${osr}`, fmt(t.totes), t.sinEspacio ? 'warn' : '', t.sinEspacio ? `faltan para ${fmt(t.sinEspacio)} SKU (necesitan ${fmt(t.totesNec)} en total)` : 'empaque según el almacenamiento elegido')}
         {e.cargada ? tile(`Espacio en ${osr}`, fmt(e.hastaMeta), sinEsp ? 'bad' : t.totes > e.hastaMeta * 0.9 ? 'warn' : 'good', `posiciones hasta el ${fmt(e.ocupMax * 100, 0)}% · ocupación hoy ${pc(e.ocup)} · ${fmt(e.libre)} libres`)

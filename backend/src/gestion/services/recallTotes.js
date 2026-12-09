@@ -349,6 +349,46 @@ async function deptos() {
   return m;
 }
 
+/**
+ * Totes sobre el 100% (la columna «Más de 100%» de Uso de los totes por segmento): cada tote con sus compartimentos y, por SKU,
+ * cuántos compartimentos pasan su capacidad registrada (CAPACITY_111 / 121 / 141) y la máxima cantidad que se ve en la foto.
+ */
+function sobreCapacidad(filas, lus) {
+  const porLu = new Map();
+  for (const x of filas) { const l = lus.get(x.lu); if (l?.tramo === '100+') (porLu.get(x.lu) || porLu.set(x.lu, []).get(x.lu)).push(x); }
+  const totes = [...porLu].map(([lu, comps]) => {
+    const l = lus.get(lu);
+    return { lu, tipo: l.tipo, nom: TIPOS[l.tipo]?.nom || l.tipo, uso: l.uso, slots: l.slots, qty: l.qty,
+      comps: comps.sort((a, b) => a.slot - b.slot).map((x) => { const cap = capDe(x, x.tipo); return { slot: x.slot, sku: x.sku, nombre: x.nombre, depto: x.depto, qty: x.qty, cap, uso: x.uso, exceso: cap > 0 ? Math.max(0, x.qty - cap) : 0, falm: x.falm }; }) };
+  }).sort((a, b) => b.uso - a.uso);
+  // por SKU: compartimentos sobre su capacidad (en cualquier tote) y lo máximo que guarda hoy por compartimento de cada tipo
+  const sku = new Map();
+  for (const x of filas) {
+    const cap = capDe(x, x.tipo);
+    if (!(cap > 0) || x.qty <= cap) continue;
+    let k = sku.get(x.sku);
+    if (!k) sku.set(x.sku, k = { sku: x.sku, nombre: x.nombre, depto: x.depto, comps: 0, exceso: 0, totes: new Set(), cap: [x.c111, x.c121, x.c141], max: { 111: 0, 121: 0, 141: 0 }, tipos: new Set() });
+    k.comps++; k.exceso += x.qty - cap; k.totes.add(x.lu); k.tipos.add(x.tipo); k.max[x.tipo] = Math.max(k.max[x.tipo] || 0, x.qty);
+  }
+  const porSku = [...sku.values()].map((k) => ({ ...k, totes: k.totes.size, tipos: [...k.tipos].sort().join(' · ') })).sort((a, b) => b.exceso - a.exceso || b.comps - a.comps);
+  const comps = totes.reduce((t, x) => t + x.comps.filter((c) => c.cap > 0 && c.qty > c.cap).length, 0);
+  return { tot: { totes: totes.length, comps, exceso: totes.reduce((t, x) => t + x.comps.reduce((a, c) => a + c.exceso, 0), 0), skus: porSku.length,
+    porTipo: Object.fromEntries(ORDEN.map((t) => [t, totes.filter((x) => x.tipo === t).length])) }, totes, porSku };
+}
+
+const previoCache = new Map();
+async function deptosPrevios(skus, fecha) {
+  if (!skus.length) return new Map();
+  const k = `${fecha}|${skus.length}`;
+  if (previoCache.has(k)) return previoCache.get(k);
+  const { rows } = await q(`SELECT DISTINCT ON (s.sku) s.sku, trim(s.depto) AS depto FROM stock s JOIN cargas c ON c.id = s.carga_id
+    WHERE c.tipo = 'INICIO' AND s.sku = ANY($1::text[]) AND trim(coalesce(s.depto, '')) <> '' ORDER BY s.sku, c.fecha DESC, c.id DESC`, [skus]);
+  const m = new Map(rows.map((r) => [r.sku, r.depto]));
+  if (previoCache.size > 4) previoCache.delete(previoCache.keys().next().value);
+  previoCache.set(k, m);
+  return m;
+}
+
 async function calcular(params = {}) {
   const { rows: cargas } = await q('SELECT fecha::text AS fecha, archivo, cargado, resumen FROM osr_slots_carga ORDER BY fecha');
   if (!cargas.length) return { cargada: false };
@@ -357,7 +397,12 @@ async function calcular(params = {}) {
   const o = opciones(params);
   const filas = (await filasDe(fecha)).map((x) => ({ ...x }));
   const dep = await deptos();
-  for (const x of filas) x.depto = dep.get(x.sku) || '(SIN BASE)';
+  // los SKU que no están en la última Base toman el depto de la Base más reciente donde aparecen (el depto no cambia)
+  const previo = await deptosPrevios([...new Set(filas.map((x) => x.sku))].filter((s0) => !dep.has(skuKey(s0))), fecha);
+  // último recurso: el código de depto con que empieza la descripción de KiSoft («604POAZV27…» → 604 CONTEMPORANEO)
+  const nomDep = new Map([...dep.values(), ...previo.values()].map((d) => [String(d).match(/^\d{3}/)?.[0], d]).filter(([c0]) => c0));
+  const porDesc = (n) => { const c0 = String(n || '').match(/^(\d{3})/)?.[1]; return c0 ? nomDep.get(c0) || c0 : null; };
+  for (const x of filas) x.depto = dep.get(skuKey(x.sku)) || previo.get(x.sku) || porDesc(x.nombre) || '(SIN BASE)';
   const oc = ocupacion(filas);
   let skus = recallSkus(filas, oc.lus, o);
   const depM = new Map(filas.map((x) => [x.sku, x.depto]));
@@ -416,6 +461,7 @@ async function calcular(params = {}) {
     tipos: TIPOS, tramos: TRAMOS.map(([k, n]) => ({ k, n })), acciones: ACCIONES, rangosTotes: rangosTotes.map(({ k, nom, skus: n }) => ({ k, nom, skus: n })),
     ocup: { porTipo: oc.porTipo, tot: oc.tot }, resumen, accion, maxTotes: tope, lista, limite: LIM,
     porDepto: [...pd.values()].sort((a, b) => b.ahorro - a.ahorro), deptos: [...new Set(filas.map((x) => x.depto))].sort(), evolucion, esc, comp, filas, lusM: oc.lus,
+    sobre: sobreCapacidad(filas, oc.lus),
   };
 }
 
@@ -428,8 +474,9 @@ const salidaSku = (s) => ({
 export async function recallTotes(params = {}) {
   const r = await calcular(params);
   if (!r.cargada) return r;
-  const { filas, lusM, lista, ...resto } = r;
-  return { ...resto, n: lista.length, lista: lista.slice(0, LIM).map(salidaSku), enPlan: lista.filter((s) => s.enPlan).length };
+  const { filas, lusM, lista, sobre, ...resto } = r;
+  return { ...resto, n: lista.length, lista: lista.slice(0, LIM).map(salidaSku), enPlan: lista.filter((s) => s.enPlan).length,
+    sobre: { tot: sobre.tot, totes: sobre.totes.slice(0, 300), porSku: sobre.porSku.slice(0, 300) } };
 }
 
 /** Excel del recall: una fila por compartimento a llamar (en orden de prioridad), resumen por SKU y ocupación por tipo. */
@@ -454,8 +501,14 @@ export async function archivoRecallTotes(params = {}) {
   });
   const oc = [['Tipo', 'Totes', 'Compartimentos', 'Compartimentos vacíos', 'Unidades', 'Uso promedio %', ...TRAMOS.map((t) => `${t[1]} (totes)`), 'Sin capacidad (totes)']];
   for (const p of [...r.ocup.porTipo, r.ocup.tot]) oc.push([p.tipo === 'TOTAL' ? 'Total' : `${p.tipo} ${p.nom}`, p.totes, p.slots, p.slotsVacios, p.qty, pct(p.usoProm), ...TRAMOS.map((t) => p.tramos[t[0]]), p.tramos.sin]);
+  // totes sobre el 100%: una fila por compartimento; y por SKU, la capacidad registrada contra lo que guarda hoy
+  const sbT = [['LOAD_UNIT', 'Tipo', 'Uso del tote %', 'Compart. del tote', 'Unidades del tote', 'SLOT', 'SKU', 'Descripción', 'Depto', 'Unidades', 'Capacidad registrada', 'Uso compartimento %', 'Unidades sobre la capacidad', 'Fecha almac.']];
+  for (const t of r.sobre.totes) for (const c of t.comps) sbT.push([t.lu, `${t.tipo} ${t.nom}`, pct(t.uso), t.slots, t.qty, c.slot, c.sku, c.nombre, c.depto, c.qty, c.cap || '', pct(c.uso), c.exceso, c.falm ? fmtFecha(c.falm) : '']);
+  const sbS = [['SKU', 'Descripción', 'Depto', 'Compart. sobre 100%', 'Totes', 'Unidades sobre la capacidad', 'Tipos', 'Cap. Full (111)', 'Máx. hoy Full', 'Cap. Half (121)', 'Máx. hoy Half', 'Cap. Quarter (141)', 'Máx. hoy Quarter']];
+  for (const k of r.sobre.porSku) sbS.push([k.sku, k.nombre, k.depto, k.comps, k.totes, k.exceso, k.tipos, k.cap[0], k.max[111] || '', k.cap[1], k.max[121] || '', k.cap[2], k.max[141] || '']);
   const hojas = [];
   if (det.length > 1) hojas.push(['Recall', det, [9, 9, 12, 34, 22, 16, 18, 18, 10, 12, 6, 9, 9, 10, 10, 10]]);
+  if (sbT.length > 1) hojas.push(['Totes sobre 100%', sbT, [14, 12, 10, 10, 10, 6, 12, 34, 22, 9, 10, 10, 10, 12]], ['SKU sobre capacidad', sbS, [12, 34, 22, 10, 8, 12, 10, 10, 10, 10, 10, 10, 10]]);
   hojas.push(['SKU', res, [9, 12, 34, 22, 22, 9, 18, 10, 18, 10, 10, 9, 10, 10, 8, 8, 8, 10, 12, 60]], ['Ocupacion', oc, [14, 9, 12, 12, 10, 10, 11, 11, 11, 11, 11, 12]]);
   return { buffer: libro(hojas), nombre: `Recall_totes_OSR_${r.fecha}.xlsx` };
 }

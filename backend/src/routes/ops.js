@@ -21,6 +21,7 @@ import { dashboardGerencial } from '../services/dashboardGerencial.js';
 import { plantilla } from '../import/plantillas.js';
 import { modelo } from '../import/modelos.js';
 import { ah, bad, fecha, turno, texto, usuarioDe } from './util.js';
+import { opcionesEmpaque, simularEmpaque } from '../services/empaqueActive.js';
 
 const r = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });
@@ -150,5 +151,9 @@ r.delete('/cargas/:id', ah(async (req, res) => {
   await q('DELETE FROM cargas WHERE id = $1', [carga.id]);
   res.json({ ok: true });
 }));
+
+// Simulador de empaque (Seguimiento de la actividad del almacén de Active)
+r.get('/empaque/opciones', ah(async (req, res) => { res.json(await opcionesEmpaque()); }));
+r.get('/empaque', ah(async (req, res) => { res.json(await simularEmpaque(req.query || {})); }));
 
 export default r;

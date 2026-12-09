@@ -10,13 +10,23 @@ import { SIN_CD } from './inventarioTurnos.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const CAMPO = { ce: 'fecha_ce', op: 'fecha_op' };
+// Cada toma cuenta solo para la programación de esa ubicación con la fecha más cercana (si quedan a la misma distancia, la
+// más antigua): así la toma de un ciclo anterior no aparece como avance de la programación siguiente del mismo pasillo,
+// ni la de un ciclo nuevo como toma «tarde» del anterior. Mismo criterio que Inventario CD.
+// La otra programación solo se queda con la toma si la toma cae dentro de su propia ventana: ninguna toma queda sin asignar.
+const MAS_CERCANA = (campo, fecha, antes, despues) => `NOT EXISTS (SELECT 1 FROM inv_programa p2 WHERE p2.ubicacion = p.ubicacion AND NOT p2.excluida
+      AND p2.${campo} <> p.${campo} AND ${fecha} BETWEEN p2.${campo} - ${antes} AND p2.${campo} + ${despues}
+      AND (abs(${fecha} - p2.${campo}) < abs(${fecha} - p.${campo})
+        OR (abs(${fecha} - p2.${campo}) = abs(${fecha} - p.${campo}) AND p2.${campo} < p.${campo})))`;
 // primera toma de la ubicación en el resultado (CD de almacenamiento), como en Inventario CD: cuenta desde N días antes
 // de la fecha de operación y hasta 30 días después (después de la operación, con demora)
 const TOMA = (cds, dias) => `LEFT JOIN LATERAL (SELECT min(r.fecha) AS ft FROM inv_resultado r
-    WHERE r.cd = ANY(${cds}::text[]) AND r.ubicacion = p.ubicacion AND r.fecha BETWEEN p.fecha_op - ${dias}::int AND p.fecha_op + 30) t ON NOT p.excluida
+    WHERE r.cd = ANY(${cds}::text[]) AND r.ubicacion = p.ubicacion AND r.fecha BETWEEN p.fecha_op - ${dias}::int AND p.fecha_op + 30
+      AND ${MAS_CERCANA('fecha_op', 'r.fecha', `${dias}::int`, 30)}) t ON NOT p.excluida
   LEFT JOIN LATERAL (SELECT c.fecha AS fc FROM inv_ce_toma c WHERE c.ubicacion = p.ubicacion AND c.fecha BETWEEN p.fecha_ce - ${VENTANA_CE} AND p.fecha_ce + ${VENTANA_CE}
+      AND ${MAS_CERCANA('fecha_ce', 'c.fecha', VENTANA_CE, VENTANA_CE)}
     ORDER BY abs(c.fecha - p.fecha_ce), c.fecha LIMIT 1) ce ON NOT p.excluida`;
-// toma oficial de CE: la más cercana a la fecha de CE vigente, dentro de ±30 días (como en Toma CE vs operación)
+// toma oficial de CE: la más cercana a la fecha de CE vigente, dentro de ±30 días y que no sea de otra programación más cercana
 const VENTANA_CE = 30;
 
 /** Grupos (día, CD, zona-pasillo) entre desde y hasta, por fecha de CE o de operación */

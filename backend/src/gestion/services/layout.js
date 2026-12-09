@@ -143,7 +143,12 @@ async function calcular(o = {}) {
       : n0(a.lvl) - n0(b.lvl) || cmp(a.pasillo || '', b.pasillo || '') || n0(a.bahia) - n0(b.bahia)) || n0(a.posn) - n0(b.posn) || cmp(a.ubicacion, b.ubicacion))
     : esp.rows.sort((a, b) => (a.piso === pisoPrimero ? 0 : 1) - (b.piso === pisoPrimero ? 0 : 1) || cmp(a.piso || '', b.piso || '')
       || cmp(a.pasillo || '', b.pasillo || '') || n0(a.bahia) - n0(b.bahia) || n0(a.lvl) - n0(b.lvl) || n0(a.posn) - n0(b.posn) || cmp(a.ubicacion, b.ubicacion));
-  const slot = new Map(ubs.map((u, i) => [u.ubicacion, { ...u, i, usados: 0, fijos: 0, uni: 0, capU: capU(u.ubicacion), clases: {}, skus: [] }]));
+  // zonas de seguridad (OPERACION con «SEG»: SEGURIDAD, SEG. Sensible, VESTUARIO 2 Seg…): acceso restringido. Lo que está ahí no
+  // se mueve y ningún otro SKU entra a esas ubicaciones.
+  const SEG = /SEG/i;
+  const { rows: segRows } = await q(`SELECT upper(cd) AS cd, ubicacion FROM ubic_maestro WHERE operacion ILIKE '%SEG%'`).catch(() => ({ rows: [] }));
+  const ubicSeg = new Set(segRows.map((r) => r.cd + '|' + r.ubicacion));
+  const slot = new Map(ubs.map((u, i) => [u.ubicacion, { ...u, i, usados: 0, fijos: 0, uni: 0, capU: capU(u.ubicacion), clases: {}, skus: [], seg: SEG.test(u.piso || '') || ubicSeg.has(dest + '|' + u.ubicacion) }]));
 
   // stock por SKU y CD, y SKU por ubicación (para saber qué ubicaciones de origen quedan vacías)
   const filas = (await filasDeCarga(d.carga.id)).filter((r) => r.cd && r.sku && r.ubic && r.qty > 0);
@@ -164,11 +169,16 @@ async function calcular(o = {}) {
 
   // 1) lo que se queda fijo en el CD destino: departamentos excluidos (no se mueven) y, en modo mantener, todo lo actual
   const fijos = new Set(), salen = [];
+  // SKU de seguridad: con stock en una ubicación de seguridad de cualquier CD
+  const esSeg = (s) => [...s.porCd].some(([cdU, c]) => [...c.ubic.keys()].some((u) => ubicSeg.has(cdU + '|' + u)));
+  const seg = { fijos: 0, retenidos: 0, uniRetenidos: 0 };
   for (const s of sku.values()) {
     const sh = s.porCd.get(dest);
     if (!sh) continue;
     const m = matrizDe(s.sku);
-    if (excluidos.has(s.depto) || !reordenar) {
+    const deSeg = esSeg(s);
+    if (deSeg) seg.fijos++;
+    if (excluidos.has(s.depto) || !reordenar || deSeg) {
       fijos.add(s.sku);
       for (const [u, qty] of sh.ubic) { const sl = slot.get(u); if (sl) { sl.usados++; sl.fijos++; sl.uni += qty; sl.clases[m] = (sl.clases[m] || 0) + 1; sl.skus.push([s.sku, qty]); } }
     } else if (!enClases.has(m)) {
@@ -185,6 +195,8 @@ async function calcular(o = {}) {
   for (const s of sku.values()) {
     const m = matrizDe(s.sku);
     if (!enClases.has(m) || fijos.has(s.sku)) continue;
+    // de seguridad en otro CD: se queda en su zona de seguridad (no se lleva al CD destino)
+    if (esSeg(s)) { seg.retenidos++; seg.uniRetenidos += [...s.porCd.values()].reduce((t, c) => t + c.uni, 0); continue; }
     const fuentes = [...s.porCd.entries()].filter(([cdU, c]) => {
       if (cdU === dest) return reordenar;
       if (!origen.has(cdU)) return false;
@@ -205,7 +217,7 @@ async function calcular(o = {}) {
   //    cupo (capacidad de la ubicación / SKU por ubicación); el resto queda de reserva en su CD de origen. Modo 'todo':
   //    todo el stock del SKU, siguiendo en las ubicaciones siguientes (ocupa un cupo en cada una).
   let ptr = 0;
-  const lleno = (sl) => sl.usados >= cap || sl.uni >= sl.capU;
+  const lleno = (sl) => sl.seg || sl.usados >= cap || sl.uni >= sl.capU;   // en seguridad no entra nada nuevo
   const movs = [], noCaben = [], ubicados = [];
   const movido = new Set();   // cd|ubic|sku que queda vacío al mover
   let reserva = 0;
@@ -323,6 +335,13 @@ async function calcular(o = {}) {
   // ubicación simulada de cada SKU en el CD destino (la de más unidades): la usa el recorrido de picking en el layout
   const skuSim = new Map();
   for (const sl of slot.values()) for (const [k, n] of sl.skus) { const x = skuSim.get(k); if (!x || n > x[1]) skuSim.set(k, [sl.ubicacion, n]); }
+  // lo que se queda fijo (seguridad, deptos excluidos, modo mantener) sigue en su ubicación actual aunque esa ubicación no
+  // entre en la simulación (estado no utilizable, p. ej. «Por Bloquear»)
+  for (const k of fijos) {
+    if (skuSim.has(k)) continue;
+    const sh = sku.get(k)?.porCd.get(dest);
+    if (sh) { let m = null; for (const [u, qty] of sh.ubic) if (!m || qty > m[1]) m = [u, qty]; if (m) skuSim.set(k, m); }
+  }
   const usadas = ubs.filter((u) => slot.get(u.ubicacion).usados > 0).length;
   const totCupos = ubs.length * cap, cuposUsados = ubs.reduce((t, u) => t + slot.get(u.ubicacion).usados, 0);
   return {
@@ -334,6 +353,7 @@ async function calcular(o = {}) {
       uniSh3: ubs.reduce((t, u) => t + slot.get(u.ubicacion).uni, 0), capUnidades: capModo === 'libre' ? null : ubs.reduce((t, u) => t + slot.get(u.ubicacion).capU, 0),
       multiUbic: ubicados.filter((u) => u.n > 1).length,
       salen: salen.length, uniSalen: salen.reduce((t, x) => t + x.uni, 0), retenidos: retenidos.skus, uniRetenidos: retenidos.uni,
+      segFijos: seg.fijos, segRetenidos: seg.retenidos, uniSegRetenidos: seg.uniRetenidos, ubicSeg: ubs.filter((u) => slot.get(u.ubicacion).seg).length,
       minOrigen, bajoMinimo: bajoMin.skus.size, uniBajoMinimo: bajoMin.uni, ubicBajoMinimo: bajoMin.pos },
     porClase,
     porOrigen: [...porOrigen.values()].map((x) => ({ cd: x.cd, skus: x.skus.size, uni: x.uni, movs: x.movs, ubic: x.ubic.size, liberadas: liberadas.get(up(x.cd)) || 0 })).sort((a, b) => b.skus - a.skus),

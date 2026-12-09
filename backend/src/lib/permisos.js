@@ -6,7 +6,7 @@ export const PERMISOS = [
   ['Operación', [
     ['op.resumen', 'Resumen'], ['op.almacenamiento', 'Por almacenar'], ['op.recepcion', 'Almacenado'],
     ['op.pedidos', 'Flujo de pedidos'], ['op.control', 'Control por hora'], ['op.cierre', 'Cierre de turno (ver)'],
-    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda']]],
+    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.empaque', 'Simulador de empaque: estaciones, tiempos muertos y productividad (Active)'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda']]],
   ['Gestión diaria', [
     ['gd.asignacion', 'Asignación del día (ver)'], ['gd.asignacion.config', 'Asignación del día: ver configuración (CD activos y reservadas)'],
     ['gd.asignacion.base', 'Asignación del día: cargar Base del inicio de la jornada'], ['gd.asignacion.generar', 'Asignación del día: generar y regenerar la asignación'], ['gd.tareas', 'Tareas'], ['gd.conciliacion', 'Conciliación'],
@@ -54,7 +54,8 @@ export const REGLAS = [
   R('POST', '/cargas/agenda', 'da.cargas', 'op.agendamiento'),
   R('POST', '/cargas/[^/]+', 'da.cargas'),
   R('DELETE', '/cargas/[^/]+', 'da.cargas'),
-  R('POST', '/olas/(pivot|detalle|consumo)', 'op.olas'),          // consultas con filtros en el cuerpo
+  R('POST', '/olas/(pivot|detalle|consumo)', 'op.olas'),
+  R('POST', '/olas/sql(/actualizar)?', 'da.cargas', 'op.olas'),   // Simulador de olas desde SQL Server          // consultas con filtros en el cuerpo
   // Datos: metas, calendario, causas y parámetros
   R('(PUT|POST|PATCH)', '/config/.*', 'da.configuracion'),
   // Continuidad
