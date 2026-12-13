@@ -15,11 +15,12 @@ import { historiaClases } from '../gestion/services/historiaClases.js';
 import { agendaOsr, archivoAgendaOsr } from '../gestion/services/agendaOsr.js';
 import { opcionesLayout, simularLayout, archivoLayout, guardarExcluidos } from '../gestion/services/layout.js';
 import { cargarMaestro, infoMaestro } from '../gestion/services/ubicMaestro.js';
-import { optimizacion, generarReasignacion, simularOsr, generarIngresoOsr, consolidacionCds, archivoConsolidacionCds,
+import { optimizacion, generarReasignacion, simularOsr, generarIngresoOsr, archivoIngresoOsr, consolidacionCds, archivoConsolidacionCds,
   consolidacionInterna, archivoConsolidacionInterna } from '../gestion/services/optimizacion.js';
 import { cargarProyeccion, borrarProyeccion, simularAbastecimiento, archivoAbastecimiento, versionesProyeccion, activarVersionProyeccion } from '../gestion/services/abastecimientoOsr.js';
 import { configEventos, guardarConfigEventos, restablecerConfigEventos, deptosEventos, simularTodo, simularEvento, archivoEvento, archivoTodo } from '../gestion/services/eventosOsr.js';
 import { cargarVentaCd, borrarVentaCd, participacion, archivoParticipacion } from '../gestion/services/participacionCd.js';
+import { consultaLogOsr, archivoLogOsr, guardarParams as guardarParamsLog, guardarPolitica as guardarPoliticaLog, ponerManual as ponerManualLog, ponerError as ponerErrorLog, guardarFragil as guardarFragilLog, cargarStockLog, importarAjustes as importarAjustesLog } from '../gestion/services/logOsr.js';
 import { subirParticipacion, archivoSubirParticipacion } from '../gestion/services/subirParticipacionOsr.js';
 import { planEvento, archivoPlanEvento, ventaEvento } from '../gestion/services/planEvento.js';
 import { stockGeneral, archivoStockGeneral } from '../gestion/services/stockGeneral.js';
@@ -167,7 +168,25 @@ app.post('/layout/maestro', subir.single('archivo'), r(async (req) => {
 app.post('/layout/simular', r((req) => simularLayout(req.body || {})));
 app.get('/layout/excel', r(async (req, res) => { let o = {}; try { o = JSON.parse(req.query.p || '{}'); } catch { /* parámetros inválidos: por defecto */ } enviarXlsx(res, await archivoLayout(o)); }));
 app.post('/layout/excluidos', r((req) => guardarExcluidos(req.body?.deptos)));
+// ---- Log_OSR: criterio y maestro de Logística OSR
+app.get('/log-osr', r(async (req) => consultaLogOsr(req.query)));
+app.get('/log-osr/excel', r(async (req, res) => enviarXlsx(res, await archivoLogOsr(req.query))));
+app.put('/log-osr/params', r(async (req) => guardarParamsLog(req.body || {})));
+app.put('/log-osr/politica', r(async (req) => guardarPoliticaLog(req.body?.tipo, req.body?.politica, req.body?.nota)));
+app.put('/log-osr/manual', r(async (req) => ponerManualLog(String(req.body?.sku || ''), req.body?.valor, req.body?.nota)));
+app.put('/log-osr/fragil', r(async (req) => guardarFragilLog(req.body || {})));
+app.put('/log-osr/error', r(async (req) => ponerErrorLog(String(req.body?.sku || ''), req.body?.tipo)));
+app.post('/log-osr/stock', subir.single('archivo'), r(async (req) => {
+  if (!req.file) throw Object.assign(new Error('Adjunta el archivo de stock (.xlsx o .csv).'), { status: 400 });
+  return cargarStockLog({ buffer: req.file.buffer, archivo: nombreArchivo(req.file), fecha: fechaDe(req) });
+}));
+app.post('/log-osr/ajustes', subir.single('archivo'), r(async (req) => {
+  if (!req.file) throw Object.assign(new Error('Adjunta el archivo con SKU y ajuste (Y / N).'), { status: 400 });
+  return importarAjustesLog({ buffer: req.file.buffer });
+}));
+
 app.post('/optimizacion/osr/simular', r((req) => simularOsr(req.body || {})));
+app.get('/optimizacion/osr/ingreso/excel', r(async (req, res) => enviarXlsx(res, await archivoIngresoOsr(req.query))));
 app.post('/optimizacion/osr/potencial', r((req) => potencialOsr(req.body || {})));
 app.post('/optimizacion/osr/agenda', r((req) => agendaOsr(req.body || {})));
 app.post('/optimizacion/osr/participacion', r((req) => subirParticipacion(req.body || {})));

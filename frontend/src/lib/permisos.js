@@ -3,7 +3,7 @@
 // Una vista puede tener un 4.º elemento: permisos que la abren desde un enlace de otro módulo sin mostrarla en el menú.
 // Datos, Cargas sale en el menú solo con da.cargas; quien pueda cargar algún archivo de su módulo la abre desde el botón
 // "(en Datos)" de ese módulo y ve solo sus tarjetas (cada tarjeta pide el suyo).
-const CARGAS = ['da.cargas', 'gd.asignacion.base', 'gd.conciliacion', 'gd.abc', 'gd.config', 'gd.osr', 'gd.participacion', 'gd.slow', 'gd.layout', 'op.agendamiento', 'co.inventario.cargar'];
+const CARGAS = ['da.cargas', 'gd.asignacion.base', 'gd.conciliacion', 'gd.abc', 'gd.config', 'gd.osr', 'gd.participacion', 'gd.slow', 'gd.layout', 'op.agendamiento', 'co.inventario.cargar', 'au.reclamos.cargar'];
 export const MODULOS = [
   ['ger', 'Dashboard gerencial', [['/gerencial', 'Dashboard gerencial', 'ge.dashboard'], ['/gerencial/evento', 'Reporte del evento OSR', 'ge.dashboard']]],
   ['ctl', 'Operación', [
@@ -17,7 +17,7 @@ export const MODULOS = [
   ['slot', 'Sloting', [
     // Stock general usa el permiso de ABC / XYZ
     ['/gestion/stock', 'Stock general', 'gd.abc'], ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
-    ['/gestion/osr', 'Abastecimiento OSR', 'gd.osr'], ['/gestion/osr-historia', 'Evolución OSR', 'gd.osr'], ['/gestion/participacion', 'Participación por CD', 'gd.participacion'],
+    ['/gestion/osr', 'Abastecimiento OSR', 'gd.osr'], ['/gestion/osr-historia', 'Evolución OSR', 'gd.osr'], ['/gestion/log-osr', 'Datos Logísticos OSR', 'gd.osr'], ['/gestion/participacion', 'Participación por CD', 'gd.participacion'],
     ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'], ['/gestion/layout', 'Layout', 'gd.layout'], ['/gestion/recorrido', 'Recorrido de picking', 'gd.recorrido'],
     // Movimientos de SKU: su ruta sigue en /inventario y con su permiso de Gestión de inventario
     ['/inventario/movimientos', 'Movimientos de SKU', 'co.inventario.movimientos']]],

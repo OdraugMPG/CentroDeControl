@@ -6,16 +6,19 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
 import { api, API_URL, qs as aQs } from '../../lib/api.js';
-import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
-import Grafico from '../../components/Grafico.jsx';
+import { Card, Cargando, PageHead } from '../../components/ui.jsx';
 import SelDeptos from '../gestion/SelDeptos.jsx';
 import TrazabilidadActive from './TrazabilidadActive.jsx';
 import CausasReclamos from './CausasReclamos.jsx';
+import AlertasProceso from './AlertasProceso.jsx';
+import Cobros, { Ficha360 } from './Cobros.jsx';
+import ResumenReclamos from './ResumenReclamos.jsx';
 import { TablaOrden } from '../control/Recepcion.jsx';
-import { N, pctf, css, dmy, dm, fechaHora } from '../../lib/fmt.js';
+import { N, dmy, fechaHora } from '../../lib/fmt.js';
 import { useRecordado } from '../../lib/recordar.js';
 
-const VISTAS = [['resumen', 'Resumen'], ['causas', 'Causas'], ['reclamos', 'Reclamos por SKU'], ['traza', 'Trazabilidad Active'], ['skus', 'SKU reclamados'], ['cargas', 'Cargas']];
+// La antigua «Vista 360» quedó dentro del Resumen (gráficos) y la ficha de un SKU se abre desde ahí o desde Cobros.
+const VISTAS = [['resumen', 'Resumen'], ['alertas', 'Alertas tempranas'], ['causas', 'Causas'], ['tracking', 'Tracking'], ['reclamos', 'Reclamos por SKU'], ['traza', 'Trazabilidad Active'], ['skus', 'SKU reclamados'], ['cobros', 'Cobros'], ['cargas', 'Cargas']];
 const VACIO = { desde: '', hasta: '', estado: '', subtipo: '', situacion: '', responsable: '', creador: '', buscar: '', ventana: '' };
 const chico = (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>;
 const estadoTag = (v, x) => <span className={`st ${x.abierto ? 'abierta' : 'cerrada'}`}>{v || '—'}</span>;
@@ -33,56 +36,13 @@ function TextoLargo({ v, largo = 110 }) {
 }
 const COL_SKU = { 'Pickeado y con stock hoy': '', 'Pickeado, sin stock hoy': 'warn', 'Pickeado en 2 o más CD': 'warn', 'Sin picking en la ventana y sin stock hoy': 'bad', 'Sin picking en la ventana, con stock hoy': 'bad' };
 
-function Grupo({ titulo, filas, etiqueta, hint, extra, className = 's6' }) {
-  const tot = filas.reduce((a, x) => a + x.n, 0);
-  return (
-    <Card className={className} title={titulo} hint={hint}>
-      <TablaOrden filas={filas} inicial={['n', -1]} max={10} clave={(x) => x.k} cols={[
-        ['k', etiqueta, false, chico], ['n', 'Cantidad', true, N], ['pct', '%', true, (_, x) => pctf(tot ? x.n / tot : 0)], ['abiertos', 'Abiertos', true, N], ...(extra || [])]} />
-    </Card>
-  );
-}
-
-function Resumen({ r }) {
-  const t = r.tot;
-  const graf = {
-    labels: r.porDia.map((x) => dm(x.fecha)),
-    datasets: [
-      { label: 'Abiertos', data: r.porDia.map((x) => x.abiertos), backgroundColor: css('--red'), borderRadius: 3, borderSkipped: false, maxBarThickness: 32 },
-      { label: 'Cerrados', data: r.porDia.map((x) => x.cerrados), backgroundColor: css('--teal'), borderRadius: 3, borderSkipped: false, maxBarThickness: 32 },
-    ],
-  };
-  return (
-    <>
-      <Kpis items={[['Reclamos', N(t.reclamos)], ['Abiertos', N(t.abiertos), t.abiertos ? 'warn' : ''], ['Abiertos hace más de 7 días', N(t.abiertos7), t.abiertos7 ? 'bad' : ''],
-        ['Días promedio al cierre', t.diasCierre === null ? '—' : t.diasCierre.toFixed(1)], ['Líneas SKU (separadas)', N(t.lineas)], ['SKU distintos', N(t.skus)],
-        ['Reclamos con varios SKU', N(t.conVariosSku)], ['SKU en 2 o más reclamos', N(t.recurrentes)], ['Con SERNAC', N(t.sernac), t.sernac ? 'bad' : '']]} />
-      <div className="grid" style={{ marginTop: 12 }}>
-        <Card className="s8" title="Reclamos por fecha de reclamo" hint="Por estado actual del reclamo (el de la última carga).">
-          {r.porDia.length ? <Grafico apilado alto={260} label="Reclamos por fecha de reclamo" datos={graf} /> : <p className="empty">Sin reclamos con estos filtros.</p>}
-        </Card>
-        <Card className="s4" title="CD de picking de los SKU reclamados"
-          hint={`CD donde se pickeó el SKU en los ${r.ventana} días previos a la entrega comprometida (o al reclamo, si es anterior). Es el CD probable de preparación: el picking por CD no trae la OC, así que se cruza por SKU y fecha.`}>
-          <TablaOrden filas={r.porCd} inicial={['n', -1]} clave={(x) => x.k} cols={[
-            ['k', 'CD', false, chico], ['n', 'Líneas SKU', true, N], ['pct', '%', true, (_, x) => pctf(t.lineas - t.noSku ? x.n / (t.lineas - t.noSku) : 0)], ['abiertos', 'Abiertos', true, N],
-            ['multi', 'Pickeado en 2+ CD', true, (v) => <span title="En la ventana el SKU se pickeó en más de un CD: el CD mostrado es el de más unidades.">{N(v)}</span>]]} />
-        </Card>
-        <Grupo titulo="Situación del caso (según la descripción)" filas={r.porSituacion} etiqueta="Situación"
-          hint="Se lee la Descripción del caso y el Mensaje del cliente. Si el texto calza con varias situaciones, cuenta la primera de la lista (de la más grave a la más general); las demás se ven en la vista Reclamos por SKU."
-          extra={[['sernac', 'SERNAC', true, N]]} />
-        <Grupo titulo="Situación del SKU en el sistema" filas={r.porEstadoSku} etiqueta="Situación del SKU"
-          hint={`Cada SKU de cada reclamo por separado: si se pickeó en los ${r.ventana} días previos a la entrega (y en cuántos CD) y si hoy tiene stock en la Base. «Sin picking»: no hay registro de picking del SKU en esa ventana (posible quiebre o no salió del CD).`} />
-        <Grupo className="s12" titulo="Por departamento del SKU" filas={r.porDepto} etiqueta="Depto" hint="Líneas SKU por el depto de la última Base de stock. «Sin dato»: el SKU no está en la Base (sin stock hoy o no es un SKU)." />
-      </div>
-    </>
-  );
-}
-
 export default function Auditoria() {
   const { puede } = useApp();
-  const [vista, setVista] = useRecordado('auditoria:vista', 'resumen');
+  const [vistaGuardada, setVista] = useRecordado('auditoria:vista', 'resumen');
+  const vista = VISTAS.some(([k]) => k === vistaGuardada) ? vistaGuardada : 'resumen';   // «v360» guardada de antes → Resumen
   const [f, setF] = useRecordado('auditoria:filtros', VACIO);
   const [busca, setBusca] = useState(() => f.buscar || '');
+  const [sku360, setSku360] = useState('');
   const q = aQs(f);
   const d = useCarga(() => api.get(`/auditoria/reclamos?${q}`), [q]);
   const r = d.data;
@@ -98,6 +58,7 @@ export default function Auditoria() {
     <>
       <PageHead title="Reclamos de clientes" sub={ult ? `Última carga: ${ult.archivo} · ${fechaHora(new Date(ult.cargado_en).getTime())}${ult.cargado_por ? ` · ${ult.cargado_por}` : ''}. Cada carga actualiza los reclamos por su Código.` : 'Carga el archivo de reclamos de clientes (Excel) en Datos para comenzar.'}>
         {puede('au.reclamos.cargar', 'da.cargas') && <Link className="btn" to="/cargas#carga-reclamos">Cargar reclamos (en Datos)</Link>}
+        {r && !r.sinDatos && <a className="btn" href={`${API_URL}/auditoria/alertas/reporte`} title="Excel con resumen, gráficos, tablas dinámicas y las bases de reclamos y auditoría. Tarda unos 20 segundos.">Descargar reporte gerencial</a>}
         {r && !r.sinDatos && <a className="btn" href={`${API_URL}/auditoria/reclamos/excel?${q}`}>Exportar a Excel</a>}
       </PageHead>
       {!r ? <Cargando error={d.error} /> : r.sinDatos ? <p className="empty">Aún no hay reclamos cargados.</p> : <>
@@ -122,8 +83,12 @@ export default function Auditoria() {
           Cruces: stock por CD de la Base del {r.base ? dmy(r.base.fecha) : '—'} y picking por CD cargado del {r.cobertura?.desde ? `${dmy(r.cobertura.desde)} al ${dmy(r.cobertura.hasta)}` : '—'}
           {r.cobertura?.desde ? '. Los reclamos de antes de esa fecha quedan «Sin picking».' : '.'}
         </p>
-        <div className="row" style={{ gap: 6, margin: '4px 0 12px', flexWrap: 'wrap' }}>{VISTAS.map(([k, t]) => <button key={k} type="button" className={vista === k ? 'btn' : 'ghost'} aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>)}</div>
-        {vista === 'resumen' && <Resumen r={r} />}
+        <div className="row" style={{ gap: 6, margin: '4px 0 12px', flexWrap: 'wrap' }}>{VISTAS.map(([k, t]) => <button key={k} type="button" className={vista === k ? 'btn' : 'ghost'} aria-pressed={vista === k} onClick={() => { setSku360(''); setVista(k); }}>{t}</button>)}</div>
+        {vista === 'resumen' && (sku360
+          ? <Ficha360 key={sku360} buscar={sku360} setBuscar={(x) => { setSku360(x); window.scrollTo(0, 0); }} />
+          : <ResumenReclamos r={r} q={q} ir={(k) => { setVista(k); window.scrollTo(0, 0); }}
+              filtrar={(k, v) => { setF({ ...f, [k]: v }); setVista('reclamos'); }}
+              ver360={(x) => { setSku360(x); window.scrollTo(0, 0); }} />)}
         {vista === 'reclamos' && <Card title={`Reclamos por SKU (${N(r.nDetalle)} líneas de ${N(r.nReclamos)} reclamos)`}
           hint={`Una línea por cada SKU del reclamo (la celda SKU separada por coma), porque cada SKU puede tener una situación distinta en el sistema. CD de picking: el CD con más unidades pickeadas del SKU en los ${r.ventana} días previos a la entrega.${r.nDetalle > r.limite ? ` Se muestran ${N(r.limite)} líneas: el Excel trae todas.` : ''}`}>
           <TablaOrden filas={r.detalle} inicial={['fecha_reclamo', -1]} max={100} clave={(x) => `${x.codigo}-${x.sku}`} cols={[
@@ -141,7 +106,10 @@ export default function Auditoria() {
           <p className="hint" style={{ marginTop: 6 }}>* El SKU se pickeó en más de un CD en la ventana: pasa el mouse para ver el reparto. Pasa el mouse sobre la situación del caso para ver todas las situaciones que se detectaron en el texto.</p>
         </Card>}
         {vista === 'traza' && <TrazabilidadActive q={q} />}
+        {vista === 'alertas' && <AlertasProceso />}
+        {vista === 'cobros' && <Cobros ver360={(x) => { setSku360(x); setVista('resumen'); window.scrollTo(0, 0); }} />}
         {vista === 'causas' && <CausasReclamos q={q} />}
+        {vista === 'tracking' && <CausasReclamos q={q} tracking />}
         {vista === 'skus' && <Card title={`SKU reclamados (${N(r.tot.skus)})`} hint="Cuántos reclamos tiene cada SKU y en qué CD se pickeó en cada caso. Los SKU con varios reclamos son los primeros a auditar (ubicación, inventario y etiquetado).">
           <TablaOrden filas={r.topSkus} inicial={['reclamos', -1]} max={100} clave={(x) => x.sku} cols={[
             ['sku', 'SKU'], ['desc', 'Descripción', false, chico], ['depto', 'Depto', false, chico], ['log', 'Log. OSR'], ['reclamos', 'Reclamos', true, N], ['unidades', 'Unidades reclamadas', true, N],

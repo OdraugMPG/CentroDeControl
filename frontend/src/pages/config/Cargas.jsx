@@ -1,6 +1,6 @@
 // Carga de todos los archivos del sistema, agrupados por módulo: extracciones del WMS (Operación), archivos de Gestión diaria
 // (stock, avance del turno, historia de ventas, ubicaciones reservadas, Pro_Evt, picking por CD, listado slow moving) y el
-// calendario de inventario (Continuidad). Cada carga tiene su modelo descargable con las columnas que lee el sistema.
+// calendario de inventario (Continuidad) y el acta de cobro (Auditoría). Cada carga tiene su modelo descargable con las columnas que lee el sistema.
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
@@ -28,7 +28,7 @@ const detalle = c => c.tipo === 'pedidos'
   : c.tipo === 'agenda' ? `${N(c.resumen.lotes)} lotes, ${N(c.resumen.unidades)} un., citas del ${dmy(c.resumen.desde)} al ${dmy(c.resumen.hasta)}`
   : c.tipo === 'recepcion' ? `${c.resumen.citas} citas` : c.tipo === 'olas' ? `${N(c.resumen.unidades)} un., ${N(c.resumen.ods)} OD` : `${c.resumen.zonas || 0} zonas, ${c.resumen.lpns || 0} LPN, ${c.resumen.reposiciones || 0} reposiciones`;
 
-// Archivos de Gestión diaria y Continuidad: [id, título, ayuda, URL de carga, permisos, modelo, vista del módulo, resultado]
+// Archivos de Gestión diaria, Continuidad y Auditoría: [id, título, ayuda, URL de carga, permisos, modelo, vista del módulo, resultado]
 const ARCHIVOS = {
   gestion: [
     ['avances', 'Avance del turno (Conciliación)', 'El archivo del turno que se descarga en Tareas o Mi turno, con ESTADO, Unid. reales y Observación completados. Actualiza las tareas sin digitar.',
@@ -74,6 +74,14 @@ const ARCHIVOS = {
         ? `Programación: ${N(r.filas)} ubicaciones, fechas CE del ${dmy(r.desde)} al ${dmy(r.hasta)} (operación del ${dmy(r.opDesde)} al ${dmy(r.opHasta)})${r.reprogramadas ? `, ${N(r.reprogramadas)} re-programadas` : ''}${r.reprogAntigua ? `. ${N(r.reprogAntigua)} con Re-Programación de un ciclo anterior quedaron en su fecha programada` : ''}${r.reemplazadas ? `. Se reemplazaron ${N(r.reemplazadas)} ubicaciones que había${r.todo ? ' (toda la programación anterior)' : ' en ese rango'}` : ''}${r.sinFecha ? `. ${N(r.sinFecha)} filas sin fecha programada se omitieron` : ''}.`
         : `Resultado de la toma: ${N(r.filas)} líneas en ${N(r.ubicaciones)} ubicaciones, del ${dmy(r.desde)} al ${dmy(r.hasta)}.`)],
   ],
+  auditoria: [
+    ['actas', 'Base de actas de cobro (Base_Acta_Cobro)', 'El Excel de actas de cobro a las agencias externas, tal como lo usas (hoja BASE ACTA, con NUM_ACTA, FECHA_ACTA, SKU y una columna VERDADERO / FALSO por empresa). Cada carga reemplaza la base completa, así que sube siempre el archivo acumulado. Se analiza en Auditoría, pestañas Cobros y Vista 360. Puede tardar hasta 1 minuto.',
+      '/auditoria/cobros/cargar', ['au.reclamos.cargar'], null, ['/auditoria', 'Auditoría (pestaña Cobros)'],
+      r => `${N(r.filas)} registros, ${N(r.sinEmpresa)} sin empresa.`],
+    ['usuarios', 'Usuarios y empresa (DB_User_EMP)', 'Una fila por usuario con las columnas usuario, nombre y empresa. Súbelo cuando haya cambios de usuarios: agrega los nuevos y actualiza el nombre y la empresa de los que ya estaban. Los que no vienen en el archivo se conservan.',
+      '/auditoria/usuarios-empresa/cargar', ['au.reclamos.cargar', 'da.cargas'], null, null,
+      r => `${N(r.filas)} usuarios leídos: ${N(r.nuevos)} nuevos, ${N(r.cambiados)} con cambios. Quedan ${N(r.total)} en total.`],
+  ],
 };
 
 /** Tarjeta de carga de un archivo con su modelo, el resultado de la última carga y el acceso a la vista que lo usa. */
@@ -105,7 +113,7 @@ function CargaArchivo({ id, titulo, ayuda, url, modeloTipo, ir, mensaje, campo }
         <input type="checkbox" checked={anterior} onChange={e => setAnterior(e.target.checked)} />
         Programación definitiva: reemplaza toda la programación de CE cargada, no solo las fechas del archivo (las asignaciones y los resultados se conservan)</label>}
       <SubirArchivo onFile={subir} disabled={subiendo} texto={subiendo ? 'Procesando…' : 'Elegir archivo'} />
-      <p className="hint" style={{ marginTop: 8 }}>{Array.isArray(modeloTipo) ? modeloTipo.map(([t, l]) => <span key={t}><LinkModelo tipo={t} texto={l} /> · </span>) : <><LinkModelo tipo={modeloTipo} /> · </>}<Link to={ir[0]}>Ir a {ir[1]}</Link></p>
+      <p className="hint" style={{ marginTop: 8 }}>{!modeloTipo ? null : Array.isArray(modeloTipo) ? modeloTipo.map(([t, l]) => <span key={t}><LinkModelo tipo={t} texto={l} /> · </span>) : <><LinkModelo tipo={modeloTipo} /> · </>}{ir && <Link to={ir[0]}>Ir a {ir[1]}</Link>}</p>
       {res && <p className={`msg ${res.ok ? '' : 'err'}`} role="status">{res.t}</p>}
     </section>
   );
@@ -189,7 +197,7 @@ const patronDe = (n) => String(n).toLowerCase().replace(/\.[a-z0-9]+$/, '').repl
   .replace(/[^a-záéíóúñ]+/g, ' ').trim() || '(solo fecha)';   // la Base de stock suele llamarse solo con la fecha (28-11-2026AM.xlsx)
 // sugerencias por nombre cuando aún no hay uno recordado (en orden: la primera que calce)
 const SUGERENCIAS = [
-  [/vac[ií]o|empty/, 'osrvacios'], [/pkt|picking/, 'venta'], [/seg[ _]?alm|actividad/, 'actividad'], [/kisoft|slot/, 'osrslots'], [/capacidad|rack/, 'osrcap'],
+  [/acta|cobro/, 'actas'], [/db[ _]?user|user[ _]?emp|usuarios/, 'usuarios'], [/vac[ií]o|empty/, 'osrvacios'], [/pkt|picking/, 'venta'], [/seg[ _]?alm|actividad/, 'actividad'], [/kisoft|slot/, 'osrslots'], [/capacidad|rack/, 'osrcap'],
   [/distrib|totes/, 'osrtotes'], [/pro[ _]?evt|proyecc/, 'proevt'], [/agenda/, 'agenda'], [/olas|simulador/, 'olas'],
   [/alm[ _]?user|almacenad/, 'almacenado'], [/pendiente|por almacenar/, 'almacenamiento'], [/flujo|pedido/, 'pedidos'],
   [/recepci|citas/, 'recepcion'], [/maestro|ubicacion/, 'ubicaciones'], [/reservad|blq/, 'reservadas'], [/reclamo|csi/, 'reclamos'],
@@ -213,7 +221,7 @@ function CargaRapida({ alTerminar }) {
       const c = await api.post(`/cargas/${tipo}`, fd);
       return `${N(c.filas)} filas. ${detalle(c)}`;
     }]),
-    ...[...ARCHIVOS.gestion, ...ARCHIVOS.continuidad].filter(([id]) => id !== 'avances').map(([id, titulo, , url, permisos, , , mensaje, campo]) => [id, titulo, id === 'venta' ? 2 : 3, puede(...permisos), async (f, fecha) => {
+    ...[...ARCHIVOS.gestion, ...ARCHIVOS.continuidad, ...ARCHIVOS.auditoria].filter(([id]) => id !== 'avances').map(([id, titulo, , url, permisos, , , mensaje, campo]) => [id, titulo, id === 'venta' ? 2 : 3, puede(...permisos), async (f, fecha) => {
       const fd = new FormData(); fd.append('archivo', f);
       if (campo === 'fecha') fd.append('fecha', fecha);
       return mensaje(await api.post(url, fd));
@@ -390,7 +398,7 @@ export default function Cargas() {
   };
   const tarjetas = (lista) => lista.filter(([, , , , permisos]) => puede(...permisos)).map(([id, titulo, ayuda, url, , modeloTipo, ir, mensaje, campo]) => (
     <CargaArchivo key={id} id={id} titulo={titulo} ayuda={ayuda} url={url} modeloTipo={modeloTipo} ir={ir} mensaje={mensaje} campo={campo} />));
-  const gestion = tarjetas(ARCHIVOS.gestion), continuidad = tarjetas(ARCHIVOS.continuidad);
+  const gestion = tarjetas(ARCHIVOS.gestion), continuidad = tarjetas(ARCHIVOS.continuidad), auditoria = tarjetas(ARCHIVOS.auditoria);
   return (
     <>
       <PageHead title="Cargas de archivos" sub="Todos los archivos del sistema se cargan aquí. Cada carga tiene su modelo descargable con las columnas que se leen. Todos los usuarios ven la información apenas se carga." />
@@ -416,6 +424,10 @@ export default function Cargas() {
       {continuidad.length > 0 && <>
         <Grupo titulo="Continuidad" />
         <div className="grid">{continuidad}</div>
+      </>}
+      {auditoria.length > 0 && <>
+        <Grupo titulo="Auditoría" />
+        <div className="grid">{auditoria}</div>
       </>}
       {ops && <Card title="Historial de extracciones" hint="Una extracción de pedidos solo se puede eliminar si es la última, porque las siguientes se calcularon comparando contra ella.">
         {!d.data ? <Cargando error={d.error} /> : d.data.length ? <div className="tscroll"><table>

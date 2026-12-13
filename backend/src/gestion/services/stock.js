@@ -1,5 +1,8 @@
 import { q, tx } from '../db.js';
 import { leerBase } from '../engine/base.js';
+import { actualizarMaestro } from './logOsr.js';
+import { leerParametros } from './parametros.js';
+import { up } from '../engine/util.js';
 
 const COLS = ['cd', 'sku', 'descripcion', 'marca', 'depto', 'piso', 'zona_pasillo', 'pasillo', 'bahia', 'nivel', 'ubicacion', 'qty', 'fecha_ult_alm', 'dias', 'ventas', 'temporada', 'costo', 'log_osr'];
 const TIPOS = ['text', 'text', 'text', 'text', 'text', 'text', 'text', 'text', 'text', 'text', 'text', 'numeric', 'date', 'numeric', 'numeric', 'text', 'numeric', 'text'];
@@ -9,7 +12,7 @@ const cache = new Map();
 
 /** Guarda un archivo de stock (INICIO o CIERRE). Devuelve la carga creada. */
 export async function guardarCarga({ buffer, archivo, fecha, tipo, turno }) {
-  const base = leerBase(buffer, archivo);
+  const base = leerBase(buffer, archivo, { cdOsr: up((await leerParametros()).cdOsr) || 'OSR' });
   const carga = await tx(async (c) => {
     const { rows } = await c.query(
       'INSERT INTO cargas (fecha, tipo, turno, archivo, filas, columnas, avisos) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
@@ -24,6 +27,8 @@ export async function guardarCarga({ buffer, archivo, fecha, tipo, turno }) {
     return rows[0];
   });
   cache.set(carga.id, base.filas);
+  // Log_OSR: cada stock del inicio actualiza el maestro de Logística OSR (si falla, la carga del stock no se ve afectada)
+  if (tipo === 'INICIO' && base.hayAtributos) await actualizarMaestro({ cargaId: carga.id, fecha: carga.fecha, skus: base.skus, origen: archivo }).catch((e) => console.error('Log_OSR:', e.message));
   return { carga, base };
 }
 

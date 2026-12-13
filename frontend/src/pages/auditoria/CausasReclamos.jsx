@@ -183,7 +183,8 @@ function BaseComparacion({ R, alTerminar }) {
   );
 }
 
-export default function CausasReclamos({ q }) {
+// tracking: pestaña «Tracking», solo el diagnóstico por SKU reclamado; sin él, la pestaña «Causas» (análisis y patrones)
+export default function CausasReclamos({ q, tracking = false }) {
   const [todas, setTodas] = useState(false);
   const [etapa, setEtapa] = useState('');
   const [dim, setDim] = useState('putwall');
@@ -217,6 +218,7 @@ export default function CausasReclamos({ q }) {
         <label className="row" style={{ gap: 6, alignItems: 'center', fontSize: 13 }}><input type="checkbox" checked={todas} onChange={(e) => setTodas(e.target.checked)} /> Incluir todas las situaciones</label>
         <a className="btn" href={`${API_URL}${url.replace('/diagnostico?', '/diagnostico/excel?')}`}>Exportar a Excel</a>
       </div>
+      {!tracking && <>
       <BaseComparacion R={r.resumen} alTerminar={d.recargar} />
 
       <Kpis items={[['SKU reclamados analizados', N(t.lineas)], ['Con registro en Active', N(t.conRegistro)],
@@ -252,7 +254,7 @@ export default function CausasReclamos({ q }) {
             <label className="row" style={{ gap: 6, alignItems: 'center', fontSize: 13, marginLeft: 8 }}><input type="checkbox" checked={soloDest} onChange={(e) => setSoloDest(e.target.checked)} /> Solo los que destacan</label>
           </div>
           {filasDim.length ? <TablaOrden filas={filasDim} inicial={['exceso', -1]} max={30} clave={(x) => x.k} cols={[
-            ['k', D.nombre], ['dias', 'Días', true, N], ['cartones', 'Cartones', true, N], ['reclamos', 'Cartones reclamados', true, N],
+            ['k', D.nombre], ...(filasDim[0]?.empresa ? [['empresa', 'Empresa', false, chico]] : []), ['dias', 'Días', true, N], ['cartones', 'Cartones', true, N], ['reclamos', 'Cartones reclamados', true, N],
             ['porMil', 'Por 1.000 cartones', true, (v) => v.toLocaleString('es-CL', { maximumFractionDigits: 1 })],
             ['esperados', 'Esperados', true, (v) => v.toLocaleString('es-CL', { maximumFractionDigits: 1 })],
             ['veces', 'Veces lo esperado', true, (v, x) => <b className={x.destaca ? 'bad' : ''}>{veces(v)}</b>]]} />
@@ -268,8 +270,9 @@ export default function CausasReclamos({ q }) {
           {p.lista.length ? <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>{p.lista.map((x) => <li key={x.u}>{x.u} <span className="muted">· {N(x.n)}</span></li>)}</ul> : <p className="muted" style={{ fontSize: 13 }}>—</p>}
         </div>)}</div>
       </Card>}
+      </>}
 
-      <Card title={`Diagnóstico por SKU reclamado (${N(r.n)})`}
+      {tracking && <Card title={`Diagnóstico por SKU reclamado (${N(r.n)})`}
         hint={`Haz clic en una línea para ver el caso completo en una ficha (con ← → pasas al anterior o siguiente). Unidades del SKU en cada etapa de su orden y la carga del cartón reclamado. «Factores»: prácticas de riesgo en ese cartón.${r.n > r.limite ? ` Se muestran ${N(r.limite)}: el Excel trae todos.` : ''}`}>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', margin: '0 0 8px' }}>
           {[['', 'Todas'], ...r.porEtapa.filter((x) => x.n).map((x) => [x.k, `${x.k} (${N(x.n)})`])].map(([k, l]) =>
@@ -289,7 +292,7 @@ export default function CausasReclamos({ q }) {
           ['salidaPutwall', 'Saca del putwall', false, chico],
           ['empacadores', 'Empacador', false, (v, x) => <span style={{ fontSize: 12.5 }} title={x.fPack ? `Empaque: ${x.fPack}` : ''}>{v || '—'}{x.estaciones ? <span className="muted"> · {x.estaciones}</span> : ''}</span>],
           ['situacion', 'Situación del caso', false, chico], ['cartones', 'Cartón', false, chico], ['ordenes', 'Orden', false, chico]]} />
-      </Card>
+      </Card>}
     </>
   );
 }

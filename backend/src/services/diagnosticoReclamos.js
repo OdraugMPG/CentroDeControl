@@ -11,6 +11,7 @@ import { cat } from '../lib/catalogos.js';
 import { fechaOperativa } from '../lib/turnos.js';
 import { libro } from '../gestion/services/tareas.js';
 import { reclamosCalculados } from './auditoria.js';
+import { conEmpresas, mapaEmpresas } from './usuariosEmpresa.js';
 
 const SISTEMA = /^(system|parimheuser|sys|integra|interfaz|batch)/i;
 const SIS_SQL = `'^(system|parimheuser|sys|integra|interfaz|batch)'`;
@@ -364,8 +365,15 @@ function diagnosticar(l, M0, cartonesCd, tu, cdDe) {
   });
   if (cambios.length) fac.push(`Cambio de turno: ${cambios.join(', ')}`);
   if (mias.some((o) => o.est.has('EMO08'))) fac.push('Pasó por EMO08');
+  // turno de la etapa donde se produjo el faltante (para el resumen gerencial)
+  const etapaT = { Pick: 'Pick', Putwall: 'Putwall', Empaque: 'Empaque', Despacho: 'Carga' }[etapa];
+  // si esa etapa no quedó registrada (no se alcanzó a ubicar en el putwall, cartón sin LOAD), el turno de la etapa anterior
+  const iT = etT.findIndex(([k]) => k === etapaT);
+  const ORD = ['Pick', 'Putwall', 'Empaque', 'Fin del empaque', 'Carga'];
+  const tF = iT >= 0 ? etT[iT][1] : etT.filter(([k]) => ORD.indexOf(k) < ORD.indexOf(etapaT)).pop()?.[1];
+  const turnoFalla = etapaT && tF ? tF.replace(/^\d{2}-\d{2}\s+/, '') : null;   // «22-11 Noche» → «Noche»
   return {
-    etapa, causa, faltan, flujo, evidencia: ev.join(' → '), carga, factores: fac.join(' · '), ...per, ...putw, turnos, cambioTurno: cambios.join(', '),
+    etapa, causa, faltan, flujo, evidencia: ev.join(' → '), carga, factores: fac.join(' · '), ...per, ...putw, turnos, cambioTurno: cambios.join(', '), turnoFalla,
     fPick: hm(fPick), fPack: hm(fPack), ordenes: uniq(M0.map((x) => x.orden)).join(', '), nCartones: nCart, reproceso, armado: arm.cartones, finPickOrden: hm(arm.finPick),
     otrosCartones: otras.map((o) => `${o.carton} (${o.u} u.${o.uSku ? `, ${o.uSku} del SKU` : ''}${o.loads.length ? `, LOAD ${hm(load1(o))}` : ', sin LOAD'})`).join(' · '),
   };
@@ -554,6 +562,25 @@ async function calcular(p = {}) {
     for (const x of enFalta) for (const u of t(x[k]).split(', ').filter(Boolean)) m.set(u, (m.get(u) || 0) + 1);
     return { k, nombre, lista: [...m].map(([u, n]) => ({ u, n })).sort((a, b) => b.n - a.n).slice(0, 10) };
   });
+  // resumen gerencial de los faltantes dentro del CD: el usuario de la etapa donde faltó (pick → picker, putwall → quien
+  // ubicó o sacó según la causa, empaque → empacador; en despacho no hay un responsable único), su empresa y el turno de esa etapa.
+  // Si en el putwall nadie alcanzó a ubicar, el último que tuvo el producto es el picker.
+  const empresas = await mapaEmpresas();
+  const respDe = (x) => {
+    const v = x.etapa === 'Pick' ? x.pickers : x.etapa === 'Putwall' ? (/ubicar/i.test(x.causa) ? x.ubicaPutwall || x.pickers : x.salidaPutwall) : x.etapa === 'Empaque' ? x.empacadores : '';
+    return t(v).split(', ').filter(Boolean);
+  };
+  const cuenta = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  const mU = new Map(), mE = new Map(), mT = new Map();
+  for (const x of enFalta) {
+    const us = respDe(x);
+    for (const u of us) cuenta(mU, u);
+    for (const e of uniq(us.map((u) => empresas.get(u.toLowerCase()) || 'Sin empresa'))) cuenta(mE, e);
+    if (!us.length) cuenta(mE, x.etapa === 'Despacho' ? 'Despacho (sin responsable único)' : 'Sin usuario');
+    cuenta(mT, x.turnoFalla || 'Sin turno');
+  }
+  const lista = (m) => [...m].map(([k, n]) => ({ k, n })).sort((a, b) => b.n - a.n);
+  const gerencial = { base: enFalta.length, porUsuario: lista(mU).slice(0, 40).map((x) => ({ ...x, empresa: empresas.get(x.k.toLowerCase()) || 'Sin empresa' })), porEmpresa: lista(mE), porTurno: lista(mT) };
   // patrones contra todos los cartones (solo cartones de este CD con registro)
   const conReg = uniq(filas.filter((x) => x.etapa !== 'Sin registro en Active').flatMap((x) => x.cartones.split(', ')));
   const resumen = await estadoResumen();
@@ -566,7 +593,7 @@ async function calcular(p = {}) {
     variosMomentos: filas.filter((x) => x.etapa === 'Completo en el CD' && /distinto momento/.test(x.causa)).length,
     sinRegistro: filas.filter((x) => x.etapa === 'Sin registro en Active').length,
   };
-  return { todas, situaciones: todas ? null : FALTANTE, tot, porEtapa, porCausa, personas, patrones: pat, resumen: { ...resumen, construyendo: !!construyendo }, filas };
+  return { todas, situaciones: todas ? null : FALTANTE, tot, porEtapa, porCausa, personas, gerencial, patrones: pat, resumen: { ...resumen, construyendo: !!construyendo }, filas };
 }
 
 export async function diagnosticoReclamos(p = {}) {
@@ -586,7 +613,7 @@ export async function diagnosticoReclamos(p = {}) {
 }
 
 export async function archivoDiagnostico(p = {}) {
-  const r = await calcular(p);
+  const r = await conEmpresas(await calcular(p));
   if (r.sinDatos || r.sinActividad) throw Object.assign(new Error('Faltan reclamos o actividad de Active cargados.'), { status: 404 });
   const pc = (v) => (v === null || v === undefined ? '' : Math.round(v * 1000) / 10);
   const r1 = (v) => (v === null || v === undefined ? '' : Math.round(v * 100) / 100);
@@ -615,8 +642,8 @@ export async function archivoDiagnostico(p = {}) {
       ['Empacador', 'Cartones'], ...E.empacadores.map((x) => [x.k, x.n]), [], ['Estación de origen (terminados ahí)', 'Cartones'], ...E.desdeOtra.map((x) => [x.k, x.n]),
       [], ['Estación de destino (derivados)', 'Cartones'], ...E.haciaOtra.map((x) => [x.k, x.n])], [44, 12, 14, 16, 14, 14, 12]]);
     for (const d of Object.values(P.dims)) {
-      hojas.push([d.nombre.slice(0, 31), [[d.nombre, 'Cartones', 'Días trabajados', 'Cartones reclamados', 'Reclamos por 1.000 cartones', 'Esperados (mismos días)', 'Exceso', 'Veces lo esperado', 'Destaca'],
-        ...d.filas.map((x) => [x.k, x.cartones, x.dias, x.reclamos, r1(x.porMil), r1(x.esperados), r1(x.exceso), r1(x.veces), x.destaca ? 'Sí' : ''])], [24, 10, 10, 12, 14, 14, 10, 10, 8]]);
+      hojas.push([d.nombre.slice(0, 31), [[d.nombre, 'Cartones', 'Días trabajados', 'Cartones reclamados', 'Reclamos por 1.000 cartones', 'Esperados (mismos días)', 'Exceso', 'Veces lo esperado', 'Destaca', ...(d.filas[0]?.empresa ? ['Empresa'] : [])],
+        ...d.filas.map((x) => [x.k, x.cartones, x.dias, x.reclamos, r1(x.porMil), r1(x.esperados), r1(x.exceso), r1(x.veces), x.destaca ? 'Sí' : '', ...(x.empresa ? [x.empresa] : [])])], [24, 10, 10, 12, 14, 14, 10, 10, 8, 18]]);
     }
   }
   return { buffer: libro(hojas), nombre: `Causas_reclamos_${new Date().toISOString().slice(0, 10)}.xlsx` };

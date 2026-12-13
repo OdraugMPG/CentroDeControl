@@ -8,7 +8,7 @@
 //  2. Tú inicias sesión y abres la pantalla «Seguimiento de la actividad del almacén». Si quieres, deja puestos otros
 //     filtros (por ejemplo los tipos de transacción): el robot solo cambia «Actividad Fecha y hora».
 //  3. Por cada tramo: pone la fecha y hora en «Avanzado», aplica, lee cuántos registros hay y pulsa «Exportar».
-//     Si Active responde con error (por ejemplo BAD_REQUEST por volumen), parte el tramo en dos y lo reintenta (hasta 15 min).
+//     Si Active responde con error (por ejemplo BAD_REQUEST por volumen), parte el tramo en dos y lo reintenta (hasta 1 min).
 //  4. Si el archivo del tramo ya existe, lo salta: se puede cortar y volver a lanzar sin repetir descargas.
 //  Deja un registro en log_descargas.csv (fecha, desde, hasta, registros, archivo, estado).
 // Solo lee y exporta: no modifica nada en Active. Usa tu sesión, a ritmo de persona.
@@ -21,7 +21,7 @@ import { chromium } from 'playwright-core';
 const DESTINO = process.env.SEG_ALM_DESTINO || 'C:\\CENCOSUD\\SEG_ALM_ACTIVE';
 const PERFIL = path.join(process.env.LOCALAPPDATA || DESTINO, 'robot-active-perfil');
 const TRAMO_MIN = Number(process.env.SEG_ALM_TRAMO_MIN || 60);    // minutos por tramo (Active rechaza exportaciones de más de ~10.000 registros)
-const MIN_PARTIR = 15;                                            // no partir tramos de menos de 15 minutos
+const MIN_PARTIR = 1;                                             // no partir tramos de menos de 1 minuto (la pantalla solo admite HH:MM)
 const ESPERA_DESCARGA = 180000;
 const PANTALLA = /seguimiento de la actividad del almac/i;
 

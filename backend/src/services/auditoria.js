@@ -5,6 +5,7 @@
 // La columna SKU (o ITEM) puede traer varios SKU separados por coma: se separan uno por fila, con las veces que se repiten.
 // Cruces: la última Base de stock (descripción, depto, Logística OSR y stock por CD hoy) y el picking por CD (venta_cd) del
 // SKU en los días previos a la entrega comprometida: el CD donde se pickeó es el CD probable de preparación.
+import { conEmpresas } from './usuariosEmpresa.js';
 import { q, tx } from '../db.js';
 import { leerLibro, buscarTablas, normHeader, soloFecha } from '../import/excel.js';
 import { filasDeCarga, ultimaCargaInicio } from '../gestion/services/stock.js';
@@ -324,7 +325,7 @@ export async function trazabilidadReclamos(p = {}) {
 export async function archivoReclamos(p = {}) {
   const r = await calcular(p);
   if (r.sinDatos) throw bad('Aún no hay reclamos cargados.', 404);
-  const tz = await trazaDe(r);
+  const tz = await conEmpresas(await trazaDe(r));
   const pc = (v) => (v === null || v === undefined ? '' : Math.round(v * 1000) / 10);
   const rec = [['Código', 'Estado', 'Fecha reclamo', 'Fecha cierre', 'Fecha compromiso', 'Días abierto', 'Días al cierre', 'Id externo', 'Orden de compra', 'Guía de despacho', 'Cartones', 'SKU (original)', 'N° SKU', 'CD de picking', 'Creado por', 'Tipo reclamo', 'Subtipo', 'Responsable', 'Situación del caso', 'Otras situaciones detectadas', 'SERNAC', 'Mensaje del cliente', 'Descripción del caso'],
     ...r.reclamos.map((x) => [x.codigo, x.estado, x.fecha_reclamo, x.fecha_cierre, x.fecha_compromiso, x.antiguedad ?? '', x.diasCierre ?? '', x.id_externo, x.oc, x.guia, x.cartones, x.skus_texto, x.nSkus, x.cdsPick, x.creado_por, x.tipo, x.subtipo, x.responsable, x.situacion, x.etiquetas, x.sernac ? 'Sí' : '', x.mensaje, x.descripcion])];

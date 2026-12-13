@@ -39,6 +39,72 @@ const LECTURA_ESTADO = {
   'SIN VALIDAR (sin Base)': 'No hay Base de stock cargada: no se puede validar si son aptos ni si ya están en OSR.',
 };
 
+/** Diagnóstico del período: por qué el CD objetivo (OSR) no llega al target y qué hacer. Se arma con lo que ya calculó la pantalla. */
+function DiagnosticoOsr({ r, obj, nomDep }) {
+  const s = r.sim, tg = r.target;
+  const p1 = (x) => pct(x);
+  const fuera = Math.max(0, s.u - s.obj);
+  const dias = (r.porDia || []).filter((d) => d.fecha && d.u > 0);
+  const bajo = dias.filter((d) => d.pct < tg - 1e-9);
+  const peor = dias.length ? dias.reduce((a, b) => (b.pct < a.pct ? b : a)) : null;
+  // ¿bajan los días de más volumen? (promedio ponderado de los días sobre y bajo la mediana de unidades)
+  const orden = [...dias].sort((a, b) => a.u - b.u);
+  const med = orden.length ? orden[Math.floor(orden.length / 2)].u : 0;
+  const pond = (l) => { const u = l.reduce((t, d) => t + d.u, 0); return u ? l.reduce((t, d) => t + (d.porCd[r.cdObj] || 0), 0) / u : null; };
+  const altos = dias.filter((d) => d.u > med), bajos = dias.filter((d) => d.u <= med);
+  const pAltos = altos.length >= 2 ? pond(altos) : null, pBajos = bajos.length >= 2 ? pond(bajos) : null;
+  // tendencia: primera mitad vs segunda mitad del período
+  const mitad = Math.floor(dias.length / 2);
+  const pIni = dias.length >= 6 ? pond(dias.slice(0, mitad)) : null, pFin = dias.length >= 6 ? pond(dias.slice(-mitad)) : null;
+  const est = Object.fromEntries((r.estados || []).map((e) => [e.estado, e]));
+  const enOsr = est['YA EN OSR'], cand = est['APTO SIN OSR'], noApto = est['NO APTO OSR'], sinBase = est['NO ESTÁ EN LA BASE'];
+  const causas = [
+    enOsr && { k: 'YA EN OSR', t: 'SKU que ya están en OSR, pero parte de su venta sale de otros CD', n: enOsr, que: 'el stock o la cobertura en OSR no alcanza para toda su venta (se agota o se abastece tarde)' },
+    cand && { k: 'APTO SIN OSR', t: 'SKU aptos (Logística OSR = Y) que no están en OSR', n: cand, que: 'se venden desde otros CD porque nunca se ingresaron' },
+    noApto && { k: 'NO APTO OSR', t: 'SKU no habilitados para OSR (N o REVISION)', n: noApto, que: 'no pueden ir al OSR mientras no se habiliten' },
+    sinBase && { k: 'NO ESTÁ EN LA BASE', t: 'SKU con venta que no aparecen en la Base de stock', n: sinBase, que: 'hoy no tienen stock registrado' },
+  ].filter(Boolean).sort((a, b) => b.n.u - a.n.u);
+  const deptos = [...(r.deptos || [])].filter((d) => d.brecha > 0).sort((a, b) => b.brecha - a.brecha);
+  const brTot = deptos.reduce((t, d) => t + d.brecha, 0);
+  const top = deptos.slice(0, 3);
+  const cumple = s.pct >= tg - 1e-9;
+
+  const sug = [];
+  if (!cumple) {
+    if (enOsr && enOsr.u >= fuera * 0.2) sug.push(`Reforzar los SKU que ya están en ${obj}: ${fmt(enOsr.skus)} SKU venden ${fmt(enOsr.u)} u. desde otros CD (${p1(fuera ? enOsr.u / fuera : 0)} de lo que sale fuera). Subir los días de cobertura en «Abastecimiento OSR → Ingreso de alta rotación» y reabastecer antes de que se agote el stock.`);
+    if (s.nSel > 0) sug.push(`Ingresar ${fmt(s.nSel)} SKU aptos que hoy no están en ${obj} (cubren ${fmt(s.cub)} u. de venta de otros CD): con eso la participación pasaría de ${p1(s.pct)} a ${p1(s.pctRes)}${s.alcanza ? ', cumpliendo el target' : ''}.`);
+    if (!s.alcanza) sug.push(`Con solo SKU aptos el máximo es ${p1(s.pctMax)}, por debajo del target (${p1(tg)}): hay que habilitar SKU que hoy no son aptos${noApto ? ` (${fmt(noApto.skus)} SKU con ${fmt(noApto.u)} u. de venta)` : ''} o revisar el target.`);
+    if (top.length) sug.push(`Priorizar los deptos con más brecha: ${top.map((d) => `${d.nom} (${p1(brTot ? d.brecha / brTot : 0)} de lo que falta)`).join(', ')}.`);
+    if (pAltos !== null && pBajos !== null && pBajos - pAltos > 0.02) sug.push(`En los días de más venta el ${obj} baja (${p1(pAltos)} vs ${p1(pBajos)} en los días de menos): asegurar stock y abastecimiento en OSR antes de los picos y de los eventos.`);
+    if (pIni !== null && pFin !== null && pIni - pFin > 0.02) sug.push(`La participación viene cayendo (${p1(pIni)} en la primera mitad del período, ${p1(pFin)} en la segunda): revisar qué cambió, por ejemplo SKU nuevos de alta venta sin ingresar o stock de OSR que no se repone.`);
+    sug.push('Mantenerlo: repetir el ingreso de alta rotación cada día o semana (así no se vuelven a acumular SKU aptos fuera de OSR) y vigilar esta pantalla por día.');
+  } else sug.push('El target se cumple: mantener el ingreso periódico de alta rotación y vigilar los días y deptos que quedan cerca del target.');
+
+  return (
+    <div className="sec" style={{ marginTop: 16, padding: 14 }}>
+      <h3 style={{ margin: '0 0 6px' }}>Por qué {cumple ? 'se cumple' : 'no se cumple'} el target del {obj}{f_dep(nomDep)}</h3>
+      <p style={{ margin: '0 0 8px' }}>
+        En el período, {obj} despachó <b>{fmt(s.obj)}</b> de <b>{fmt(s.u)}</b> u.: <b style={{ color: cumple ? 'var(--good)' : 'var(--bad)' }}>{p1(s.pct)}</b> frente a un target de {p1(tg)}
+        {cumple ? '.' : <>; faltan <b>{fmt(s.brecha)}</b> u. ({p1(s.u ? s.brecha / s.u : 0)} de la venta) que salieron desde otros CD.</>}
+        {dias.length > 0 && <> {bajo.length === dias.length ? 'Todos los días' : `${bajo.length} de ${dias.length} días`} quedaron bajo el target{peor && bajo.length ? <>; el peor fue el {fFecha(peor.fecha)} con {p1(peor.pct)}</> : ''}.</>}
+      </p>
+      {!cumple && causas.length > 0 && (
+        <>
+          <h4 style={{ margin: '10px 0 4px' }}>Qué explica la venta que sale de otros CD ({fmt(fuera)} u.)</h4>
+          <ul style={{ margin: '0 0 8px', paddingLeft: 18 }}>
+            {causas.map((c) => <li key={c.k}><b>{p1(fuera ? c.n.u / fuera : 0)}</b> · {c.t}: {fmt(c.n.skus)} SKU, {fmt(c.n.u)} u. — {c.que}.</li>)}
+          </ul>
+          {top.length > 0 && <p className="note" style={{ margin: '0 0 8px' }}>Deptos con más brecha: {top.map((d) => `${d.nom} ${p1(d.u ? (d.porCd[r.cdObj] || 0) / d.u : 0)} (${fmt(d.brecha)} u.)`).join(' · ')}.</p>}
+        </>
+      )}
+      <h4 style={{ margin: '10px 0 4px' }}>Sugerencia para {cumple ? 'sostenerlo' : 'llegar al target y mantenerlo'}</h4>
+      <ul style={{ margin: 0, paddingLeft: 18 }}>{sug.map((x, i) => <li key={i} style={{ marginBottom: 3 }}>{x}</li>)}</ul>
+      <p className="note" style={{ margin: '8px 0 0' }}>Resumen automático con los filtros actuales de la pantalla (tipo de picking, fechas, Logística OSR, temporada y CD).</p>
+    </div>
+  );
+}
+const f_dep = (n) => (n ? ` · ${n}` : '');
+
 export default function ParticipacionCd({ irA }) {
   const [f, setF] = useRecordado('participacion:filtros', { tipo: 'TAREA', fechaBase: '', desde: '', hasta: '', cd: '', target: '', modo: 'total', excluir: [], soloOsr: false, depto: '', estado: '', temporada: 'AUTO', logOsr: 'Y' });
   const [lista, setLista] = useState('sel');
@@ -211,6 +277,7 @@ export default function ParticipacionCd({ irA }) {
                     ))}</tbody>
                   </table>
                 </div>
+                <DiagnosticoOsr r={r} obj={obj} nomDep={f.depto ? nomDep : ''} />
               </div>
             </div>
 

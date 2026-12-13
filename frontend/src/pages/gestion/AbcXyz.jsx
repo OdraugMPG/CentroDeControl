@@ -7,17 +7,19 @@ const ABC = { A: 'Alto', B: 'Medio', C: 'Bajo' };
 const CLASES = ['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'];
 // Interpretación de cada celda según cómo se calculó XYZ: [significado, comportamiento esperado]
 const LECTURA = {
+  // Lectura por cobertura del stock: [significado, acción, nombre corto]. Un SKU sin venta no puede ser A ni B (su demanda es 0 y cae en C):
+  // AZ y BZ no aplican con este método. «Y» es rotación bajo el umbral configurado, es decir cobertura alta.
   rotacion: {
-    eje: 'Rotación (ventas / stock)', X: 'Alta', Y: 'Baja', Z: 'Sin venta o sin stock',
-    AX: ['Alta demanda, alta rotación', 'Stock gira rápido: ubicar cerca del despacho'],
-    AY: ['Alta demanda, rotación baja', 'Mucho stock para su venta: revisar cobertura'],
-    AZ: ['Alta demanda, sin stock', 'Riesgo de quiebre: reponer'],
-    BX: ['Demanda media, alta rotación', 'Volumen medio, stock ajustado'],
-    BY: ['Demanda media, rotación baja', 'Volumen medio, sobrestock moderado'],
-    BZ: ['Demanda media, sin stock', 'Revisar reposición'],
-    CX: ['Baja demanda, alta rotación', 'Poco stock y poca venta'],
-    CY: ['Baja demanda, rotación baja', 'Candidato a consolidar'],
-    CZ: ['Sin venta o sin stock', 'Candidato a slow moving'],
+    eje: 'Cobertura del stock (ventas / stock)', X: 'Stock ajustado', Y: 'Stock alto', Z: 'Sin venta',
+    AX: ['Vende mucho y el stock gira rápido', 'Asegurar disponibilidad y ubicarlo cerca del despacho', 'Estrella'],
+    AY: ['Vende mucho, pero con alta cobertura de stock', 'Revisar la cobertura y ajustar las compras', 'Importante con cobertura alta'],
+    AZ: ['No aplica: un SKU sin venta no puede ser A', 'Sin SKU posibles con este método', 'No aplica'],
+    BX: ['Venta media con el stock justo', 'Mantener', 'Regular eficiente'],
+    BY: ['Venta media con alta cobertura de stock', 'Revisar los parámetros de reposición', 'Regular con cobertura alta'],
+    BZ: ['No aplica: un SKU sin venta no puede ser B', 'Sin SKU posibles con este método', 'No aplica'],
+    CX: ['Vende poco y tiene poco stock', 'Bajo impacto: evaluar si conviene mantenerlo', 'Marginal ajustado'],
+    CY: ['Vende poco y tiene stock de más', 'Consolidar, liquidar o dejar de comprar', 'Marginal con cobertura alta'],
+    CZ: ['Tiene stock y no vende nada', 'Slow moving: liquidar, devolver o dar de baja', 'Stock inmóvil'],
   },
   historia: {
     eje: 'Variabilidad de la demanda', X: 'Estable', Y: 'Media', Z: 'Alta',
@@ -138,9 +140,13 @@ function Matriz({ celdas, total, lectura, celda, setCelda, metodo }) {
               <div className="mtx-h"><b>{z === '-' ? '—' : z}</b><small>{z === '-' ? 'Sin historia' : lectura[z]}</small></div>
               {['A', 'B', 'C'].map((a) => {
                 const k = a + z, c = celdas[k];
+                // con el método de rotación AZ y BZ no pueden tener SKU: se muestran en gris, sin acción
+                const na = metodo === 'rotacion' && (k === 'AZ' || k === 'BZ') && !c.skus;
+                if (na) return <div key={k} className="mtx-c" title={lectura[k][0]} style={{ background: 'var(--line, #e5e7eb)', opacity: 0.55, cursor: 'default' }}><b style={{ color: 'var(--muted)' }}>{k}</b><span>No aplica</span><small>Sin venta no puede ser {a}</small></div>;
                 return (
-                  <button key={k} className={'mtx-c ' + tono(k)} aria-pressed={celda === k} title={lectura[k] ? `${lectura[k][0]} · ${lectura[k][1]}` : `Clase ${a} sin historia de ventas`} onClick={() => setCelda(celda === k ? '' : k)}>
+                  <button key={k} className={'mtx-c ' + tono(k)} aria-pressed={celda === k} title={lectura[k] ? `${lectura[k][2] ? lectura[k][2] + ' · ' : ''}${lectura[k][0]} · ${lectura[k][1]}` : `Clase ${a} sin historia de ventas`} onClick={() => setCelda(celda === k ? '' : k)}>
                     <b>{z === '-' ? a + ' —' : k}</b>
+                    {lectura[k]?.[2] && <small style={{ fontWeight: 600 }}>{lectura[k][2]}</small>}
                     <span>{fmt(c.skus)} SKU</span>
                     <small>{pc(div(c.skus, total.skus))} SKU · {pc(div(c.stock, total.stock))} unid.</small>
                     <small>{pc(div(c.metrica, total.metrica))} venta</small>
@@ -540,7 +546,7 @@ export default function AbcXyz() {
           <Matriz celdas={celdas} total={total} lectura={lectura} celda={celda} setCelda={setCelda} metodo={d.metodo} />
           <div className="tbl">
             <table>
-              <thead><tr><th>Clase</th><th>Significado</th><th>Comportamiento esperado</th></tr></thead>
+              <thead><tr><th>Clase</th><th>Significado</th><th>{lectura.AX[2] ? 'Acción recomendada' : 'Comportamiento esperado'}</th></tr></thead>
               <tbody>{CLASES.map((k) => (
                 <tr key={k} aria-selected={celda === k} onClick={() => setCelda(celda === k ? '' : k)} style={{ cursor: 'pointer' }}>
                   <td><span className={'pill ' + tono(k)}>{k}</span></td><td className="wrap">{lectura[k][0]}</td><td className="wrap muted">{lectura[k][1]}</td>

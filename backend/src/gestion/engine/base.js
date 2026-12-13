@@ -23,6 +23,14 @@ export const ALIAS = {
   temp: 'TEMPORADA|TEMP|SEASON|COD TEMPORADA|TEMPORADA COMERCIAL|TEMPORADA PRODUCTO|DESC TEMPORADA',
   costo: 'COSTO|COSTO UNITARIO|COSTO UNIT|COSTO PROMEDIO|CPP|PRECIO COSTO|VALOR UNITARIO|UNIT COST|COST',
   logOsr: 'LOGISTICA OSR|LOG OSR|LOGISTICAOSR|APTO OSR|OSR APTO|FLAG OSR|OSR FLAG|OSR LOGISTICA',
+  // atributos con los que se decide Logística OSR (módulo Log_OSR)
+  tipoProd: 'TIPO PRODUCTO|TIPO DE PRODUCTO',
+  subdepto: 'DESC SUBDEPTO|DESCRIPCION SUBDEPTO',
+  familia: 'DESC FAMILIA|DESCRIPCION FAMILIA',
+  cub: 'CUBICADO',
+  full: 'FULL',
+  stockOsr: 'STOCK EN OSR|STOCK OSR',
+  imagen: 'IMAGE URL|URL IMAGEN|IMAGEN URL',
 };
 /** Valor de la columna Logística OSR que marca al SKU como apto para OSR. */
 export const esAptoOsr = (v) => ['Y', 'YES', 'S', 'SI', '1', 'TRUE', 'X'].includes(normTxt(v));
@@ -42,7 +50,7 @@ export function buscarCol(hdr, alias) {
  * Lee un archivo .xlsx/.xls/.csv con la Base de stock.
  * Devuelve { filas, columnas, encabezados, hoja, avisos } o lanza un Error con el detalle.
  */
-export function leerBase(buffer, nombreArchivo = '') {
+export function leerBase(buffer, nombreArchivo = '', { cdOsr = 'OSR' } = {}) {
   const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false, raw: false, dense: true });
   const hoja = wb.SheetNames.find((n) => normTxt(n) === 'BASE') || wb.SheetNames.find((n) => normTxt(n) === 'DETALLE1') || wb.SheetNames[0];
   const ws = wb.Sheets[hoja];
@@ -64,6 +72,7 @@ export function leerBase(buffer, nombreArchivo = '') {
   }
   const g = (r, k) => (c[k] >= 0 ? r[c[k]] : '');
   const filas = [];
+  const porSku = new Map();   // atributos por SKU para Log_OSR
   for (let i = fila + 1; i < matriz.length; i++) {
     const r = matriz[i];
     const sku = txt(g(r, 'sku'));
@@ -84,6 +93,16 @@ export function leerBase(buffer, nombreArchivo = '') {
       temp: txt(g(r, 'temp')), costo: c.costo >= 0 ? num(g(r, 'costo')) : null,
       logOsr: c.logOsr >= 0 ? up(g(r, 'logOsr')) : null,
     });
+    if (sku) {
+      let a = porSku.get(sku);
+      if (!a) porSku.set(sku, a = { sku, desc: txt(g(r, 'desc')), tipo: up(g(r, 'tipoProd')), depto: txt(g(r, 'depto')), subdepto: txt(g(r, 'subdepto')), familia: txt(g(r, 'familia')), cubicado: '', full: null, log: '', stockOsr: null, imagen: '', ubicOsr: new Set() });
+      if (cd === cdOsr && g(r, 'ubic') !== '' && num(g(r, 'qty')) > 0) a.ubicOsr.add(up(g(r, 'ubic')));
+      const cb = up(g(r, 'cub')); if (cb && !a.cubicado) a.cubicado = cb;
+      const fu = txt(g(r, 'full')); if (fu !== '' && Number.isFinite(num(fu))) a.full = a.full === null ? num(fu) : Math.max(a.full, num(fu));
+      const im = txt(g(r, 'imagen')); if (im && !a.imagen) a.imagen = im;
+      const so = txt(g(r, 'stockOsr')); if (so !== '' && Number.isFinite(num(so))) a.stockOsr = Math.max(a.stockOsr ?? 0, num(so));
+      const lg = c.logOsr >= 0 ? up(g(r, 'logOsr')) : ''; if (lg && !a.log) a.log = lg;
+    }
   }
   if (!filas.length) throw new Error('La base no tiene filas de datos.');
   const avisos = [];
@@ -92,7 +111,7 @@ export function leerBase(buffer, nombreArchivo = '') {
   if (c.costo < 0) avisos.push('Sin columna COSTO: el slow moving sale sin valorizar.');
   if (c.temp < 0) avisos.push('Sin columna TEMPORADA.');
   const columnas = Object.fromEntries(Object.entries(c).map(([k, j]) => [k, j >= 0 ? hdr[j] : null]));
-  return { filas, columnas, hoja, avisos };
+  return { filas, columnas, hoja, avisos, skus: [...porSku.values()].map(({ ubicOsr, ...a }) => ({ ...a, totesOsr: ubicOsr.size })), hayAtributos: c.tipoProd >= 0 };
 }
 
 /** Lee la hoja Blq_Stk_unit: A = ubicación, B = piso/grupo (opcional), C = MAX (opcional). */

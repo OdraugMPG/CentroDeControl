@@ -8,6 +8,8 @@ export const pool = new pg.Pool({
   max: 10,
   options: `-c search_path=gestion -c timezone=${process.env.TZ}`
 });
+// si PostgreSQL se reinicia, las conexiones abiertas se cierran: se anota y el servidor sigue (se reconecta solo)
+pool.on('error', (e) => console.error('Conexión a PostgreSQL perdida:', e.message));
 
 export const q = (text, params) => pool.query(text, params);
 

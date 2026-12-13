@@ -73,6 +73,9 @@ export const REGLAS = [
   // Auditoría
   R('POST', '/auditoria/reclamos/cargar', 'au.reclamos.cargar'),
   R('POST', '/auditoria/actividad/(cargar|carpeta|auto|resumen)', 'au.reclamos.cargar'),
+  R('POST', '/auditoria/alertas/actualizar', 'au.reclamos.cargar'),
+  R('POST', '/auditoria/cobros/cargar', 'au.reclamos.cargar'),
+  R('POST', '/auditoria/usuarios-empresa/cargar', 'au.reclamos.cargar', 'da.cargas'),
   // Gestión diaria
   R('POST', '/gestion/cargas/inicio', 'gd.asignacion.base', 'da.cargas'),
   R('POST', '/gestion/asignaciones', 'gd.asignacion.generar'),
@@ -82,6 +85,7 @@ export const REGLAS = [
   R('(POST|DELETE)', '/gestion/slow/.*', 'gd.slow'),
   R('(POST|DELETE)', '/gestion/abcxyz(/.*)?', 'gd.abc'),
   R('POST', '/gestion/participacion/.*', 'gd.participacion'),
+  R('(POST|PUT)', '/gestion/log-osr/.*', 'gd.osr'),
   R('POST', '/gestion/optimizacion/(osr|abastecimiento|eventos)/.*', 'gd.osr'),
   R('POST', '/gestion/osr/vacios/(cargar|borrar)', 'gd.osr', 'da.cargas'),
   R('POST', '/gestion/optimizacion/.*', 'gd.optimizacion'),

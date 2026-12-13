@@ -149,7 +149,8 @@ export async function generarReasignacion(tipo, limite = 200) {
 // ---------------------------------------------------------------------------------------------
 const DIAS_VENTAS = 60; // la columna VENTAS es la venta de los últimos 2 meses
 
-async function calcularOsr({ dias = 7, clases = ['AX', 'AY'], incluirSinOsr = false } = {}) {
+async function calcularOsr({ dias = 7, clases = ['AX', 'AY'], incluirSinOsr = false, minUnid = 0 } = {}) {
+  const MIN_U = Math.max(0, Number(minUnid) || 0);
   const { carga, p, filas, clase } = await datos();
   const osr = up(p.cdOsr), cdPri = up(p.cdPrioritario);
   const D = Math.max(1, Number(dias) || 7);
@@ -179,7 +180,7 @@ async function calcularOsr({ dias = 7, clases = ['AX', 'AY'], incluirSinOsr = fa
     if ((hayCol && !x.apto) || !cls.includes(x.matriz) || !(x.ventaDia > 0) || (!x.osr && !incluirSinOsr)) continue;
     const falta = Math.ceil(x.ventaDia * D - x.osr);
     const unidades = Math.min(Math.max(0, falta), x.otros);
-    if (!unidades) continue;
+    if (!unidades || unidades < MIN_U) continue;
     // se toma primero de los CD que no son el prioritario (CD2 queda para el picking cercano a empaque)
     x.origen.sort((a, b) => (a.cd === cdPri) - (b.cd === cdPri) || b.qty - a.qty || cmp(a.ubic, b.ubic));
     const tomar = [];
@@ -258,6 +259,31 @@ export async function generarIngresoOsr(params = {}) {
     }
   });
   return { tareas: n, skus: sel.length, destino };
+}
+
+/** Excel del ingreso de alta rotación: resumen, todos los SKU y una fila por ubicación de origen. */
+export async function archivoIngresoOsr(params = {}) {
+  const { carga, osr, D, cls, tot, sug } = await calcularOsr({ ...params, clases: params.clases, incluirSinOsr: params.incluirSinOsr === true || params.incluirSinOsr === 'true' || params.incluirSinOsr === '1' });
+  const sel = sug.slice(0, Math.max(1, Number(params.skus) || sug.length));
+  const b = String(params.buscar || '').trim().toUpperCase();
+  const vis = b ? sel.filter((x) => String(x.sku).toUpperCase().includes(b) || String(x.desc || '').toUpperCase().includes(b)) : sel;
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const fecha = carga?.fecha instanceof Date ? carga.fecha.toISOString().slice(0, 10) : String(carga?.fecha || '').slice(0, 10);
+  const resumen = [
+    [`INGRESO DE ALTA ROTACIÓN A ${osr}${fecha ? ' · Base del ' + fecha : ''}`], [],
+    ['Días de cobertura', D], ['Clases', cls.join(', ')], ['Incluye aptos que aún no están en OSR', params.incluirSinOsr === true || params.incluirSinOsr === 'true' || params.incluirSinOsr === '1' ? 'SI' : 'NO'],
+    ['Máximo de SKU', params.skus || 'Todos'], ['Unidades a ingresar por SKU (mayor o igual a)', Number(params.minUnid) || 0], ['Búsqueda', b || '—'], [],
+    ['SKU aptos para OSR', tot.aptos], ['SKU aptos con stock en OSR', tot.aptosEnOsr], ['SKU a ingresar', sel.length], ['SKU en este archivo', vis.length],
+    ['Unidades a ingresar', sel.reduce((s, x) => s + x.unidades, 0)], ['Ubicaciones de origen', sel.reduce((s, x) => s + x.tomar.length, 0)],
+  ];
+  const sku = [['Clase', 'SKU', 'Descripción', 'Depto', 'Venta/día', `Stock ${osr}`, 'Cobertura hoy (d)', 'Ingresar', 'Cobertura después (d)', 'Stock otros CD', 'Ubicaciones a tomar'],
+    ...vis.map((x) => [x.matriz, x.sku, x.desc, x.depto, r1(x.ventaDia), x.osr, r1(x.cobAntes), x.unidades, r1(x.cobDespues), x.otros, x.tomar.length])];
+  const ub = [['Clase', 'SKU', 'Descripción', 'Depto', 'CD origen', 'Ubicación', 'Unidades a extraer'],
+    ...vis.flatMap((x) => x.tomar.map((t) => [x.matriz, x.sku, x.desc, x.depto, t.cd, t.ubic, t.qty]))];
+  return {
+    buffer: libro([['Resumen', resumen, [40, 30]], ['Por SKU', sku, [7, 14, 36, 26, 10, 10, 12, 10, 14, 12, 12]], ['Ubicaciones origen', ub, [7, 14, 36, 26, 10, 18, 12]]]),
+    nombre: `Ingreso_alta_rotacion_${osr}_${cls.join('')}_${D}d${fecha ? '_' + fecha : ''}.xlsx`,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -487,7 +487,9 @@ async function calcular(params = {}) {
   const deptos = [...dM.values()].map((d) => {
     const s = simular(d.skus, target);
     return { key: d.key, cod: d.cod, nom: d.nom, enLista: d.enLista, porCd: d.porCd, nSkus: d.skus.length, ...s,
-      nCand: d.skus.filter((x) => x.cand).length, sel: s.sel };
+      nCand: d.skus.filter((x) => x.cand).length, sel: s.sel,
+      // SKU que ya están en el CD objetivo pero siguen vendiendo desde otros CD (candidatos a reforzar)
+      enOsr: d.skus.filter((x) => x.estado === ESTADOS.EN && x.otros > 0) };
   }).sort((a, b) => b.u - a.u);
 
   // Simulación del alcance elegido
@@ -544,7 +546,7 @@ export async function participacion(params = {}) {
   return {
     ...r,
     sim: { ...sim, sel: undefined },
-    deptos: deptos.map(({ sel, ...x }) => x),
+    deptos: deptos.map(({ sel, enOsr, ...x }) => x),
     seleccion: sim.sel.slice(0, LIMITE).map(conNom),
     estado: est, nLista: lista.length, lista: lista.slice(0, LIMITE).map(conNom),
   };
