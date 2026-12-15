@@ -54,7 +54,7 @@ export async function mapaEmpresas() {
 
 // campos de las respuestas que traen usuarios (solos o dentro de un texto)
 const CAMPOS = new Set(['usuario', 'pickers', 'ubica', 'saca', 'empacadores', 'ubicaPutwall', 'salidaPutwall', 'ubicacionPutwall', 'toteEntrada', 'toteSalida',
-  'reproceso', 'tramos', 'asignado', 'load', 'salida', 'pick', 'pack', 'listaUsuarios', 'notas', 'u']);
+  'reproceso', 'tramos', 'asignado', 'load', 'salida', 'pick', 'pack', 'listaUsuarios', 'notas', 'u', 'primeraUbica', 'pickUsuarios', 'puntos', 'revisar', 'lectura', 'ultimo', 'lead', 'texto']);
 const PERSONAS = ['empacador', 'putwall', 'salida', 'picker'];
 
 /** «catverao» → «catverao (Paris)». Solo cambia los usuarios que están en la base */

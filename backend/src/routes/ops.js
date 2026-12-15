@@ -17,6 +17,8 @@ import { importarAgenda } from '../import/agenda.js';
 import { agenda, variacionAgenda, cumplimientoAgenda, versionesAgenda } from '../services/agenda.js';
 import { analisisAlmacenado } from '../services/almacenado.js';
 import { analisisPendiente } from '../services/pendiente.js';
+import { trackingAlmacenar, fichaTracking, archivoTracking } from '../services/trackingAlmacenar.js';
+import { importarMerma, estadoMerma, configurarMerma, actualizarMerma } from '../import/merma.js';
 import { dashboardGerencial } from '../services/dashboardGerencial.js';
 import { plantilla } from '../import/plantillas.js';
 import { modelo } from '../import/modelos.js';
@@ -69,6 +71,24 @@ r.get('/almacenamiento/pendiente', ah(async (req, res) => {
   let f = {};
   try { f = req.query.f ? JSON.parse(String(req.query.f)) : {}; } catch { throw bad('Filtros inválidos.'); }
   res.json(await analisisPendiente(f && typeof f === 'object' ? f : {}));
+}));
+// Tracking de lo pendiente: causa de cada iLPN con sus movimientos en Active (y los de su pallet PINT)
+const filtrosTracking = (qq) => ({ causa: texto(qq.causa, 30), zona: texto(qq.zona, 600), origen: texto(qq.origen, 300), cdOrigen: texto(qq.cdOrigen, 300), empresa: texto(qq.empresa, 300), merma: texto(qq.merma, 60), buscar: texto(qq.buscar, 60),
+  desde: /^\d{4}-\d{2}-\d{2}$/.test(qq.desde || '') ? qq.desde : null, hasta: /^\d{4}-\d{2}-\d{2}$/.test(qq.hasta || '') ? qq.hasta : null });
+// Base de merma: carga manual, estado, ruta con lectura automática y lectura inmediata
+r.get('/merma/estado', ah(async (req, res) => { res.json(await estadoMerma()); }));
+r.post('/merma/cargar', upload.single('archivo'), ah(async (req, res) => {
+  if (!req.file) throw bad('Adjunta el archivo en el campo "archivo".');
+  res.status(201).json(await importarMerma(req.file.buffer, Buffer.from(req.file.originalname, 'latin1').toString('utf8'), { usuario: usuarioDe(req) }));
+}));
+r.post('/merma/config', ah(async (req, res) => { const b = req.body || {}; res.json(await configurarMerma({ ruta: b.ruta, activo: b.activo, cadaMin: b.cadaMin }, usuarioDe(req))); }));
+r.post('/merma/actualizar', ah(async (req, res) => { res.json(await actualizarMerma({ forzar: true, usuario: usuarioDe(req) })); }));
+r.get('/almacenamiento/tracking',ah(async (req, res) => { res.json(await trackingAlmacenar(filtrosTracking(req.query))); }));
+r.get('/almacenamiento/tracking/ficha', ah(async (req, res) => { res.json(await fichaTracking(texto(req.query.q, 60))); }));
+r.get('/almacenamiento/tracking/excel', ah(async (req, res) => {
+  const { buffer, nombre } = await archivoTracking(filtrosTracking(req.query));
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
 }));
 
 // ---------- Dashboard gerencial ----------

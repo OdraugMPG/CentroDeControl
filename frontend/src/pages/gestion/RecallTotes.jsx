@@ -40,7 +40,7 @@ function BarraTramos({ p, tramos }) {
   );
 }
 
-function Ocupacion({ r }) {
+export function Ocupacion({ r }) {
   const filas = [...r.ocup.porTipo, r.ocup.tot];
   const hayS = r.ocup.tot.tramos.sin > 0;
   return (
@@ -123,7 +123,7 @@ function SobreCapacidad({ r, excel }) {
 }
 
 /** Resumen gerencial: cómo están hoy los totes y cómo quedarían aplicando cada criterio del recall. */
-function Gerencial({ r }) {
+export function Gerencial({ r }) {
   const l = r.esc.lista, osr = r.esc.osr, hoy = l[0], rc = l.find((e) => e.k === 'recall');
   const delta = (v, base, pts) => {
     const d = v - base;

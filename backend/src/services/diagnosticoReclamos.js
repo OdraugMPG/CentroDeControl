@@ -311,12 +311,14 @@ function diagnosticar(l, M0, cartonesCd, tu, cdDe) {
     else { etapa = 'Sin registro en Active'; causa = 'El SKU no aparece en la orden del cartón en los archivos cargados'; }
   } else if (pick0.length && P === 0) {
     etapa = 'Pick'; causa = 'Pick en cero: no se encontró en la ubicación (faltante de inventario)';
-  } else if (multi && U < P) {
-    etapa = 'Putwall'; faltan = P - U; causa = 'Faltó al ubicar en el putwall: se pickeó más de lo que llegó al panal';
-  } else if (multi && Sa < U) {
-    etapa = 'Putwall'; faltan = U - Sa; causa = 'Faltó al sacar del putwall: quedó en la celda o se sacó incompleto';
-  } else if (!etq.length && K < (multi ? Sa : P) && (packs.length || mias.some((o) => o.u > 0))) {
-    etapa = 'Empaque'; faltan = (multi ? Sa : P) - K; causa = multi ? 'Faltó entre la salida del putwall y el empaque' : 'Faltó entre el pick y el empaque';
+  // Una diferencia en el putwall solo es faltante si sigue después: si el empaque recuperó lo pickeado, lo que falta es el
+  // registro de «Ubicar en panal» o «Salida» en Active (se anota como factor), no el producto.
+  } else if (multi && U < P && K < P) {
+    etapa = 'Putwall'; faltan = P - Math.max(U, K); causa = 'Faltó al ubicar en el putwall: se pickeó más de lo que llegó al panal';
+  } else if (multi && Sa < U && K < U) {
+    etapa = 'Putwall'; faltan = U - Math.max(Sa, K); causa = 'Faltó al sacar del putwall: quedó en la celda o se sacó incompleto';
+  } else if (!etq.length && K < (multi ? Math.min(Sa, P) || P : P) && (packs.length || mias.some((o) => o.u > 0))) {
+    etapa = 'Empaque'; faltan = (multi ? Math.min(Sa, P) || P : P) - K; causa = multi ? 'Faltó entre la salida del putwall y el empaque' : 'Faltó entre el pick y el empaque';
   } else if (K > 0 && Kc === 0 && otras.some((o) => o.uSku > 0)) {
     etapa = 'Otro cartón de la orden'; causa = 'El SKU se empacó en otro cartón de la misma orden';
   } else if (Kc > 0 && Kc < K) {
@@ -354,6 +356,7 @@ function diagnosticar(l, M0, cartonesCd, tu, cdDe) {
   if (mias.some((o) => o.pales.size > 1)) fac.push('Re-paletizado');
   if (mias.some((o) => o.loads.length > 1)) fac.push('2+ LOAD');
   if (pick0.length) fac.push('Pick en cero');
+  if (multi && etapa !== 'Putwall' && P > 0 && (U < P || Sa < U)) fac.push('Putwall con registro incompleto en Active (el producto siguió completo)');
   // turno de cada etapa del SKU y si pasó de un turno a otro
   const fUb = ubic.map((x) => x.f).sort()[0] || null;
   const pk = mias.filter((o) => o.f1), fEmp = pk.map((o) => o.f1).sort()[0] || fPack, fEmpFin = pk.map((o) => o.f2).sort().pop() || null;

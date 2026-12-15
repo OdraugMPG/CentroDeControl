@@ -77,6 +77,42 @@ function CargaActive({ alCargar }) {
   );
 }
 
+/** Análisis del cartón: recorrido de cada SKU (hora, qué pasa, quién), puntos críticos, lectura del caso y qué revisar. */
+function Analisis({ a }) {
+  const [sel, setSel] = useState(() => (a.recorridos.find((r) => r.pasos.some((p) => p.critico)) || a.recorridos[0])?.sku);
+  const muchos = a.recorridos.length > 3;
+  const vis = muchos ? a.recorridos.filter((r) => r.sku === sel) : a.recorridos;
+  const th = { textAlign: 'left', padding: '5px 8px', borderBottom: '2px solid var(--line)', background: 'var(--panel)' };
+  const td = (c) => ({ padding: '5px 8px', borderBottom: '1px solid var(--line)', fontWeight: c ? 600 : undefined, verticalAlign: 'top' });
+  return (
+    <>
+      {muchos && <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>{a.recorridos.map((r) => <button key={r.sku} type="button" className={sel === r.sku ? 'btn' : 'ghost'} onClick={() => setSel(r.sku)}>{r.sku}{r.pasos.some((p) => p.critico) ? ' ⚠' : ''}</button>)}</div>}
+      {vis.map((r) => (
+        <div key={r.sku} style={{ marginBottom: 12 }}>
+          <h4 style={{ margin: '4px 0 4px' }}>Recorrido del SKU {r.sku} ({N(r.unidades)} {r.unidades === 1 ? 'unidad' : 'unidades'})</h4>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+            <thead><tr><th style={{ ...th, width: 130 }}>Hora</th><th style={th}>Qué pasa</th><th style={{ ...th, width: 230 }}>Quién</th></tr></thead>
+            <tbody>{r.pasos.map((p, i) => (
+              <tr key={i}><td style={td(p.critico)} className="mono">{p.hora}</td>
+                <td style={td(p.critico)}>{p.que}{p.obs && <div style={{ color: 'var(--red)', fontWeight: 400, fontSize: 12.5 }}>{p.obs}</div>}</td>
+                <td style={td(p.critico)}>{p.usuario}</td></tr>))}</tbody>
+          </table>
+        </div>))}
+      {/* diagnóstico: el título cambia según el punto crítico principal que encuentra el análisis */}
+      <div style={{ borderTop: '1px solid var(--line)', marginTop: 8, paddingTop: 8 }}>
+        <h4 style={{ margin: '0 0 6px', color: a.sinDesvios ? 'var(--green)' : undefined }}>{a.titulo}</h4>
+        <ol style={{ margin: '0 0 8px', paddingLeft: 20, fontSize: 13.5 }}>{a.puntos.map((x, i) => <li key={i} style={{ marginBottom: 4 }}><b>{x.lead}</b> {x.texto}</li>)}</ol>
+        {a.lectura && <p style={{ margin: '0 0 8px', fontSize: 13.5 }}>{a.lectura}</p>}
+        {a.cadena && <p style={{ margin: '0 0 8px', fontSize: 13.5 }}><b>{a.cadena.lead}</b> {a.cadena.texto}</p>}
+        {a.revisar.length > 0 && <>
+          <h4 style={{ margin: '10px 0 4px' }}>Qué revisar para cerrar el caso</h4>
+          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5 }}>{a.revisar.map((x, i) => <li key={i} style={{ marginBottom: 4 }}><b>{x.lead}</b> {x.texto}</li>)}</ul>
+        </>}
+      </div>
+    </>
+  );
+}
+
 /** Trazabilidad de cualquier cartón (u orden) de Active, tenga o no un reclamo asociado. */
 function BuscarCarton() {
   const [txt, setTxt] = useState('');
@@ -88,7 +124,6 @@ function BuscarCarton() {
     setTxt(v); setCargando(true); setError(null);
     try { setR(await api.get(`/auditoria/actividad/carton?q=${encodeURIComponent(v)}`)); } catch (e) { setError(e.message); } finally { setCargando(false); }
   };
-  const fila = (k, v) => <div style={{ display: 'grid', gridTemplateColumns: '150px 1fr', gap: 8, fontSize: 13.5, padding: '2px 0' }}><span className="muted">{k}</span><span>{v || '—'}</span></div>;
   return (
     <Card title="Buscar un cartón u orden en Active" hint="La trazabilidad de cualquier cartón, tenga o no un reclamo: escribe uno o varios cartones (o una orden de Active, para ver todos sus cartones) separados por espacio o coma.">
       <form className="row" style={{ gap: 8, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); buscar(); }}>
@@ -102,27 +137,22 @@ function BuscarCarton() {
         {r.cartones.map((c) => (
           <div key={c.carton} style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 10 }}>
             <h4 style={{ margin: '0 0 6px' }}>Cartón <span className="mono">{c.carton}</span>{c.cancelado && <span className="bad" style={{ marginLeft: 8 }}>Cancelado</span>}</h4>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '0 24px' }}>
-              <div>
-                {fila('Orden', c.orden)}
-                {fila('SKU empacados', c.skusEmpacados)}
-                {fila('Pick', c.pick || (c.otros.length ? 'en otro contenedor de la orden (tote de picking)' : null))}
-                {fila('Pack', c.pack)}
-                {fila('LOAD', c.load)}
-              </div>
-              <div>
-                {fila('Turno Pick → LOAD', c.turnoPick ? `${c.turnoPick} → ${c.turnoLoad || '—'}${c.mismoDiaTurno === true ? ' (mismo día y turno)' : c.mismoDiaTurno === false ? ' (pasó a otro turno)' : ''}` : null)}
-                {fila('Personas Pack → LOAD', c.usuariosEntre != null ? `${c.usuariosEntre} · ${c.listaUsuarios || '—'}` : null)}
-                {fila('Cancelación', c.cancelado ? c.detalleCancel : 'No')}
-                {fila('Alertas', c.alertas ? <span className="warn">{c.alertas}</span> : 'Sin alertas')}
-                {fila('Otros contenedores de la orden', c.otros.length ? <span>{c.otros.map((o) => <button key={o} type="button" className="link mono" style={{ padding: '0 6px 0 0' }} onClick={() => buscar(o)} title="Ver su trazabilidad">{o}</button>)}</span> : null)}
-              </div>
-            </div>
+            <p className="hint" style={{ margin: '0 0 8px' }}>
+              Orden {c.orden || '—'} · {c.cancelado ? <span className="bad">Cancelado: {c.detalleCancel}</span> : 'Sin cancelación'}
+              {c.otros.length > 0 && <> · Otros contenedores de la orden: {c.otros.map((o) => <button key={o} type="button" className="link mono" style={{ padding: '0 6px 0 0' }} onClick={() => buscar(o)} title="Ver su trazabilidad">{o}</button>)}</>}
+            </p>
+            {c.analisis ? <Analisis a={c.analisis} /> : null}
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>Ver todos los movimientos en Active ({N(c.movimientos.length)}) · detalle técnico para respaldar el análisis</summary>
             <div className="tscroll" style={{ marginTop: 8, maxHeight: 340 }}><table>
-              <thead><tr><th>Fecha y hora</th><th>Transacción</th><th>Tipo</th><th>Usuario</th><th>SKU</th><th className="num">Cant.</th><th>Desde</th><th>Hacia</th><th>Pallet</th><th>Excepción</th></tr></thead>
-              <tbody>{c.movimientos.map((m, i) => <tr key={i}><td className="mono" style={{ whiteSpace: 'nowrap' }}>{m.f}</td><td>{m.trx || '—'}</td><td className="muted">{m.tipo_trx || '—'}</td><td className="mono">{m.usuario || '—'}</td>
-                <td className="mono">{m.sku || '—'}</td><td className="num">{m.cantidad ?? '—'}</td><td className="mono">{m.ubic_ant || '—'}</td><td className="mono">{m.ubic_obj || '—'}</td><td className="mono">{m.pale || '—'}</td><td>{m.excepcion || '—'}</td></tr>)}</tbody>
+              <thead><tr><th>Fecha y hora</th><th>Etapa</th><th>Contenedor</th><th>Transacción</th><th>Tipo</th><th>Usuario</th><th>SKU</th><th className="num">Cant.</th><th>Desde</th><th>Hacia</th><th>Pallet</th><th>Excepción</th>{c.movimientos.some((m) => m.obs) && <th style={{ minWidth: 260 }}>Observación</th>}</tr></thead>
+              <tbody>{c.movimientos.map((m, i) => <tr key={i} style={m.enTote ? { background: 'color-mix(in srgb, var(--blue) 6%, transparent)' } : undefined}><td className="mono" style={{ whiteSpace: 'nowrap' }}>{m.f}</td>
+                <td style={{ whiteSpace: 'nowrap', fontWeight: /putwall|empaque/i.test(m.etapa || '') ? 600 : undefined }}>{m.etapa || '—'}</td>
+                <td className="mono" style={{ whiteSpace: 'nowrap' }} title={m.tipoCont === 'celda' ? 'Celda del putwall' : m.enTote ? 'Tote: movimientos de esta orden antes de pasar al cartón' : 'Cartón'}>{m.contenedor}{m.tipoCont && <span className="muted" style={{ fontSize: 11.5, marginLeft: 4 }}>{m.tipoCont}</span>}</td><td>{m.trx || '—'}</td><td className="muted">{m.tipo_trx || '—'}</td><td className="mono">{m.usuario || '—'}</td>
+                <td className="mono">{m.sku || '—'}</td><td className="num">{m.cantidad ?? '—'}</td><td className="mono">{m.ubic_ant || '—'}</td><td className="mono">{m.ubic_obj || '—'}</td><td className="mono">{m.pale || '—'}</td><td>{m.excepcion || '—'}</td>
+                {c.movimientos.some((x) => x.obs) && <td style={{ fontSize: 12.5, color: m.obs ? 'var(--red)' : undefined, whiteSpace: 'normal' }}>{m.obs || ''}</td>}</tr>)}</tbody>
             </table></div>
+            </details>
           </div>
         ))}
       </>}

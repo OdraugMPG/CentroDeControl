@@ -17,7 +17,9 @@ export const TIPOS = [
   { k: 'putwall', col: 'd_putwall', nombre: 'No llega completo al putwall', etapa: 'Pick → Putwall', accion: 'Contar el tote contra la pantalla al ubicar; si falta una unidad, no cerrar la celda y buscarla antes de seguir.' },
   { k: 'salida', col: 'd_salida', nombre: 'Queda en el putwall', etapa: 'Putwall → Salida', accion: 'Barrido de celdas al cierre de cada ola y turno: ninguna celda con unidades puede quedar sin responsable.' },
   { k: 'empaque', col: 'd_empaque', nombre: 'No se empaca completo', etapa: 'Salida → Empaque', accion: 'Bloquear el cierre del cartón si las unidades empacadas no cuadran con las que salieron del putwall.' },
+  { k: 'estaciones', col: 'd_estaciones', nombre: 'Cartón empacado en dos estaciones (más de 20 min abierto)', etapa: 'Empaque', accion: 'No partir un cartón entre estaciones: si falta un SKU, dejar la caja y sus unidades juntas en una estación o trasladarla con registro, y verificar el contenido antes de cerrarla.' },
   { k: 'carga', col: 'd_carga', nombre: 'Se carga con menos unidades', etapa: 'Empaque → Carga', accion: 'Revisar los cartones divididos antes de cargar: confirmar que el resto de las unidades también salió.' },
+  { k: 'reubica', col: 'd_reubica', nombre: 'Se re-ubica en el putwall después de salir', etapa: 'Putwall → Salida', accion: 'La celda se cerró con una unidad registrada que no estaba: no confirmar la ubicación sin dejar la unidad en la celda y revisar quién hizo la primera ubicación.' },
   { k: 'cero', col: 'd_cero', nombre: 'Pick en cero (no se encontró)', etapa: 'Pick', accion: 'Conteo de la ubicación el mismo día y aviso a servicio al cliente antes del despacho.' },
 ];
 const ALGUNA = `(${TIPOS.map((x) => x.col).join(' OR ')})`;
@@ -62,6 +64,10 @@ async function construir() {
         count(*) FILTER (WHERE tipo_trx = 'Pick' AND cantidad = 0 AND usuario !~* ${SIS_SQL}) AS cero,
         min(fecha_act) FILTER (WHERE tipo_trx = 'Pick' AND cantidad > 0) AS fp,
         bool_or(trx LIKE 'Pick_Etiqueta%') AS et,
+        -- re-ubicación: una ubicación en el putwall posterior a la primera salida del mismo SKU de la orden
+        min(fecha_act) FILTER (WHERE trx LIKE 'Transaccion_Salida_Panal%') AS fsa,
+        max(fecha_act) FILTER (WHERE trx = 'Transaccion_Ubicar_Panal') AS fub,
+        (array_agg(usuario ORDER BY fecha_act) FILTER (WHERE trx = 'Transaccion_Ubicar_Panal'))[1] AS u_ub1,
         bool_or(trx ~ 'Multi') AS es_multi, bool_or(trx ~ 'Mono') AS es_mono
       FROM actividad_alm WHERE orden IS NOT NULL AND sku IS NOT NULL
         AND (tipo_trx = 'Pick' OR trx IN ('Pack From Tote', 'Empa_Tote_Mono', 'Transaccion_Ubicar_Panal') OR trx LIKE 'Transaccion_Salida_Panal%')
@@ -74,8 +80,10 @@ async function construir() {
         bool_or(pm > 0 AND ub >= pm AND sa < ub AND pk < ub) AS d_salida,
         bool_or(pm > 0 AND ub >= pm AND sa >= ub AND pk < sa AND NOT et) AS d_empaque,
         bool_or(cero > 0 AND pick = 0) AS d_cero,
+        bool_or(fsa IS NOT NULL AND fub > fsa) AS d_reubica,
+        array_agg(DISTINCT u_ub1) FILTER (WHERE fsa IS NOT NULL AND fub > fsa AND u_ub1 IS NOT NULL) AS ops_reubica,
         sum(CASE WHEN pm = 0 THEN 0 WHEN ub < pm THEN greatest(least(pm - ub, pm - pk), 0) WHEN sa < ub THEN greatest(least(ub - sa, ub - pk), 0) WHEN pk < sa AND NOT et THEN sa - pk ELSE 0 END) AS faltan,
-        string_agg(sku, ', ') FILTER (WHERE (pm > 0 AND ((ub < pm AND pk < pm) OR (ub >= pm AND sa < ub AND pk < ub) OR (ub >= pm AND sa >= ub AND pk < sa AND NOT et))) OR (cero > 0 AND pick = 0)) AS skus
+        string_agg(sku, ', ') FILTER (WHERE (pm > 0 AND ((ub < pm AND pk < pm) OR (ub >= pm AND sa < ub AND pk < ub) OR (ub >= pm AND sa >= ub AND pk < sa AND NOT et))) OR (cero > 0 AND pick = 0) OR (fsa IS NOT NULL AND fub > fsa)) AS skus
       FROM _os GROUP BY 1`);
     await cn.query(`CREATE TEMP TABLE _c ON COMMIT DROP AS SELECT orden,
         array_agg(contenedor ORDER BY contenedor) AS cartones,
@@ -85,6 +93,11 @@ async function construir() {
         sum(greatest(unidades - u_load, 0)) FILTER (WHERE NOT cancelado) AS f_carga
       FROM actividad_carton WHERE orden IS NOT NULL GROUP BY 1`);
     await cn.query('CREATE INDEX ON _c (orden)');
+    // cartones empacados en dos o más estaciones con más de 20 min entre el primer y el último empaque
+    await cn.query(`CREATE TEMP TABLE _pe ON COMMIT DROP AS SELECT orden, bool_or(n > 1 AND dur > interval '20 minutes') AS d FROM (
+        SELECT orden, contenedor, count(DISTINCT ubic_obj) AS n, max(fecha_act) - min(fecha_act) AS dur FROM actividad_alm
+        WHERE trx IN ('Pack From Tote', 'Empa_Tote_Mono') AND orden IS NOT NULL AND ubic_obj IS NOT NULL GROUP BY 1, 2) x GROUP BY 1`);
+    await cn.query('CREATE INDEX ON _pe (orden)');
     // personas y lugares de cada orden (juntando todos sus cartones)
     const cols = Object.values(DIMS).map(([, col]) => col);
     for (const col of cols) {
@@ -93,11 +106,11 @@ async function construir() {
     await cn.query('TRUNCATE actividad_orden');
     const { rows: [fin] } = await cn.query('SELECT max(fecha_act) AS h FROM actividad_alm');
     // una orden con un cartón cancelado se vuelve a pickear: sus diferencias de putwall y empaque no son pérdidas
-    await cn.query(`INSERT INTO actividad_orden (orden, f_pick, turno, d_putwall, d_salida, d_empaque, d_carga, d_cero, d_sinload, varios, faltan, skus, cartones, ${cols.join(', ')}, flujo)
+    await cn.query(`INSERT INTO actividad_orden (orden, f_pick, turno, d_putwall, d_salida, d_empaque, d_carga, d_cero, d_sinload, varios, faltan, skus, cartones, ${cols.join(', ')}, flujo, d_reubica, ops_reubica, d_estaciones)
       SELECT f.orden, f.fp, ${turno}, f.d_putwall AND NOT coalesce(x.canc, false), f.d_salida AND NOT coalesce(x.canc, false), f.d_empaque AND NOT coalesce(x.canc, false),
         coalesce(x.d_carga, false), f.d_cero, coalesce(x.d_sinload, false), coalesce(cardinality(x.cartones) > 1, false),
-        CASE WHEN coalesce(x.canc, false) THEN 0 ELSE f.faltan END + coalesce(x.f_carga, 0), f.skus, x.cartones, ${cols.map((col) => `_d_${col}.l`).join(', ')}, f.flujo
-      FROM _o f LEFT JOIN _c x ON x.orden = f.orden ${cols.map((col) => `LEFT JOIN _d_${col} ON _d_${col}.orden = f.orden`).join(' ')}
+        CASE WHEN coalesce(x.canc, false) THEN 0 ELSE f.faltan END + coalesce(x.f_carga, 0), f.skus, x.cartones, ${cols.map((col) => `_d_${col}.l`).join(', ')}, f.flujo, coalesce(f.d_reubica, false), f.ops_reubica, coalesce(pe.d, false)
+      FROM _o f LEFT JOIN _c x ON x.orden = f.orden LEFT JOIN _pe pe ON pe.orden = f.orden ${cols.map((col) => `LEFT JOIN _d_${col} ON _d_${col}.orden = f.orden`).join(' ')}
       WHERE f.fp IS NOT NULL AND f.fp < (SELECT max(fecha_act) FROM actividad_alm) - interval '${MARGEN_H} hours'`);
     const { rows: [n] } = await cn.query('SELECT count(*)::int AS n, min(f_pick) AS d FROM actividad_orden');
     await cn.query('UPDATE actividad_orden_info SET construido = now(), ordenes = $1, desde = $2, hasta = $3 WHERE id = 1', [n.n, n.d, fin.h]);
@@ -196,7 +209,7 @@ export async function alertas(p = {}) {
     q(`WITH ${CTE_REC}, lim AS (SELECT max(fecha_reclamo) - 6 AS f FROM reclamo)
       SELECT ${[...TIPOS.map((x) => [x.k, x.col]), ['varios', 'varios'], ['normal', `NOT ${ALGUNA}`]].map(([k, c]) => `count(*) FILTER (WHERE ${c})::int AS "${k}_n", count(*) FILTER (WHERE (${c}) AND r.orden IS NOT NULL)::int AS "${k}_r"`).join(', ')}
       FROM actividad_orden o LEFT JOIN rec r ON r.orden = o.orden, lim WHERE o.f_pick < lim.f${soloFlujo}`),
-    q(`WITH ${CTE_REC} SELECT o.orden, o.flujo, to_char(o.f_pick, 'YYYY-MM-DD HH24:MI') AS fecha, o.turno, ${TIPOS.map((x) => x.col).join(', ')}, o.faltan::int AS faltan, o.skus, o.cartones, o.muros, o.estaciones, o.ops_putwall, o.ops_salida, o.empacadores, o.varios
+    q(`WITH ${CTE_REC} SELECT o.orden, o.flujo, to_char(o.f_pick, 'YYYY-MM-DD HH24:MI') AS fecha, o.turno, ${TIPOS.map((x) => x.col).join(', ')}, o.faltan::int AS faltan, o.skus, o.cartones, o.muros, o.estaciones, o.ops_putwall, o.ops_salida, o.empacadores, o.varios, o.ops_reubica
       FROM actividad_orden o LEFT JOIN rec r ON r.orden = o.orden WHERE ${W} AND ${colSel} AND r.orden IS NULL ORDER BY o.f_pick DESC LIMIT $3`, [...arg, Number(p.limite) || 200]),
     q(`SELECT date_trunc('week', fecha_reclamo)::date::text AS semana, count(*)::int AS n, max(fecha_reclamo)::text AS ultima
       FROM reclamo WHERE subtipo = 'Despacho Incompleto' AND fecha_reclamo >= (SELECT max(fecha_reclamo) - 62 FROM reclamo) GROUP BY 1 ORDER BY 1`),
@@ -233,7 +246,7 @@ export async function alertas(p = {}) {
     dias, turnos: conPct(turnos), concentracion, media, mediaDim, semanas,
     lista: lista.map((x) => ({
       orden: x.orden, flujo: x.flujo, fecha: x.fecha, turno: x.turno, desvio: TIPOS.filter((t) => x[t.col]).map((t) => t.nombre).join(' · '), faltan: x.faltan, skus: x.skus || '',
-      cartones: txt(x.cartones), muros: txt(x.muros), estaciones: txt(x.estaciones), ubica: txt(x.ops_putwall), saca: txt(x.ops_salida), empacadores: txt(x.empacadores),
+      cartones: txt(x.cartones), muros: txt(x.muros), estaciones: txt(x.estaciones), ubica: txt(x.ops_putwall), saca: txt(x.ops_salida), empacadores: txt(x.empacadores), primeraUbica: txt(x.ops_reubica),
     })),
     totalLista: tipoSel ? tot[tipoSel.k] : tot.sin_reclamo,
   };
@@ -371,8 +384,8 @@ export async function archivoAlertas(p = {}) {
       ...r.tipos.map((x) => [x.nombre, x.etapa, x.ordenes, r1(x.porMil), r1(x.veces), x.accion])], [34, 20, 12, 18, 22, 100]],
     ['Por tipo de orden', [['Tipo de orden', 'Órdenes', 'Con desviación', '% con desviación', ...TIPOS.map((x) => x.nombre), 'Unidades con diferencia', 'Sin reclamo todavía'],
       ...r.porFlujo.map((x) => [x.k, x.ordenes, x.con_desvio, r1(x.pct * 100), ...TIPOS.map((t) => x[t.k]), x.faltan, x.sin_reclamo])], [18, 10, 14, 16, 28, 20, 22, 26, 28, 20, 18]],
-    ['Órdenes a revisar', [['Orden', 'Tipo de orden', 'Fecha pick', 'Turno', 'Desviación', 'Unidades', 'SKU', 'Cartones', 'Muro putwall', 'Estación empaque', 'Ubica en putwall', 'Saca del putwall', 'Empacador'],
-      ...r.lista.map((x) => [x.orden, x.flujo, x.fecha, x.turno, x.desvio, x.faltan, x.skus, x.cartones, x.muros, x.estaciones, x.ubica, x.saca, x.empacadores])], [14, 15, 17, 8, 40, 9, 30, 40, 14, 16, 20, 20, 20]],
+    ['Órdenes a revisar', [['Orden', 'Tipo de orden', 'Fecha pick', 'Turno', 'Desviación', 'Unidades', 'SKU', 'Cartones', 'Muro putwall', 'Estación empaque', 'Ubica en putwall', 'Saca del putwall', 'Empacador', 'Primera ubicación (re-ubicado)'],
+      ...r.lista.map((x) => [x.orden, x.flujo, x.fecha, x.turno, x.desvio, x.faltan, x.skus, x.cartones, x.muros, x.estaciones, x.ubica, x.saca, x.empacadores, x.primeraUbica])], [14, 15, 17, 8, 40, 9, 30, 40, 14, 16, 20, 20, 20, 22]],
     ['Dónde se concentra', [[r.dimNombre, 'Órdenes', 'Con desviación', '% con desviación', 'Veces el promedio', ...(r.dim === 'picker' ? ['CD de origen'] : []), ...(r.concentracion[0]?.empresa ? ['Empresa'] : [])],
       ...r.concentracion.map((x) => [x.k, x.ordenes, x.desvios, r1(x.pct * 100), r1(x.veces), ...(r.dim === 'picker' ? [x.cd] : []), ...(x.empresa ? [x.empresa] : [])])], [28, 10, 14, 16, 16, 30, 18]],
     ['Por día', [['Día', 'Órdenes', 'Con desviación', ...TIPOS.map((x) => x.nombre)], ...r.dias.map((x) => [x.d, x.ordenes, x.con_desvio, ...TIPOS.map((t) => x[t.k])])], [12, 10, 14, 28, 20, 22, 26, 28]],

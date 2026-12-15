@@ -15,6 +15,7 @@ import AbcXyz from './AbcXyz.jsx';
 import Optimizacion from './Optimizacion.jsx';
 import AbastecimientoOsr from './AbastecimientoOsr.jsx';
 import ParticipacionCd from './ParticipacionCd.jsx';
+import IngresoOsrY from './IngresoOsrY.jsx';
 import HeadcountOsr from './HeadcountOsr.jsx';
 import HistoriaOsr from './HistoriaOsr.jsx';
 import Layout from './Layout.jsx';
@@ -28,10 +29,10 @@ import './gestion.css';
 const VISTAS_GD = [
   ['', Hoy, 'gd.asignacion'], ['tareas', Tareas, 'gd.tareas'], ['conciliacion', Conciliacion, 'gd.conciliacion'],
   ['turno', MiTurno, 'gd.turno'], ['cierre', Cierre, 'gd.cierre'], ['slow', Slow, 'gd.slow'], ['abc', AbcXyz, 'gd.abc'],
-  ['stock', StockGeneral, 'gd.abc'], ['optimizacion', Optimizacion, 'gd.optimizacion'], ['osr', AbastecimientoOsr, 'gd.osr'], ['osr-historia', HistoriaOsr, 'gd.osr'], ['log-osr', LogOsr, 'gd.osr'], ['participacion', ParticipacionCd, 'gd.participacion'], ['osr-headcount', HeadcountOsr, 'gd.participacion'], ['layout', Layout, 'gd.layout'], ['recorrido', RecorridoPicking, 'gd.recorrido'], ['config', Config, 'gd.config']
+  ['stock', StockGeneral, 'gd.abc'], ['optimizacion', Optimizacion, 'gd.optimizacion'], ['osr', AbastecimientoOsr, 'gd.osr'], ['osr-historia', HistoriaOsr, 'gd.osr'], ['log-osr', LogOsr, 'gd.osr'], ['participacion', ParticipacionCd, 'gd.participacion'], ['ingreso-osr', IngresoOsrY, 'gd.participacion'], ['osr-headcount', HeadcountOsr, 'gd.participacion'], ['layout', Layout, 'gd.layout'], ['recorrido', RecorridoPicking, 'gd.recorrido'], ['config', Config, 'gd.config']
 ];
 // Vistas que no usan la jornada (analizan las Bases y la venta cargadas): no muestran su selector
-const SIN_JORNADA = new Set(['log-osr', 'osr-historia', 'layout', 'stock', 'recorrido']);
+const SIN_JORNADA = new Set(['ingreso-osr', 'log-osr', 'osr-historia', 'layout', 'stock', 'recorrido']);
 // Nombres de las vistas en el proyecto original (para irA)
 const ALIAS = { hoy: '', opt: 'optimizacion' };
 

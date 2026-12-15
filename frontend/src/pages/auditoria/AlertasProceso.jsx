@@ -182,7 +182,8 @@ export default function AlertasProceso() {
       <Card title={`Órdenes a revisar antes de que reclamen (${N(r.totalLista)})`} hint={`Órdenes con desviación que todavía no tienen reclamo, las más recientes primero. Se muestran ${N(r.lista.length)}: el Excel trae todas.`}>
         <TablaOrden filas={r.lista} inicial={['fecha', -1]} max={50} clave={(x) => x.orden} cols={[
           ['fecha', 'Pick', false, chico], ['orden', 'Orden'], ['flujo', 'Tipo', false, chico], ['desvio', 'Desviación', false, chico], ['faltan', 'Unid.', true, (v) => (v ? <b className="bad">{N(v)}</b> : '—')],
-          ['skus', 'SKU', false, chico], ['cartones', 'Cartones', false, chico], ['turno', 'Turno'], ['muros', 'Muro', false, chico], ['estaciones', 'Estación', false, chico], ['ubica', 'Ubica en putwall', false, chico]]} />
+          ['skus', 'SKU', false, chico], ['cartones', 'Cartones', false, chico], ['turno', 'Turno'], ['muros', 'Muro', false, chico], ['estaciones', 'Estación', false, chico], ['ubica', 'Ubica en putwall', false, chico],
+          ...(r.lista.some((x) => x.primeraUbica) ? [['primeraUbica', 'Primera ubicación (re-ubicado)', false, (v) => (v ? <b className="warn" style={{ fontSize: 12.5 }}>{v}</b> : '—')]] : [])]} />
       </Card>
     </>
   );

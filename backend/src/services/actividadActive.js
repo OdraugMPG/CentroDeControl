@@ -208,7 +208,40 @@ const SISTEMA = /^(system|parimheuser|sys|integra|interfaz|batch)/i;
 const esPick = (x) => /^pick/i.test(x.tipo_trx || '');
 const esPack = (x) => /^pack/i.test(x.tipo_trx || '');
 const esLoad = (x) => /^load$/i.test(x.tipo_trx || '');
+// putwall: Ubicar_Panal (el producto entra a una celda) y Salida_Panal (con la orden completa sale a un tote); Active los marca
+// como «Pack», pero no son el empaque en el cartón
+const esUbicaPw = (x) => /Ubicar_Panal/i.test(x.trx || '');
+const esSalePw = (x) => /Salida_Panal/i.test(x.trx || '');
+const esPackFin = (x) => esPack(x) && !esUbicaPw(x) && !esSalePw(x);
+/** Etapa del flujo de salida de un movimiento (para leer la trazabilidad de un cartón) */
+function etapaDe(x) {
+  if (esPick(x)) return 'Pick';
+  if (esUbicaPw(x)) return 'Ubicado en putwall';
+  if (esSalePw(x)) return 'Sale del putwall (orden completa)';
+  const o = String(x.ubic_obj || '').toUpperCase();
+  if (/putaway/i.test(x.tipo_trx || '') && /^PUTWALL/.test(o)) return 'Llega al putwall';
+  if (/putaway/i.test(x.tipo_trx || '') && /^PACK/.test(o)) return 'Llega a empaque';
+  if (/putaway/i.test(x.tipo_trx || '') && o === 'OSR') return 'Tránsito por el OSR';
+  if (/putaway/i.test(x.tipo_trx || '') && /^SORTER/.test(o)) return 'Al sorter';
+  if (esPackFin(x)) return 'Empaque en el cartón';
+  if (/palletize/i.test(x.tipo_trx || '') || /^Anclar/i.test(x.trx || '')) return 'Despacho';
+  if (esLoad(x)) return 'Carga (LOAD)';
+  if (/close_shipment/i.test(x.tipo_trx || '')) return 'Cierre de carga';
+  return '';
+}
 const esCancel = (x) => /cancel|anul|short|desasign|unalloc|deallocat/i.test(`${x.tipo_trx || ''} ${x.trx || ''} ${x.excepcion || ''} ${x.criterio || ''}`);
+
+const MIN_ABIERTO = 20;   // minutos de cartón abierto entre estaciones desde los que se alerta
+const minEntre = (a, b) => Math.round((new Date(b.replace(' ', 'T')) - new Date(a.replace(' ', 'T'))) / 60000);
+/** Estaciones donde se empacó un cartón (en orden) si son dos o más y entre el primer y el último empaque pasan más de MIN_ABIERTO min */
+function dosEstaciones(packs) {
+  const l = packs.filter((x) => x.f && x.ubic_obj).sort((a, b) => a.f.localeCompare(b.f));
+  const est = [];
+  for (const x of l) if (!est.length || est[est.length - 1].est !== x.ubic_obj) est.push({ est: x.ubic_obj, f: x.f, usuario: x.usuario, sku: x.sku });
+  if (est.length < 2) return null;
+  const min = minEntre(l[0].f, l[l.length - 1].f);
+  return min > MIN_ABIERTO ? { estaciones: est, min, desde: l[0].f, hasta: l[l.length - 1].f } : null;
+}
 
 /** Turno (AM / PM / Noche…) y fecha operativa de un instante 'YYYY-MM-DD HH:MM:SS', con los turnos configurados */
 function turnoDe(ts, c) {
@@ -235,12 +268,25 @@ export async function trazabilidad(lineas) {
       to_char(fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS f FROM actividad_alm WHERE contenedor = ANY($1) ORDER BY fecha_act NULLS LAST`, [cartones]);
   const porCont = new Map();
   for (const r of rows) (porCont.get(r.contenedor) || porCont.set(r.contenedor, []).get(r.contenedor)).push(r);
+  // el pick se registra en el tote del picker (no en el cartón): picks y packs de las mismas órdenes en todos sus contenedores
+  const ordenes = [...new Set(rows.map((r) => r.orden).filter(Boolean))];
+  const { rows: ordRows } = ordenes.length ? await q(`SELECT contenedor, usuario, sku, tipo_trx, trx, orden, ubic_ant, cantidad::float8 AS cantidad,
+      to_char(fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS f FROM actividad_alm WHERE orden = ANY($1) AND (tipo_trx ILIKE 'pick%' OR tipo_trx ILIKE 'pack%') ORDER BY fecha_act NULLS LAST`, [ordenes]) : { rows: [] };
+  const porOrd = new Map();
+  for (const r of ordRows) (porOrd.get(r.orden) || porOrd.set(r.orden, []).get(r.orden)).push(r);
   const c = await cat();
   const res = lineas.map((l) => {
     const cs = l.cartones.filter((x) => porCont.has(x));
     const M = cs.flatMap((x) => porCont.get(x)).sort((a, b) => (a.f || '').localeCompare(b.f || ''));
     if (!M.length) return { codigo: l.codigo, sku: l.sku, cartones: l.cartones.join(', '), encontrado: false };
-    const picks = M.filter(esPick), packs = M.filter(esPack), loads = M.filter(esLoad);
+    const packs = M.filter(esPackFin), loads = M.filter(esLoad);
+    const ords = [...new Set(M.map((x) => x.orden).filter(Boolean))];
+    const delOrden = ords.flatMap((o) => porOrd.get(o) || []);
+    const skusCarton = new Set(packs.map((x) => x.sku).filter(Boolean));
+    // picks del cartón; si no tiene, los de su orden en otro contenedor (tote) para los SKU que se empacaron en este cartón
+    let picks = M.filter(esPick);
+    const enTote = !picks.length;
+    if (enTote) picks = delOrden.filter((x) => esPick(x) && (!skusCarton.size || skusCarton.has(x.sku)));
     const pack = packs[0], load = loads[loads.length - 1], pick = picks[0];
     const entre = pack && load ? M.filter((x) => x.f >= pack.f && x.f <= load.f) : [];
     const personas = [...new Set(entre.map((x) => x.usuario).filter((u) => u && !SISTEMA.test(u)))];
@@ -251,13 +297,50 @@ export async function trazabilidad(lineas) {
     const pickNoPack = [...skuPick].filter((s) => !skuPack.has(s)), packNoPick = [...skuPack].filter((s) => !skuPick.has(s));
     if (skuPick.size && skuPack.size && (pickNoPack.length || packNoPick.length)) alertas.push(`SKU pickeado ≠ empacado (pick sin pack: ${pickNoPack.join(', ') || '—'} · pack sin pick: ${packNoPick.join(', ') || '—'})`);
     if (!load) alertas.push('Sin LOAD en los archivos cargados');
+    // unidades pickeadas vs empacadas en la orden (todos sus contenedores), para los SKU de este cartón
+    for (const sku of skusCarton) {
+      const pk = delOrden.filter((x) => esPick(x) && x.sku === sku).reduce((a, x) => a + (x.cantidad || 0), 0);
+      const pc = delOrden.filter((x) => esPackFin(x) && x.sku === sku).reduce((a, x) => a + (x.cantidad || 0), 0);
+      if (pk > pc) alertas.push(`Pickeado ${pk} u. y empacado ${pc} u. del SKU ${sku} en la orden: ${pk - pc} u. sin empacar (se perdió entre el pick y el pack o quedó en el tote)`);
+      else if (pc > pk && pk > 0) alertas.push(`Empacado ${pc} u. y pickeado ${pk} u. del SKU ${sku} en la orden: se empacó más de lo pickeado`);
+    }
+    // putwall: un SKU ubicado o sacado más veces que las unidades pickeadas
+    for (const sku of skusCarton) {
+      const pk = delOrden.filter((x) => esPick(x) && x.sku === sku).reduce((a, x) => a + (x.cantidad || 0), 0);
+      const ub = delOrden.filter((x) => esUbicaPw(x) && x.sku === sku), sa = delOrden.filter((x) => esSalePw(x) && x.sku === sku);
+      const uU = ub.reduce((a, x) => a + (x.cantidad || 0), 0), sU = sa.reduce((a, x) => a + (x.cantidad || 0), 0);
+      const s0 = [...sa].sort((x, y) => x.f.localeCompare(y.f))[0];
+      const reubicado = !!s0 && ub.some((x) => x.f > s0.f);   // se explica con la alerta de re-ubicación (más abajo)
+      if (pk && uU > pk && !reubicado) alertas.push(`SKU ${sku}: ${uU} u. ubicadas en el putwall con ${pk} u. pickeadas (celdas ${[...new Set(ub.map((x) => x.contenedor))].join(', ')})`);
+      if (pk && sU > pk && !reubicado) alertas.push(`SKU ${sku}: salió ${sU} veces del putwall con ${pk} u. pickeadas (totes ${[...new Set(sa.map((x) => x.contenedor))].join(', ')})`);
+      if (ub.length && !sa.length) alertas.push(`SKU ${sku}: ubicado en el putwall pero sin salida registrada`);
+      // re-ubicación: el SKU vuelve a ubicarse en el putwall después de salir con la orden completa (la unidad no viajó en ese tote)
+      const s1 = [...sa].sort((x, y) => x.f.localeCompare(y.f))[0];
+      const re = s1 ? ub.filter((x) => x.f > s1.f).sort((x, y) => x.f.localeCompare(y.f))[0] : null;
+      if (re) {
+        const u1 = ub.filter((x) => x.f <= s1.f).sort((x, y) => x.f.localeCompare(y.f)).pop();
+        const fin = delOrden.filter((x) => esPackFin(x) && x.sku === sku).map((x) => x.f).sort().pop();
+        const min = (a, b) => Math.round((new Date(b.replace(' ', 'T')) - new Date(a.replace(' ', 'T'))) / 60000);
+        alertas.push(`SKU ${sku}: se volvió a ubicar en el putwall (${re.f.slice(11, 16)}, ${re.contenedor}, ${re.usuario}) después de salir con la orden completa (${s1.f.slice(11, 16)}, tote ${s1.contenedor}): la unidad no viajó en ese tote.`
+          + `${u1 ? ` Primera ubicación: ${u1.f.slice(11, 16)} en ${u1.contenedor} por ${u1.usuario}.` : ''}${fin ? ` Se empacó a las ${fin.slice(11, 16)}, ${min(s1.f, fin)} min después de la primera salida.` : ''}`);
+      }
+    }
+    // cartón empacado en dos estaciones distintas con más de 20 min abierto: hay que llevar la caja abierta entre estaciones
+    const dosEst = dosEstaciones(packs);
+    if (dosEst) alertas.push(`Cartón empacado en ${dosEst.estaciones.length} estaciones (${dosEst.estaciones.map((e) => `${e.est} ${e.f.slice(11, 16)}`).join(' → ')}) con ${dosEst.min} min abierto: la caja se traslada abierta entre estaciones y Active no registra el traslado`);
+    if (packs.length && !picks.length) alertas.push('Sin pick de la orden en los archivos cargados (no se sabe quién pickeó)');
     const cancel = M.filter(esCancel);
     return {
       codigo: l.codigo, sku: l.sku, cartones: l.cartones.join(', '), encontrado: true, movimientos: M.length,
       orden: [...new Set(M.map((x) => x.orden).filter(Boolean))].join(', ') || null,
       skuEmpacado: l.sku && skuPack.size ? skuPack.has(l.sku) : null,
       skusEmpacados: [...skuPack].join(', '),
-      pick: pick ? `${hhmm(pick.f)} · ${pick.usuario} · ${pick.cantidad ?? ''} u.` : null,
+      // un pick por línea (pueden ser varios usuarios y totes en la misma orden)
+      pick: pick ? picks.map((x) => `${hhmm(x.f)} · ${x.usuario} · ${x.cantidad ?? ''} u.${enTote ? ` en el tote ${x.contenedor}` : ''}${x.ubic_ant ? `, desde ${x.ubic_ant}` : ''}`).join(' | ') : null,
+      pickUsuarios: [...new Set(picks.map((x) => x.usuario).filter(Boolean))].join(', '), pickTote: enTote && pick ? pick.contenedor : null,
+      // picks de la orden en otros contenedores (tote): se suman a los movimientos del cartón
+      picksTote: enTote ? picks.map((x) => ({ f: x.f, contenedor: x.contenedor, sku: x.sku })) : [],
+      packF: pack?.f || null,
       pack: pack ? `${hhmm(pack.f)} · ${pack.usuario}` : null,
       load: load ? `${hhmm(load.f)} · ${load.usuario}` : null,
       turnoPick: tPick ? `${tPick.fecha} ${tPick.turno}` : null, turnoLoad: tLoad ? `${tLoad.fecha} ${tLoad.turno}` : null,
@@ -293,12 +376,244 @@ export async function trazaCartones(texto) {
     WHERE orden = ANY($1) AND contenedor IS NOT NULL GROUP BY orden`, [ordenes]) : { rows: [] };
   const porOrden = new Map(hermanos.map((h) => [h.orden, h.cartones]));
   const encontrados = new Set([...cartones, ...rows.map((r) => r.orden).filter(Boolean)]);
+  // recorrido completo de la orden antes del cartón: pick en el tote, llegada al putwall, ubicación en la celda, salida con la
+  // orden completa a otro tote y llegada a empaque (solo lo de esta orden: los movimientos de otras órdenes en los mismos totes no)
+  const { rows: rOrd } = ordenes.length ? await q(`SELECT contenedor, usuario, sku, tipo_trx, trx, excepcion, orden, pale, ubic_ant, ubic_obj, cantidad::float8 AS cantidad, envio,
+      to_char(fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS f FROM actividad_alm WHERE orden = ANY($1) AND NOT (contenedor = ANY($2)) ORDER BY fecha_act`, [ordenes, cartones]) : { rows: [] };
+  const totesOrd = [...new Set(rOrd.filter((x) => esPick(x) || esSalePw(x)).map((x) => x.contenedor).filter(Boolean))];
+  const fMin = rOrd.map((x) => x.f).filter(Boolean).sort()[0];
+  const { rows: rTote } = totesOrd.length ? await q(`SELECT contenedor, usuario, sku, tipo_trx, trx, excepcion, orden, pale, ubic_ant, ubic_obj, cantidad::float8 AS cantidad, envio,
+      to_char(fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS f FROM actividad_alm WHERE contenedor = ANY($1) AND orden IS NULL AND fecha_act >= $2::timestamp ORDER BY fecha_act`, [totesOrd, fMin]) : { rows: [] };
+  const recorrido = (l, ords) => {
+    const skus = new Set((movs.get(l.codigo) || []).filter(esPackFin).map((x) => x.sku).filter(Boolean));
+    const fin = l.packF ? (movs.get(l.codigo) || []).filter(esPackFin).map((x) => x.f).sort().pop() : '9999';
+    const propios = rOrd.filter((x) => ords.includes(x.orden) && (esPick(x) || esUbicaPw(x) || esSalePw(x)) && (!skus.size || skus.has(x.sku)) && x.f <= fin);
+    // traslados de cada tote (sin orden) desde su último movimiento de esta orden hasta que llega al putwall o a empaque
+    const tr = [];
+    for (const tote of new Set(propios.filter((x) => esPick(x) || esSalePw(x)).map((x) => x.contenedor))) {
+      const desde = propios.filter((x) => x.contenedor === tote).map((x) => x.f).sort().pop();
+      for (const r of rTote.filter((x) => x.contenedor === tote && x.f >= desde && x.f <= fin)) {
+        tr.push(r);
+        if (/^(PUTWALL|PACK)/i.test(r.ubic_obj || '')) break;
+      }
+    }
+    return [...propios, ...tr].map((r) => ({ ...r, enTote: true, tipoCont: esUbicaPw(r) ? 'celda' : 'tote' }));
+  };
+  /**
+   * Re-ubicación en el putwall: si un SKU se vuelve a ubicar después de salir con la orden completa, la unidad no viajó en ese
+   * tote. Se anota en cada registro involucrado qué pasó de verdad (la ubicación y la salida previas no coinciden con lo físico).
+   */
+  const observar = (m) => {
+    for (const sku of new Set(m.filter(esUbicaPw).map((x) => x.sku))) {
+      const ub = m.filter((x) => esUbicaPw(x) && x.sku === sku), sa = m.filter((x) => esSalePw(x) && x.sku === sku);
+      const s1 = sa[0];
+      const re = s1 ? ub.find((x) => x.f > s1.f) : null;
+      if (!re) continue;
+      const h = (x) => x.f.slice(11, 16);
+      for (const x of ub.filter((y) => y.f <= s1.f)) x.obs = `Registrada en Active, pero la unidad no quedó en esta celda: se vuelve a ubicar a las ${h(re)} en ${re.contenedor}`;
+      for (const x of sa.filter((y) => y.f <= re.f)) x.obs = `Active registra la salida de este SKU, pero la unidad no viajó en el tote ${x.contenedor} (seguía en el putwall)`;
+      re.obs = `Re-ubicación de la misma unidad: la orden ya había salido del putwall a las ${h(s1)}; esta vez sí queda en la celda`;
+      for (const x of sa.filter((y) => y.f > re.f)) x.obs = 'Salida real de la unidad, con la orden ya despachada a empaque en otro tote';
+    }
+    return m;
+  };
+  /** Resumen del paso por el putwall: llegada, ubicación en la celda, salida con la orden completa y llegada a empaque */
+  const putwall = (m) => {
+    const ub = m.filter(esUbicaPw), sa = m.filter(esSalePw);
+    if (!ub.length && !sa.length) return null;
+    const llega = m.find((x) => /^PUTWALL/i.test(x.ubic_obj || '')), aPack = m.filter((x) => x.enTote && /^PACK/i.test(x.ubic_obj || ''));
+    const u = (l) => l.reduce((a, x) => a + (x.cantidad || 0), 0);
+    const users = (l) => [...new Set(l.map((x) => x.usuario).filter(Boolean))].join(', ');
+    const pack = m.filter((x) => !x.enTote && esPackFin(x));
+    return {
+      llega: llega ? `${hhmm(llega.f)} · ${llega.ubic_obj} (tote ${llega.contenedor})` : null,
+      ubicado: ub.length ? `${hhmm(ub[0].f)}${ub.length > 1 ? ` a ${hhmm(ub[ub.length - 1].f)}` : ''} · ${u(ub)} u. en ${[...new Set(ub.map((x) => x.contenedor))].join(', ')} · ${users(ub)}` : null,
+      completo: sa.length ? `${[...new Set(sa.map((x) => hhmm(x.f)))].join(' y ')} · ${u(sa)} u. a ${[...new Set(sa.map((x) => `tote ${x.contenedor}`))].join(', ')} · ${users(sa)}` : 'sin salida registrada',
+      empaque: aPack.length ? `${aPack.map((x) => `${hhmm(x.f)} · ${x.ubic_obj} (tote ${x.contenedor})`).join(' · ')} → empacadas ${u(pack)} u. en el cartón` : null,
+    };
+  };
   return {
     tokens, noEncontrados: tokens.filter((x) => !encontrados.has(x)),
-    cartones: t.lineas.map((l) => {
-      const m = movs.get(l.codigo) || [];
-      const ords = [...new Set(m.map((x) => x.orden).filter(Boolean))];
-      return { ...l, carton: l.codigo, movimientos: m, ordenes: ords, otros: [...new Set(ords.flatMap((o) => porOrden.get(o) || []))].filter((c) => c !== l.codigo) };
-    }),
+    cartones: await Promise.all(t.lineas.map(async (l) => {
+      const m0 = (movs.get(l.codigo) || []).map((x) => ({ ...x, enTote: false, tipoCont: '' }));
+      const ords = [...new Set(m0.map((x) => x.orden).filter(Boolean))];
+      const m = observar([...recorrido(l, ords), ...m0].sort((a, b) => (a.f || '').localeCompare(b.f || '')).map((x) => ({ ...x, etapa: etapaDe(x), obs: '' })));
+      const { picksTote, packF, ...ll } = l;
+      return { ...ll, carton: l.codigo, movimientos: m, ordenes: ords, putwall: putwall(m), analisis: await analizarCarton(l.codigo, m, l),
+        otros: [...new Set(ords.flatMap((o) => porOrden.get(o) || []))].filter((c) => c !== l.codigo) };
+    })),
   };
+}
+
+const hms = (f) => (f ? f.slice(11, 19) : '');
+const quien = (u) => (!u ? '—' : SISTEMA.test(u) ? 'sistema' : u);
+/** Qué pasa en un movimiento, en palabras (para el recorrido de cada SKU) */
+function queDe(x, carton) {
+  const u = x.cantidad > 1 ? ` (${x.cantidad} u.)` : '';
+  switch (x.etapa) {
+    case 'Pick': return `Pick desde ${x.ubic_ant || '—'} al tote ${x.contenedor}${u}`;
+    case 'Tránsito por el OSR': return `El tote ${x.contenedor} pasa por el OSR`;
+    case 'Llega al putwall': return `El tote ${x.contenedor} llega a ${x.ubic_obj}`;
+    case 'Ubicado en putwall': return `Ubicado en la celda ${x.contenedor}`;
+    case 'Sale del putwall (orden completa)': return `Sale del putwall en el tote ${x.contenedor}`;
+    case 'Llega a empaque': return `El tote ${x.contenedor} llega a ${x.ubic_obj}`;
+    case 'Empaque en el cartón': return `Se empaca en ${carton}, en la estación ${x.ubic_obj}${x.ubic_ant && x.ubic_ant !== x.ubic_obj ? ` (Active registra el cartón desde ${x.ubic_ant} hacia ${x.ubic_obj})` : ''}`;
+    case 'Al sorter': return `El cartón sale desde ${x.ubic_ant} al ${x.ubic_obj}`;
+    case 'Despacho': return `${/^Anclar/i.test(x.trx || '') ? 'Se ancla el cartón' : 'Se paletiza el cartón'}${x.ubic_obj ? ` (${x.ubic_obj}${x.pale ? `, pallet ${x.pale}` : ''})` : ''}`;
+    case 'Carga (LOAD)': return `Carga (LOAD) con «${x.cantidad ?? '—'} u.»${x.pale ? ` en el pallet ${x.pale}` : ''}`;
+    case 'Cierre de carga': return 'Cierre de la carga';
+    default: return x.trx || x.tipo_trx || '—';
+  }
+}
+
+/** Minutos que suele tardar un cartón en salir de una estación después de su empaque (mediana, ±1 h de la hora dada) */
+async function normalEstacion(est, f) {
+  const { rows: [r] } = await q(`WITH p AS (SELECT contenedor, min(fecha_act) AS f FROM actividad_alm WHERE trx = 'Pack From Tote' AND ubic_obj = $1 AND ubic_ant IS NULL
+        AND fecha_act BETWEEN $2::timestamp - interval '1 hour' AND $2::timestamp + interval '1 hour' GROUP BY 1),
+      s AS (SELECT a.contenedor, min(a.fecha_act) AS f FROM actividad_alm a JOIN p USING (contenedor) WHERE a.tipo_trx = 'Outbound Putaway' AND a.ubic_ant = $1 GROUP BY 1)
+    SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM s.f - p.f) / 60)::float8 AS med, count(*)::int AS n FROM p JOIN s USING (contenedor) WHERE s.f > p.f`, [est, f]);
+  return r?.n >= 5 ? { min: Math.round(r.med), n: r.n } : null;
+}
+
+/**
+ * Análisis de un cartón para leerlo sin la tabla de movimientos: el recorrido de cada SKU (hora, qué pasa, quién), los puntos
+ * críticos (re-ubicación en putwall, cartón partido entre estaciones, pickeado ≠ empacado), la lectura del caso y qué revisar.
+ */
+async function analizarCarton(carton, m, l) {
+  const packs = m.filter((x) => !x.enTote && esPackFin(x));
+  const skus = [...new Set(packs.map((x) => x.sku).filter(Boolean))];
+  const despues = m.filter((x) => !x.enTote && !esPackFin(x) && x.etapa);
+  const dos = dosEstaciones(packs);
+  const re = m.filter((x) => esUbicaPw(x) && /^Re-ubicación/.test(x.obs || ''));
+  const recorridos = skus.map((sku) => {
+    const propios = m.filter((x) => x.enTote && x.sku === sku);
+    // totes que llevaron el SKU (menos los que, según Active, lo llevaron pero no lo llevaron)
+    const totes = new Set(propios.filter((x) => x.tipoCont === 'tote' && !/no viajó/.test(x.obs || '')).map((x) => x.contenedor));
+    const tr = m.filter((x) => x.enTote && x.sku !== sku && !esPick(x) && !esUbicaPw(x) && !esSalePw(x) && totes.has(x.contenedor));
+    const pk = packs.filter((x) => x.sku === sku);
+    const pasos = [...propios, ...tr, ...pk].sort((a, b) => a.f.localeCompare(b.f))
+      .map((x) => ({ f: x.f, hora: hms(x.f), que: queDe(x, carton), usuario: quien(x.usuario), obs: x.obs || '', critico: !!x.obs || (!!dos && esPackFin(x)) }));
+    // del empaque de este SKU a la carga: el resto de los empaques (otros SKU), el tiempo abierto y la salida del cartón
+    const fPk = pk.map((x) => x.f).sort()[0];
+    const otrosPk = packs.filter((x) => x.sku !== sku && fPk && x.f > fPk);
+    const carga = [...otrosPk, ...despues.filter((x) => !fPk || x.f > fPk)].sort((a, b) => a.f.localeCompare(b.f));
+    let ant = fPk;
+    for (const x of carga) {
+      if (esPackFin(x) && ant && minEntre(ant, x.f) > MIN_ABIERTO) pasos.push({ f: ant, hora: `${hms(ant).slice(0, 5)} a ${hms(x.f).slice(0, 5)}`, que: `El cartón queda abierto ${minEntre(ant, x.f)} minutos esperando el otro SKU`, usuario: '—', critico: true });
+      pasos.push({ f: x.f, hora: hms(x.f), que: esPackFin(x) ? `Se empaca el SKU ${x.sku} en ${x.ubic_obj !== pk[0]?.ubic_obj ? 'otra estación, ' : 'la estación '}${x.ubic_obj}${x.ubic_ant && x.ubic_ant !== x.ubic_obj ? ` (Active registra el cartón desde ${x.ubic_ant} hacia ${x.ubic_obj})` : ''}` : queDe(x, carton),
+        usuario: quien(x.usuario), critico: esPackFin(x) && !!dos && x.ubic_obj !== pk[0]?.ubic_obj });
+      ant = x.f;
+    }
+    const u = pk.reduce((a, x) => a + (x.cantidad || 0), 0);
+    return { sku, unidades: u, pasos, ultimo: pk.length ? `${hms(pk[pk.length - 1].f)} en ${pk[pk.length - 1].ubic_obj} por ${quien(pk[pk.length - 1].usuario)}` : null };
+  });
+
+  // ---------- diagnóstico: el punto crítico principal (define el título) y los demás hallazgos ----------
+  const P = (lead, texto) => ({ lead, texto });
+  const lista = (l) => [...new Set(l)].join(', ');
+  const hm = (f) => hms(f).slice(0, 5);
+  const puntos = [], revisar = [];
+  let titulo = '', foco = '', lectura = '', cadena = null;
+  const alertas = String(l.alertas || '');
+  const load = m.find((x) => !x.enTote && esLoad(x));
+  const sobre = [...alertas.matchAll(/Pickeado (\d+) u\. y empacado (\d+) u\. del SKU (\S+)/g)].map((x) => ({ pk: Number(x[1]), pc: Number(x[2]), sku: x[3] }));
+  // re-ubicaciones: primera ubicación (no ocurrió), salida sin la unidad y la re-ubicación
+  const reub = re.map((r) => ({ r, prim: m.find((x) => esUbicaPw(x) && x.sku === r.sku && /^Registrada/.test(x.obs || '')),
+    sal: m.find((x) => esSalePw(x) && x.sku === r.sku && /no viajó/.test(x.obs || '')), sal2: m.find((x) => esSalePw(x) && x.sku === r.sku && /^Salida real/.test(x.obs || '')),
+    pk: packs.find((x) => x.sku === r.sku) }));
+  /** Después del empaque, ¿el SKU tuvo otra transacción en otro cartón u orden? y ¿cuándo fue su siguiente pick? */
+  // posibles cruces: el SKU empacado en otro cartón mientras este estaba abierto, en una orden que no lo pickeó
+  const siguiente = async (sku, f, hasta) => {
+    const { rows: [x] } = await q(`SELECT
+        (SELECT string_agg(DISTINCT a.contenedor, ', ') FROM actividad_alm a WHERE a.sku = $1 AND a.tipo_trx ILIKE 'pack%' AND a.trx NOT ILIKE '%panal%' AND a.contenedor <> $3
+          AND a.fecha_act > $2::timestamp AND a.fecha_act <= $4::timestamp
+          AND NOT EXISTS (SELECT 1 FROM actividad_alm p WHERE p.orden = a.orden AND p.sku = a.sku AND p.tipo_trx ILIKE 'pick%')) AS cruces,
+        (SELECT to_char(min(fecha_act), 'YYYY-MM-DD HH24:MI') FROM actividad_alm WHERE sku = $1 AND tipo_trx ILIKE 'pick%' AND fecha_act > $2::timestamp AND fecha_act < $2::timestamp + interval '12 hours') AS pick`,
+    [sku, f, carton, hasta]).catch(() => ({ rows: [{}] }));
+    return x || {};
+  };
+
+  if (dos) {
+    // 1) cartón partido entre estaciones
+    foco = 'estaciones';
+    titulo = 'Por qué el punto crítico es el traspaso entre estaciones';
+    const [e1, e2] = dos.estaciones;
+    const n1 = await normalEstacion(e1.est, e1.f).catch(() => null);
+    const zona = (sku) => m.filter((x) => x.etapa === 'Llega a empaque' && m.some((y) => y.sku === sku && y.contenedor === x.contenedor && !/no viajó/.test(y.obs || ''))).map((x) => x.ubic_obj)[0];
+    const sk1 = lista(packs.filter((x) => x.ubic_obj === e1.est).map((x) => x.sku)), sk2 = lista(packs.filter((x) => x.ubic_obj === e2.est).map((x) => x.sku));
+    const z1 = zona(sk1.split(', ')[0]), z2 = zona(sk2.split(', ')[0]);
+    const sg = await siguiente(sk1.split(', ')[0], e1.f, dos.hasta);
+    puntos.push(P(`El último registro físico de ${sk1} es el empaque de las ${hm(e1.f)} en ${e1.est}.`,
+      `Para registrarlo, el empacador, ${quien(e1.usuario)}, escanea el producto, así que en ese momento estaba ahí. Después, Active no tiene otra transacción de ese SKU en este cartón${sg.cruces ? `; mientras estaba abierto, ese SKU se empacó en ${sg.cruces}, de una orden que no lo pickeó (posible cruce de cartones)` : ': no se empacó en otros cartones mientras este estaba abierto'}${sg.pick ? `, y el siguiente pick de ese SKU es de otra orden a las ${sg.pick.slice(11)}${sg.pick.slice(0, 10) !== e1.f.slice(0, 10) ? ` del ${sg.pick.slice(8, 10)}-${sg.pick.slice(5, 7)}` : ''}` : ''}.`));
+    puntos.push(P(`Lo normal en ${e1.est} es otra cosa.`, `${n1 ? `A esa hora, los cartones de ${e1.est} salían al sorter a los ${n1.min} min del empaque (mediana de ${n1.n} cartones). ` : ''}Este quedó abierto ${dos.min} minutos porque le faltaba ${sk2}.`));
+    puntos.push(P(z1 && z2 && z1 !== z2 ? 'El segundo SKU se empacó en otra zona.' : 'El segundo SKU se empacó en otra estación.',
+      `${z2 ? `Llegó por otro tote a ${z2} y ` : ''}se empacó en ${e2.est} a las ${hm(e2.f)}, por ${quien(e2.usuario)}. Para que el cartón saliera completo, alguien tenía que llevar la caja abierta de ${e1.est} a ${e2.est}. Active no registra ese traslado: solo muestra que el segundo empaque se hizo en ${e2.est} y que el cartón salió desde ahí.`));
+    if (load) puntos.push(P(`El «${load.cantidad} u.» del LOAD es la cuenta del sistema,`, 'no un conteo físico. Suma los empaques registrados.'));
+    lectura = `Lo más probable es que en ${e2.est} se haya cerrado el cartón ${carton} solo con ${sk2}. Puede que la caja con ${sk1} haya quedado en ${e1.est}, o que se haya usado otra caja con la misma etiqueta. Active no permite confirmarlo: hay que verificarlo físicamente.`;
+    revisar.push(P(`Estación ${e1.est}${z1 ? ` y área ${z1}` : ''}:`, `si quedó una caja o una unidad de ${sk1} sin despacho desde el ${dos.desde.slice(8, 10)}-${dos.desde.slice(5, 7)}, en objetos encontrados o en la estación.`));
+    revisar.push(P(`Cámaras de ${e1.est} entre ${hm(dos.desde)} y ${hm(dos.hasta)}, y de ${e2.est} a las ${hm(e2.f)}:`, 'si la caja se trasladó y con qué contenido.'));
+    revisar.push(P(`Entrevistas a ${quien(e1.usuario)} y ${quien(e2.usuario)}:`, 'cómo se pasó el cartón entre estaciones, si se reimprimió la etiqueta o si se armó otra caja.'));
+    if (reub.length) {
+      const { r, prim, sal } = reub[0];
+      cadena = P('La cadena del problema empieza en el putwall.', `Si la unidad de ${r.sku} se hubiera dejado en la celda${prim ? ` a las ${hm(prim.f)}` : ''}, los SKU habrían salido juntos${sal ? ` en el tote ${sal.contenedor}` : ''}. El cartón se habría cerrado completo en ${e1.est} a las ${hm(e1.f)}. La re-ubicación partió la orden en dos totes y dos estaciones, y eso dejó el cartón abierto.`);
+      revisar.push(P('Putwall:', `revisar con ${prim ? quien(prim.usuario) : 'quien hizo la primera ubicación'} y el supervisor del muro por qué se confirmó la ubicación${prim ? ` en ${prim.contenedor}` : ''} sin dejar la unidad en la celda.`));
+    }
+    revisar.push(P('Responsabilidad:', reub.length ? `el origen está en el putwall (primera ubicación de ${reub[0].prim ? quien(reub[0].prim.usuario) : '—'}), y la pérdida, en el traspaso entre estaciones de empaque.` : 'la pérdida probable está en el traspaso del cartón entre estaciones de empaque.'));
+  } else if (reub.length) {
+    // 2) re-ubicación en el putwall (el cartón se armó en una sola estación)
+    foco = 'putwall';
+    titulo = 'Por qué el punto crítico es la ubicación en el putwall';
+    for (const { r, prim, sal, sal2, pk } of reub) {
+      if (prim) puntos.push(P('Se registró una ubicación que no ocurrió.', `${quien(prim.usuario)} registró el SKU ${r.sku} en la celda ${prim.contenedor} a las ${hm(prim.f)}, pero la unidad no quedó en la celda.`));
+      if (sal) puntos.push(P('La orden salió incompleta del putwall.', `A las ${hm(sal.f)} salió en el tote ${sal.contenedor}, por ${quien(sal.usuario)}. Active anota los SKU asignados a la celda, no los cuenta: registra el ${r.sku} aunque la unidad no viajó.`));
+      puntos.push(P('La misma unidad se volvió a ubicar.', `${quien(r.usuario)} la ubicó a las ${hm(r.f)} en ${r.contenedor}${sal2 ? ` y salió a las ${hm(sal2.f)} en el tote ${sal2.contenedor}` : ''}.`));
+      if (pk && sal) puntos.push(P('El cartón esperó la unidad.', `Se empacó a las ${hm(pk.f)} en ${pk.ubic_obj}, ${minEntre(sal.f, pk.f)} min después de la primera salida del putwall.`));
+    }
+    lectura = 'Según Active el cartón salió completo, pero tarde. El riesgo de este patrón es que en empaque se cierre el cartón sin esperar la unidad que quedó en el putwall: estas órdenes reclaman mucho más que el promedio.';
+    const pr = reub[0].prim;
+    revisar.push(P('Putwall:', `revisar con ${pr ? quien(pr.usuario) : 'quien hizo la primera ubicación'} y el supervisor del muro por qué se confirmó la ubicación sin dejar la unidad en la celda.`));
+    revisar.push(P('Cámaras del muro:', `${pr ? `a las ${hm(pr.f)} en ${pr.contenedor}` : 'en la primera ubicación'}: dónde quedó la unidad.`));
+    revisar.push(P('Responsabilidad:', `el origen está en el putwall (primera ubicación${pr ? ` de ${quien(pr.usuario)}` : ''}).`));
+  } else if (sobre.length) {
+    // 3) se pickeó más de lo que se empacó
+    foco = 'pickPack';
+    titulo = 'Por qué el punto crítico está entre el pick y el empaque';
+    for (const o of sobre) {
+      const pks = m.filter((x) => esPick(x) && x.sku === o.sku), pc = packs.filter((x) => x.sku === o.sku);
+      const tote = pks[0]?.contenedor;
+      const llega = m.find((x) => x.etapa === 'Llega a empaque' && x.contenedor === tote);
+      puntos.push(P(`Se pickearon ${o.pk} u. y se empacaron ${o.pc} u.`, `del SKU ${o.sku} en la orden: falta${o.pk - o.pc > 1 ? 'n' : ''} ${o.pk - o.pc} u. entre el pick y el empaque.`));
+      if (pks.length) puntos.push(P(`El pick lo hizo ${lista(pks.map((x) => quien(x.usuario)))}`, `a las ${hm(pks[0].f)}, desde ${lista(pks.map((x) => x.ubic_ant).filter(Boolean))}, al tote ${lista(pks.map((x) => x.contenedor))}.`));
+      if (llega) puntos.push(P(`El tote ${tote} llegó a ${llega.ubic_obj}`, `a las ${hm(llega.f)}.`));
+      if (pc.length) puntos.push(P(`El empaque lo hizo ${lista(pc.map((x) => quien(x.usuario)))}`, `en ${lista(pc.map((x) => x.ubic_obj))} a las ${hm(pc[0].f)}: escaneó ${o.pc} u.`));
+      revisar.push(P(`Tote ${tote || '—'}:`, `si quedó la unidad dentro (el tote se reutiliza; revisar antes de su siguiente uso).`));
+      if (pc.length) revisar.push(P(`Estación ${pc[0].ubic_obj}:`, `si quedó una unidad de ${o.sku} sin empacar.`));
+      if (pks.length) revisar.push(P(`Ubicación ${pks[0].ubic_ant || '—'}:`, `contar el stock de ${o.sku}: confirmar si el pick de ${o.pk} u. fue real.`));
+    }
+    lectura = 'La unidad faltante se perdió entre el pick y el empaque: pudo quedar en el tote, caer en el trayecto o quedar en la estación sin escanear. También puede ser un pick registrado de más (el picker confirmó más unidades de las que sacó).';
+    revisar.push(P('Responsabilidad:', 'entre el picker y el empacador: se define con lo que se encuentre en el tote, la estación y el conteo de la ubicación.'));
+  } else if (l.cancelado || !load) {
+    // 4) la carga
+    foco = 'carga';
+    titulo = 'Por qué el punto crítico es la carga del cartón';
+    if (l.cancelado) puntos.push(P('El cartón tiene una cancelación.', `${l.detalleCancel || ''}: revisar si se volvió a armar en otro cartón de la orden.`));
+    if (!load) puntos.push(P('No hay LOAD del cartón', 'en los archivos de Active cargados: no consta que se haya cargado.'));
+    lectura = l.cancelado ? 'El cartón se canceló: el producto pudo volver a pickearse en otro cartón o quedar sin despacho.' : 'Si los archivos de Active ya cubren el día de la carga, el cartón pudo quedar en el CD sin cargarse.';
+    revisar.push(P('Otros contenedores de la orden:', 'si el producto salió en otro cartón.'));
+    revisar.push(P('Sorter y andén:', 'si el cartón quedó sin cargar.'));
+  } else {
+    // 5) sin desviaciones
+    foco = 'ok';
+    titulo = 'Active no muestra desviaciones: el cartón salió completo según el sistema';
+    const est = lista(packs.map((x) => x.ubic_obj).filter(Boolean));
+    puntos.push(P('Todas las etapas cuadran.', `Lo pickeado, lo ubicado y sacado del putwall y lo empacado coinciden para ${skus.length} SKU, y el cartón se armó en una sola estación (${est || '—'}).`));
+    puntos.push(P(`Se cargó a las ${hm(load.f)}`, `${load.pale ? `en el pallet ${load.pale} ` : ''}por ${quien(load.usuario)}, con «${load.cantidad} u.» (la cuenta del sistema, no un conteo físico).`));
+    lectura = 'Si el cliente reclama un faltante, la pérdida probablemente ocurrió después de la carga (transporte o entrega), o se empacó un producto distinto del correcto con el mismo código.';
+    revisar.push(P('Transporte:', `la entrega del pallet ${load.pale || ''} y la guía del cartón.`));
+    revisar.push(P(`Cámaras de ${est || 'la estación'}:`, `el empaque a las ${hm(packs[0]?.f || load.f)}: qué producto entró a la caja.`));
+  }
+  // hallazgos que no son el punto principal
+  if (foco !== 'pickPack' && sobre.length) for (const o of sobre) puntos.push(P('Además, se pickeó más de lo que se empacó:', `${o.pk} u. pickeadas y ${o.pc} u. empacadas del SKU ${o.sku}.`));
+  if (foco !== 'carga' && l.cancelado) puntos.push(P('Además, el cartón tiene una cancelación:', l.detalleCancel || ''));
+  return { titulo, foco, recorridos, puntos, lectura, cadena, revisar, dosEstaciones: dos, sinDesvios: foco === 'ok' };
 }

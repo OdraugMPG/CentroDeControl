@@ -707,3 +707,9 @@ input[type=text],input[type=number],input[type=date],input[type=search],select,t
 .ficha-chips{display:flex;flex-wrap:wrap;gap:6px}
 .ficha-chip{font-size:12.5px;border:1px solid var(--line);border-radius:999px;padding:3px 10px}
 .ficha-txt{white-space:pre-wrap;font-size:13.5px;line-height:1.45;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0}
+/* barra superior: solo el usuario con su semáforo; lo demás aparece al pasar el cursor (o al recorrer con el teclado) */
+.appbar .live-min{gap:8px}
+.appbar .live-min .live-mas{display:none;align-items:center;gap:8px}
+.appbar .live-min:hover .live-mas,.appbar .live-min:focus-within .live-mas{display:flex}
+.appbar .live-min .cuenta summary{align-items:center;gap:6px}
+.appbar .live-min .cuenta summary .dot{margin-right:0;box-shadow:0 0 0 2px rgba(255,255,255,.35)}

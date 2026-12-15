@@ -384,7 +384,13 @@ async function exportar(page, base) {
     // se confirma que el archivo trae las columnas pedidas
     const faltan = faltanEn(archivo);
     log(faltan.length ? `   ⚠ el archivo NO trae: ${faltan.join(', ')}` : '   ✔ el archivo trae orden, contenedor nuevo y excepción');
-    if (!(await cerrarExport(page))) log('   ⚠ no pude cerrar la ventana EXPORTAR');
+    if (!(await cerrarExport(page))) {
+      // con la ventana EXPORTAR abierta el botón Exportar de la pantalla no responde y fallan los tramos siguientes:
+      // se recarga Active aquí mismo para dejar la pantalla limpia (el archivo de este tramo ya está guardado)
+      log('   ⚠ no pude cerrar la ventana EXPORTAR: recargo Active para dejarla limpia');
+      await page.goto(URL_PANTALLA, { timeout: 60000 }).catch((e) => anotar(`   al recargar: ${e.message}`));
+      await esperarListo(page);
+    }
     return { ok: true, archivo };
   }
   // sin archivo: se guarda lo que muestra Active (mensajes y captura) para saber dónde deja el trabajo de exportación
@@ -531,6 +537,15 @@ function mantenerDespierto() {
 /** Corta una operación que no responde: con la página trabada, algunas órdenes no vuelven nunca */
 const limite = (promesa, ms, siNo) => Promise.race([promesa.catch(() => siNo), new Promise((r) => setTimeout(r, ms, siNo).unref())]);
 
+/** Tras cargar la pantalla, Active consulta todos los registros sin filtro («Espere por favor…»): se espera a que termine
+ *  y a que el panel de filtros esté pintado antes de aplicar el tramo (si no, «no encontré el filtro Actividad Fecha y hora») */
+async function esperarListo(page) {
+  await page.getByRole('button', { name: /^exportar$/i }).first().waitFor({ timeout: 60000 }).catch(() => {});
+  await page.getByText(/espere por favor/i).first().waitFor({ state: 'hidden', timeout: 90000 }).catch(() => {});
+  await page.getByText(/^\s*filtros\s*$/i).first().waitFor({ timeout: 30000 }).catch(() => {});
+  await espera(1500);
+}
+
 /** Vuelve a cargar la pantalla de Active; si la pestaña no responde, abre otra en la misma ventana (misma sesión) */
 async function recuperar(ctx, page) {
   const responde = await limite(page.evaluate(() => true), 10000, false);
@@ -538,14 +553,16 @@ async function recuperar(ctx, page) {
   const lista = (x) => x.getByRole('button', { name: /^exportar$/i }).first().waitFor({ timeout: 60000 }).then(() => true).catch(() => false);
   if (responde) {
     await page.goto(URL_PANTALLA, { timeout: 60000 }).catch((e) => anotar(`   al recargar: ${e.message}`));
-    if (await lista(page)) { log('   Active recargado'); return page; }
+    if (await lista(page)) { await esperarListo(page); log('   Active recargado'); return page; }
     if (await limite(sesionCerrada(page), 10000, false)) return page;
   }
   const nueva = await limite(ctx.newPage(), 30000, null);
   if (!nueva) { log('   ⚠ no pude abrir otra pestaña'); return page; }
   await limite(page.close(), 10000);
   await nueva.goto(URL_PANTALLA, { timeout: 60000 }).catch((e) => anotar(`   al abrir la pestaña: ${e.message}`));
-  log((await lista(nueva)) ? '   Active abierto en una pestaña nueva' : '   ⚠ la pestaña nueva no muestra la pantalla de Seguimiento');
+  const listaNueva = await lista(nueva);
+  if (listaNueva) await esperarListo(nueva);
+  log(listaNueva ? '   Active abierto en una pestaña nueva' : '   ⚠ la pestaña nueva no muestra la pantalla de Seguimiento');
   await apartarVentana(nueva);
   return nueva;
 }

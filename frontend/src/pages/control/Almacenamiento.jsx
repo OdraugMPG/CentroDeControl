@@ -5,8 +5,9 @@ import { N, pctf, sum, css, hhmm, fmtAge, minsDesde } from '../../lib/fmt.js';
 import { mAlmacen } from '../../lib/ops.jsx';
 import { useState } from 'react';
 import Pendiente from './Pendiente.jsx';
+import TrackingAlmacenar from './TrackingAlmacenar.jsx';
 
-const VISTAS = [['pend', 'Pendiente por almacenar'], ['ocup', 'Ocupación (plantilla)']];
+const VISTAS = [['pend', 'Pendiente por almacenar'], ['track', 'Tracking'], ['ocup', 'Ocupación (plantilla)']];
 const CLAVE = 'vistaAlmacenamiento';
 
 // Por almacenar: lo pendiente (foto del WMS) y la ocupación por zona solo si se cargó esa plantilla. Lo almacenado (ALM_USER) está en Almacenado.
@@ -22,6 +23,7 @@ export default function Almacenamiento() {
     </div>
   );
   if (v === 'pend') return <Pendiente extra={tabs} />;
+  if (v === 'track') return <TrackingAlmacenar extra={tabs} />;
   return <Ocupacion extra={tabs} />;
 }
 

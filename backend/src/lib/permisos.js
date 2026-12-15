@@ -55,7 +55,8 @@ export const REGLAS = [
   R('POST', '/cargas/[^/]+', 'da.cargas'),
   R('DELETE', '/cargas/[^/]+', 'da.cargas'),
   R('POST', '/olas/(pivot|detalle|consumo)', 'op.olas'),
-  R('POST', '/olas/sql(/actualizar)?', 'da.cargas', 'op.olas'),   // Simulador de olas desde SQL Server          // consultas con filtros en el cuerpo
+  R('POST', '/olas/sql(/actualizar)?', 'da.cargas', 'op.olas'),
+  R('POST', '/merma/(cargar|config|actualizar)', 'da.cargas'),   // base de merma (Datos)   // Simulador de olas desde SQL Server          // consultas con filtros en el cuerpo
   // Datos: metas, calendario, causas y parámetros
   R('(PUT|POST|PATCH)', '/config/.*', 'da.configuracion'),
   // Continuidad
@@ -86,6 +87,8 @@ export const REGLAS = [
   R('(POST|DELETE)', '/gestion/abcxyz(/.*)?', 'gd.abc'),
   R('POST', '/gestion/participacion/.*', 'gd.participacion'),
   R('(POST|PUT)', '/gestion/log-osr/.*', 'gd.osr'),
+  // la ocupación y el recall de totes también se ven en Sloting → Ingreso OSR «Y» (permiso de Participación por CD)
+  R('POST', '/gestion/optimizacion/osr/recall', 'gd.osr', 'gd.participacion'),
   R('POST', '/gestion/optimizacion/(osr|abastecimiento|eventos)/.*', 'gd.osr'),
   R('POST', '/gestion/osr/vacios/(cargar|borrar)', 'gd.osr', 'da.cargas'),
   R('POST', '/gestion/optimizacion/.*', 'gd.optimizacion'),

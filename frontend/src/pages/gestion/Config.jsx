@@ -25,6 +25,9 @@ function FilaCD({ c, onGuardar }) {
   );
 }
 
+// parámetros que son un solo CD: se eligen de la lista de CD (el texto es la opción vacía; null = sin opción vacía)
+const UN_CD = { cdPrioritario: null, cdOsr: null, cdEtiqueta: 'Sin CD de etiqueta' };
+
 export default function Config() {
   const [cds, , recCds] = useCarga(() => api.get('/api/config/cds'), []);
   const [par, , recPar] = useCarga(() => api.get('/api/config/parametros'), []);
@@ -67,7 +70,13 @@ export default function Config() {
           <div className="row spread"><h2 style={{ margin: 0 }}>Parámetros</h2><button className="btn primary" onClick={guardarPar}>Guardar parámetros</button></div>
           <div className="flt" style={{ marginTop: 12 }}>
             {Object.entries(par.definiciones).map(([k, d]) => (
-              <div key={k}><label className="lbl" htmlFor={'p-' + k} style={{ textTransform: 'none', letterSpacing: 0 }}>{d.n}</label><input id={'p-' + k} type="text" value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: e.target.value })} style={{ width: '100%' }} /></div>
+              <div key={k}><label className="lbl" htmlFor={'p-' + k} style={{ textTransform: 'none', letterSpacing: 0 }}>{d.n}</label>
+                {UN_CD[k] !== undefined && cds?.length
+                  ? <select id={'p-' + k} value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: e.target.value })} style={{ width: '100%' }}>
+                    {UN_CD[k] && <option value="">{UN_CD[k]}</option>}
+                    {[...new Set([...cds.map((c) => c.cd), ...(vals[k] ? [vals[k]] : [])])].map((cd) => <option key={cd} value={cd}>{cd}{cds.some((c) => c.cd === cd) ? '' : ' (no está en la lista de CD)'}</option>)}
+                  </select>
+                  : <input id={'p-' + k} type="text" value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: e.target.value })} style={{ width: '100%' }} />}</div>
             ))}
           </div>
         </div>

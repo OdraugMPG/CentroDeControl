@@ -28,7 +28,7 @@ function Reloj() {
   return <button type="button" className="reloj ghost" style={{ padding: '2px 8px' }} onClick={() => setPausa(true)} title={`Se actualiza en ${t}. Clic para pausar la actualización automática.`}><span className="reloj-t">Actualiza en </span><span className="reloj-i" aria-hidden="true">↻ </span>{t}</button>;
 }
 
-function Cuenta({ onClave }) {
+function Cuenta({ onClave, estado }) {
   const { usuario, salir } = useApp();
   const ref = useRef(null);
   useEffect(() => {
@@ -38,7 +38,7 @@ function Cuenta({ onClave }) {
   }, []);
   return (
     <details className="who cuenta" ref={ref}>
-      <summary><b>{usuario.nombre}</b><span>{usuario.rolAcceso}</span></summary>
+      <summary title={estado.txt}><span className={`dot ${estado.cls}`} role="img" aria-label={estado.txt} /><b>{usuario.nombre}</b></summary>
       <div className="pop">
         <b className="pop-nombre">{usuario.nombre}</b>
         <dl className="pop-datos">
@@ -82,6 +82,10 @@ export default function Layout() {
   // Sin permiso para esta vista: la primera permitida del mismo módulo o, si no hay, la primera de todas
   const destino = sub[0]?.[0] || inicio;
   const edad = snap?.corte ? (Date.now() - snap.corte) / 60000 : null;
+  // semáforo: verde = conectado y con datos al día; amarillo = datos de hace más de 20 min o sin extracciones; rojo = sin conexión
+  const estado = error ? { cls: 'err', txt: 'Sin conexión con el servidor' }
+    : edad === null || edad > 20 ? { cls: 'old', txt: snap?.corte ? `Activo · datos al ${hhmm(snap.corte)} (más de 20 min)` : 'Activo · sin extracciones cargadas' }
+    : { cls: '', txt: `Activo · datos al ${hhmm(snap.corte)}` };
 
   return (
     <>
@@ -93,15 +97,17 @@ export default function Layout() {
               {modulos.map(([k, l, vs]) => <NavLink key={k} to={vs[0][0]} className={() => modulo === k ? 'active' : ''}>{l}</NavLink>)}
             </nav>
           </div>
-          <div className="live">
-            <span title={snap?.corte ? `Última extracción de pedidos: ${fechaHora(snap.corte)}` : ''}>
-              <span className={`dot ${error ? 'err' : edad === null || edad > 20 ? 'old' : ''}`} />
-              {error ? 'Sin conexión con el servidor' : snap?.corte ? `Datos al ${hhmm(snap.corte)}` : 'Sin extracciones cargadas'}
-            </span>
-            <Reloj />
-            <SelectorTema />
-            <button type="button" className="ghost" onClick={refrescar} disabled={cargando}>{cargando ? 'Actualizando…' : 'Actualizar'}</button>
-            <Cuenta onClave={() => setClave(true)} />
+          {/* a la vista solo el usuario con su semáforo; el estado de los datos, la actualización y el tema aparecen al pasar el cursor */}
+          <div className="live live-min">
+            <div className="live-mas">
+              <span title={snap?.corte ? `Última extracción de pedidos: ${fechaHora(snap.corte)}` : ''}>
+                {error ? 'Sin conexión con el servidor' : snap?.corte ? `Datos al ${hhmm(snap.corte)}` : 'Sin extracciones cargadas'}
+              </span>
+              <Reloj />
+              <SelectorTema />
+              <button type="button" className="ghost" onClick={refrescar} disabled={cargando}>{cargando ? 'Actualizando…' : 'Actualizar'}</button>
+            </div>
+            <Cuenta onClave={() => setClave(true)} estado={estado} />
           </div>
         </div>
         <nav className="subnav" aria-label="Vistas">

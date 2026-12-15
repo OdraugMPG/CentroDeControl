@@ -28,6 +28,7 @@ import { opcionesRecorrido, recorridoPicking } from '../gestion/services/recorri
 import { recorridoLayout } from '../gestion/services/recorridoLayout.js';
 import { potencialOsr, archivoPotencialOsr } from '../gestion/services/potencialOsr.js';
 import { sugerenciaOsr } from '../gestion/services/sugerenciaOsr.js';
+import { ingresoOsrY, archivoIngresoOsrY } from '../gestion/services/ingresoOsrY.js';
 import { pickingOsr } from '../gestion/services/pickingOsr.js';
 import { historiaOsr } from '../gestion/services/historiaOsr.js';
 import { sugeridoTotes } from '../gestion/services/reabastoTotes.js';
@@ -256,6 +257,8 @@ app.post('/participacion/venta', subir.single('archivo'), r(async (req) => {
 app.post('/participacion/venta/borrar', r(() => borrarVentaCd()));
 app.post('/participacion/simular', r((req) => participacion(req.body || {})));
 app.post('/participacion/sugerencia', r((req) => sugerenciaOsr(req.body || {})));
+app.post('/participacion/ingreso-y', r((req) => ingresoOsrY(req.body || {})));
+app.get('/participacion/ingreso-y/excel', r(async (req, res) => enviarXlsx(res, await archivoIngresoOsrY({ ...req.query, soloOsr: req.query.soloOsr === '1' }))));
 app.post('/participacion/picking', r((req) => pickingOsr(req.body || {})));
 app.get('/osr/historia', r((req) => historiaOsr(req.query || {})));
 // totes vacíos del OSR (foto diaria de KiSoft): evolución en Sloting, Evolución OSR

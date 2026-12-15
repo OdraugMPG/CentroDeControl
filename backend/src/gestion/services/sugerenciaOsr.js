@@ -28,7 +28,7 @@ const num0 = (v, d) => (v === undefined || v === null || v === '' || !(Number(v)
 const p90 = (l) => { const s = [...l].sort((a, b) => a - b); return s.length ? Math.max(4, Math.round(s[Math.floor(0.9 * (s.length - 1))])) : null; };
 
 /** Capacidad de un tote entero por depto y totes que se liberan reempacando lo que ya está en OSR (con la distribución cargada). */
-async function capacidades() {
+export async function capacidades() {
   const base = await baseSku();
   const info = new Map(base.skus.map((x) => [x.sku, x]));
   const { rows: dist } = await q('SELECT sku, stock::float8 AS stock, full_t, half_t, quarter_t FROM osr_totes');

@@ -366,6 +366,59 @@ function OlasSql({ alCargar }) {
   );
 }
 
+/** Base de merma (BASE_MERMA.xlsx): carga manual y lectura automática desde una ruta del equipo donde corre el servidor. */
+function CargaMerma() {
+  const { avisar } = useApp();
+  const e = useCarga(() => api.get('/merma/estado'), []);
+  const [subiendo, setSubiendo] = useState(false);
+  const [ruta, setRuta] = useState(null);
+  const x = e.data;
+  const msg = (c) => `${N(c.filas)} registros${c.desde ? ` del ${fechaHora(new Date(c.desde).getTime())} al ${fechaHora(new Date(c.hasta).getTime())}` : ''} (${c.segundos} s)`;
+  const subir = async (f) => {
+    setSubiendo(true);
+    try { const fd = new FormData(); fd.append('archivo', f); const c = await api.post('/merma/cargar', fd); avisar(`Base de merma cargada: ${msg(c)}.`); e.recargar(); }
+    catch (er) { avisar(er.message, 'err'); }
+    setSubiendo(false);
+  };
+  const guardar = async (cambio) => { try { await api.post('/merma/config', cambio); e.recargar(); } catch (er) { avisar(er.message, 'err'); } };
+  const ahora = async () => {
+    setSubiendo(true);
+    try { const r = await api.post('/merma/actualizar', {}); avisar(`Base de merma leída desde la ruta: ${msg(r.carga)}.`); e.recargar(); }
+    catch (er) { avisar(er.message, 'err'); e.recargar(); }
+    setSubiendo(false);
+  };
+  const u = x?.cargas?.[0], ul = x?.ultimo;
+  return (
+    <section id="carga-merma" className="card s6">
+      <h3>Base de merma (BASE_MERMA)</h3>
+      <p className="hint">El Excel de merma tal como lo usas (hoja BASE: ID_REGISTRO, FECHA_ACTA, LPN, SKU, MOTIVO, ZONA, AREA…). Es acumulado: cada carga reemplaza la base completa. Se cruza por LPN con lo pendiente por almacenar en Operación, Por almacenar, Tracking. Tarda unos 20 segundos.</p>
+      <SubirArchivo onFile={subir} disabled={subiendo || x?.cargando} texto={subiendo || x?.cargando ? 'Procesando…' : 'Elegir archivo'} />
+      {!x ? <p className="hint" style={{ marginTop: 8 }}>{e.error || 'Revisando…'}</p> : <>
+        <p className="hint" style={{ marginTop: 8 }}>{u ? <>Última carga {fechaHora(new Date(u.cargado_en).getTime())} ({u.origen === 'ruta' ? 'automática desde la ruta' : `manual${u.cargado_por ? `, ${u.cargado_por}` : ''}`}): {msg(u)}.</> : 'Aún no se ha cargado.'} <Link to="/almacenamiento">Ir a Por almacenar</Link></p>
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
+          <b>Actualización automática desde una ruta</b>
+          <p className="hint" style={{ margin: '4px 0 6px' }}>El servidor lee el archivo en el equipo donde está instalado y solo lo carga si cambió desde la última lectura (queda con su fecha y hora).</p>
+          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input type="text" value={ruta ?? x.ruta ?? ''} placeholder="C:/carpeta/BASE_MERMA.xlsx" onChange={(ev) => setRuta(ev.target.value)} style={{ flex: '1 1 320px' }} aria-label="Ruta del archivo de merma" />
+            {ruta !== null && ruta !== (x.ruta ?? '') && <button type="button" className="btn sm" onClick={async () => { await guardar({ ruta }); setRuta(null); }}>Guardar ruta</button>}
+          </div>
+          {x.ruta && <>
+            <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+              <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={!!x.activo} onChange={(ev) => guardar({ activo: ev.target.checked })} /> Revisar cada</label>
+              <select value={x.cada_min} onChange={(ev) => guardar({ cadaMin: Number(ev.target.value) })}>{[15, 30, 60, 120, 240].map((m) => <option key={m} value={m}>{m} min</option>)}</select>
+              <button type="button" className="btn sm" disabled={subiendo || x.cargando} onClick={ahora}>{subiendo || x.cargando ? 'Leyendo…' : 'Actualizar ahora'}</button>
+            </div>
+            <p className="hint" style={{ marginTop: 6 }}>
+              {x.archivo?.existe ? <>Archivo encontrado ({x.archivo.mb} MB), modificado {fechaHora(new Date(x.archivo.modificado).getTime())}.</> : <span style={{ color: 'var(--red)' }}>No se encuentra el archivo en esa ruta.</span>}
+              {ul && !ul.ok && <span style={{ color: 'var(--red)' }}> Última lectura con error ({fechaHora(new Date(ul.en).getTime())}): {ul.error}</span>}
+            </p>
+          </>}
+        </div>
+      </>}
+    </section>
+  );
+}
+
 export default function Cargas() {
   const { avisar, refrescar, puede } = useApp();
   const ops = puede('da.cargas');
@@ -414,6 +467,7 @@ export default function Cargas() {
               {res[tipo] && <p className={`msg ${res[tipo].ok ? '' : 'err'}`} role="status">{res[tipo].t}</p>}
               {tipo === 'olas' && <OlasSql alCargar={() => { d.recargar(); refrescar(); }} />}
             </section>))}
+          {ops && <CargaMerma />}
         </div>
       </>}
       <Grupo titulo="Gestión diaria" />
