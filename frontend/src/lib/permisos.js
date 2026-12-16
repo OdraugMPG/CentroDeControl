@@ -16,7 +16,7 @@ export const MODULOS = [
   // Sloting: las vistas siguen en /gestion y con sus permisos de Gestión diaria
   ['slot', 'Sloting', [
     // Stock general usa el permiso de ABC / XYZ
-    ['/gestion/stock', 'Stock general', 'gd.abc'], ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
+    ['/gestion/stock', 'Stock general', 'gd.abc'], ['/gestion/slow', 'Slow moving', 'gd.slow'], ['/gestion/traspaso', 'Sim_Traspaso', 'gd.slow'], ['/gestion/abc', 'ABC / XYZ', 'gd.abc'], ['/gestion/optimizacion', 'Optimización ABC', 'gd.optimizacion'],
     ['/gestion/osr', 'Abastecimiento OSR', 'gd.osr'], ['/gestion/osr-historia', 'Evolución OSR', 'gd.osr'], ['/gestion/log-osr', 'Datos Logísticos OSR', 'gd.osr'], ['/gestion/participacion', 'Participación por CD', 'gd.participacion'],
     ['/gestion/ingreso-osr', 'Ingreso OSR «Y»', 'gd.participacion'],
     ['/gestion/osr-headcount', 'OSR y headcount', 'gd.participacion'], ['/gestion/layout', 'Layout', 'gd.layout'], ['/gestion/recorrido', 'Recorrido de picking', 'gd.recorrido'],
@@ -30,7 +30,7 @@ export const MODULOS = [
     ['/inventario/dashboard', 'Dashboard', 'co.inventario.dashboard'], ['/inventario/validacion', 'Validación de la toma', 'co.inventario.validacion'],
     ['/inventario/comparacion', 'Toma CE vs operación', 'co.inventario.comparacion'],
     ['/inventario', 'Inventario CD', 'co.inventario'], ['/inventario/calendario', 'Calendario de planificación', 'co.inventario.calendario']]],
-  ['aud', 'Auditoría', [['/auditoria', 'Reclamos de clientes', 'au.reclamos']]],
+  ['aud', 'Auditoría', [['/auditoria', 'Reclamos de clientes', 'au.reclamos'], ['/auditoria/tracking', 'Tracking', 'au.reclamos']]],
   ['cfg', 'Datos', [['/cargas', 'Cargas de archivos', 'da.cargas', CARGAS], ['/configuracion', 'Metas y calendario', 'da.configuracion']]],
   ['adm', 'Administración', [['/admin/usuarios', 'Usuarios', 'ad.usuarios'], ['/admin/roles', 'Roles y permisos', 'ad.usuarios'],
     // la configuración de Gestión diaria (CD, operarios, reservadas, parámetros) se administra aquí; su ruta sigue en /gestion

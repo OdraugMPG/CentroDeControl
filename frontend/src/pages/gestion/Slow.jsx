@@ -28,7 +28,7 @@ function Desplegable({ titulo, resumen, activo, ancho = 280, children }) {
 const resumenDe = (valor, opciones, etiqueta) => (!valor.length ? 'Todos' : valor.length <= 2 ? valor.map(etiqueta).join(', ') : `${valor.length} de ${opciones.length}`);
 
 /** Filtro de selección múltiple: lista con casillas, buscador si la lista es larga, Todos / Ninguno. Vacío = todos. */
-function FiltroMulti({ titulo, opciones, valor, onCambio, etiqueta = (x) => String(x), ancho }) {
+export function FiltroMulti({ titulo, opciones, valor, onCambio, etiqueta = (x) => String(x), ancho }) {
   const [buscar, setBuscar] = useState('');
   const b = buscar.trim().toUpperCase();
   const lista = b ? opciones.filter((x) => etiqueta(x).toUpperCase().includes(b)) : opciones;

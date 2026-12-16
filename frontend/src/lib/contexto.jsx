@@ -84,10 +84,13 @@ export function AppProvider({ children }) {
 export function useCarga(fn, deps = []) {
   const { version } = useApp();
   const [estado, setEstado] = useState({ data: null, error: null, cargando: true });
+  // número de la última consulta pedida: una respuesta anterior que llega tarde no pisa la de la consulta más nueva
+  const ultima = useRef(0);
   const recargar = useCallback(async () => {
+    const n = ++ultima.current;
     setEstado(s => ({ ...s, cargando: true }));
-    try { setEstado({ data: await fn(), error: null, cargando: false }); }
-    catch (e) { setEstado(s => ({ ...s, error: e.message, cargando: false })); }
+    try { const data = await fn(); if (n === ultima.current) setEstado({ data, error: null, cargando: false }); }
+    catch (e) { if (n === ultima.current) setEstado(s => ({ ...s, error: e.message, cargando: false })); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(() => { recargar(); }, [recargar, version]);

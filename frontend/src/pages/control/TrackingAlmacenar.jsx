@@ -26,6 +26,9 @@ const COLOR_ORIGEN = ['--blue', '--violet', '--teal', '--yellow', '--green', '--
 // CD fijo por color (sigue al CD); tipos de extracción en orden fijo
 const colorCd = (cd) => ({ CD1: '--blue', CD2: '--violet', 'SHELVING 3': '--teal', RCI: '--yellow', OSR: '--green' }[cd] || '--slate');
 const COLOR_TIPO = ['--blue', '--violet', '--teal', '--yellow', '--green', '--slate'];
+// vínculo de la extracción con un pedido: color fijo por vínculo
+const COLOR_PED = { cumplir: '--teal', pickUbic: '--yellow', demanda: '--blue', sin: '--slate', anterior: '--slate' };
+const VACIO = { causa: '', zona: '', origen: '', cdOrigen: '', empresa: '', merma: '', pedido: '', buscar: '', desde: '', hasta: '' };
 
 // series (opcional): [{k, color}] → una barra por serie con las unidades de x.porOrigen[k]; sin series, una barra con el total
 function Combo({ filas, series, alto = 260, corto = 18, alClic, label }) {
@@ -120,7 +123,7 @@ function Ficha({ q: buscar, cerrar }) {
 }
 
 export default function TrackingAlmacenar({ extra }) {
-  const [f, setF] = useState({ causa: '', zona: '', origen: '', cdOrigen: '', empresa: '', merma: '', buscar: '', desde: '', hasta: '' });
+  const [f, setF] = useState(VACIO);
   const [busca, setBusca] = useState('');
   const [medida, setMedida] = useState(() => { try { return localStorage.getItem('tracking:medida') || 'costo'; } catch { return 'costo'; } });
   const [ficha, setFicha] = useState('');
@@ -134,7 +137,7 @@ export default function TrackingAlmacenar({ extra }) {
   if (!r) return <>{head('Por qué cada iLPN pendiente sigue sin almacenar, según su recorrido en Active')}<Cargando error={d.error} /></>;
   if (!r.cargado) return <>{head('')}<p className="empty">Aún no hay una foto de lo pendiente por almacenar. Súbela en Datos, Cargas.</p></>;
   const t = r.tot;
-  const filtrado = f.causa || f.zona || f.origen || f.cdOrigen || f.empresa || f.merma || f.buscar || f.desde || f.hasta;
+  const filtrado = f.causa || f.zona || f.origen || f.cdOrigen || f.empresa || f.merma || f.pedido || f.buscar || f.desde || f.hasta;
   const [rMin, rMax] = r.rangoCreado || ['', ''];
   const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
   const set = (k, v) => setF({ ...f, [k]: f[k] === v ? '' : v });
@@ -204,10 +207,14 @@ export default function TrackingAlmacenar({ extra }) {
             <option value="">Todos</option><option value="con">Con registro de merma</option><option value="sin">Sin registro de merma</option>
             {r.motivosMerma.map((m) => <option key={m} value={m}>Motivo: {m}</option>)}
           </select></label>
+        <label className="field" style={{ width: 'auto' }} title="¿La extracción fue para cumplir un pedido? Según la base de merma y los picks de pedido del SKU en Active"><span>Extracción para pedido</span>
+          <select value={f.pedido} onChange={(e) => setF({ ...f, pedido: e.target.value })}>
+            <option value="">Todas</option>{(r.vinculos || []).map((x) => <option key={x.k} value={x.k}>{x.nombre}</option>)}
+          </select></label>
         <label className="field" style={{ width: 'auto' }}><span>Ficha de un iLPN, PINT o ASN</span>
           <input type="search" placeholder="Enter para ver la ficha" value={busca} style={{ width: 200 }} onChange={(e) => setBusca(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && busca.trim() && abrir(busca.trim().toUpperCase())} /></label>
-        {filtrado && <button type="button" className="ghost" onClick={() => { setBusca(''); setF({ causa: '', zona: '', origen: '', cdOrigen: '', empresa: '', merma: '', buscar: '', desde: '', hasta: '' }); }}>Quitar filtros</button>}
+        {filtrado && <button type="button" className="ghost" onClick={() => { setBusca(''); setF(VACIO); }}>Quitar filtros</button>}
         <div className="field" style={{ width: 'auto', marginLeft: 'auto' }}><span>Ver los gráficos en</span>
           <div className="seg-inv" role="tablist" aria-label="Medida de los gráficos">
             {Object.entries(MEDIDAS).map(([k, [l]]) => <button key={k} type="button" role="tab" aria-pressed={medida === k} aria-selected={medida === k} onClick={() => elegirMedida(k)}>{l}</button>)}
@@ -307,6 +314,23 @@ export default function TrackingAlmacenar({ extra }) {
           <Card className="s4" title={`Quién extrajo (empresa) · ${nomMed}`} hint="Empresa del usuario que creó la extracción (CREATED_BY).">
             <Barras filas={X.porEmpresa} medida={medida} colorDe={(x) => (/^(Sin|Sistema)/.test(x.k) ? '--slate' : '--blue')} />
           </Card>
+          {X.porPedido?.length > 0 && <>
+            <Card className="s5" title={`¿Para cumplir un pedido? · ${nomMed}`}
+              hint="La extracción no trae la orden: se deduce de la base de merma (motivo «Ext para cumplir») y de los picks de pedido del mismo SKU en Active (6 h antes en la misma ubicación o 6 h después). Pasa el mouse para ver cómo se deduce cada uno; clic para filtrar.">
+              <Barras filas={X.porPedido} medida={medida} colorDe={(x) => COLOR_PED[x.clave]} ayuda={(x) => x.ayuda} alClic={(x) => set('pedido', x.clave)} />
+              <p className="hint" style={{ margin: '6px 0 0' }}>Las extracciones «para cumplir» suelen quedar en PER (pick-drop); en 0INA queda sobre todo stock regularizado después de un pick o por ajuste de la ubicación.</p>
+            </Card>
+            <Card className="s7" title={`Extracciones con un pedido cerca · ${N(X.nConPedido)} iLPN`}
+              hint={`El pedido que pickeó el mismo SKU: antes en la misma ubicación (la ubicación se regularizó tras el pick) o después (posible abastecimiento).${X.nConPedido > X.conPedido.length ? ` Se muestran las ${N(X.conPedido.length)} más recientes: el Excel trae todas.` : ''} Para ver el recorrido del pedido, búscalo en Auditoría, Tracking, Trazabilidad Active.`}>
+              <TablaOrden filas={X.conPedido} inicial={['creado', -1]} max={10} clave={(x) => x.ilpn} cols={[
+                ['creado', 'Extraído', false, (v) => chico(fh(v))], ['ilpn', 'iLPN', false, chico], ['sku', 'SKU', false, (v, x) => <span style={{ fontSize: 12.5 }} title={x.descripcion}>{v}</span>],
+                ['desde', 'Desde', false, chico], ['extrae', 'Extrajo', false, (v, x) => chico(v ? `${v} · ${x.empExtrae}` : '')],
+                ['vinculo', 'Vínculo', false, chico], ['orden', 'Pedido', false, chico],
+                ['picker', 'Picker', false, (v, x) => chico(v ? `${v} · ${x.empPicker}${x.mismoUsuario ? ' (el mismo que extrajo)' : ''}` : '')],
+                ['fPick', 'Pick', false, (v, x) => chico(v ? `${fh(v)}${x.ubicPick && x.ubicPick !== x.desde ? ` · ${x.ubicPick}` : ''}` : '')],
+                ['zona', 'Zona hoy', false, chico]]} />
+            </Card>
+          </>}
         </div>
       </>}
       <p className="hint" style={{ marginTop: 8 }}>El detalle por iLPN, pallet (PINT), ASN, usuario, merma y origen de la extracción está en «Exportar a Excel». Para ver el recorrido de uno, escribe su iLPN, PINT o ASN en «Ficha».</p>

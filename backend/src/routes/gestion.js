@@ -10,7 +10,7 @@ import { guardarCarga } from '../gestion/services/stock.js';
 import { generarAsignacion } from '../gestion/services/asignacion.js';
 import { listarTareas, actualizarTarea, cierreConStock, kpi, archivoTurno, archivoWms, importarAvances } from '../gestion/services/tareas.js';
 import { dashboardSlow, evolucionSlow, opciones, simularSlow, archivoSlow, generarColaSlow, colaSlow, vaciarColaSlow, cargarListadoSlow, borrarListadoSlow, validarListadoSlow, archivoListadoSlow } from '../gestion/services/slow.js';
-import { abcXyz, guardarAbcXyz, cargarHistoria, borrarHistoria } from '../gestion/services/abcXyz.js';
+import { ventaDiariaSku, abcXyz, guardarAbcXyz, cargarHistoria, borrarHistoria } from '../gestion/services/abcXyz.js';
 import { historiaClases } from '../gestion/services/historiaClases.js';
 import { agendaOsr, archivoAgendaOsr } from '../gestion/services/agendaOsr.js';
 import { opcionesLayout, simularLayout, archivoLayout, guardarExcluidos } from '../gestion/services/layout.js';
@@ -28,12 +28,13 @@ import { opcionesRecorrido, recorridoPicking } from '../gestion/services/recorri
 import { recorridoLayout } from '../gestion/services/recorridoLayout.js';
 import { potencialOsr, archivoPotencialOsr } from '../gestion/services/potencialOsr.js';
 import { sugerenciaOsr } from '../gestion/services/sugerenciaOsr.js';
-import { ingresoOsrY, archivoIngresoOsrY } from '../gestion/services/ingresoOsrY.js';
+import { caminoOsr, caminoCategorias, ingresoOsrY, archivoIngresoOsrY } from '../gestion/services/ingresoOsrY.js';
 import { pickingOsr } from '../gestion/services/pickingOsr.js';
 import { historiaOsr } from '../gestion/services/historiaOsr.js';
 import { sugeridoTotes } from '../gestion/services/reabastoTotes.js';
 import { dispersionCds, archivoDispersionCds } from '../gestion/services/dispersionCd.js';
 import { slowEventoOsr } from '../gestion/services/eventoSlowOsr.js';
+import { cargarTraspasos, borrarTraspasos, simTraspaso, archivoSimTraspaso } from '../gestion/services/simTraspaso.js';
 import { reporteEventoOsr, archivoReporteEvento } from '../gestion/services/reporteEventoOsr.js';
 import { comparativoProyeccionOsr } from '../gestion/services/proyeccionOsrEvento.js';
 import { recallTotes, archivoRecallTotes, cargarSlotsOsr, borrarSlotsOsr } from '../gestion/services/recallTotes.js';
@@ -147,10 +148,21 @@ app.post('/slow/validar', subir.single('archivo'), r(async (req) => {
 app.post('/slow/validar/borrar', r(() => borrarListadoSlow()));
 app.post('/slow/validar/resultado', r((req) => validarListadoSlow(req.body || {})));
 app.get('/slow/validar/excel', r(async (req, res) => enviarXlsx(res, await archivoListadoSlow())));
-app.delete('/slow/cola', r((req) => vaciarColaSlow(req.query.cd, req.query.tipo === 'REU' ? 'REU' : 'SM')));
+// ---- Sim_Traspaso: Base de traspasos (columna V solicitada, origen por Tienda · Tda) contra la Base de stock
+app.post('/traspaso/cargar', subir.single('archivo'), r(async (req) => {
+  if (!req.file) throw Object.assign(new Error('Adjunta la Base de traspasos (Base_Traspasos.xlsx).'), { status: 400 });
+  return cargarTraspasos(req.file.buffer, nombreArchivo(req.file));
+}));
+app.post('/traspaso/borrar', r(() => borrarTraspasos()));
+app.post('/traspaso/resultado', r((req) => simTraspaso(req.body || {})));
+// Excel: los filtros van en la URL (JSON) para descargarlo con un enlace
+app.get('/traspaso/excel', r(async (req, res) => { let f = {}; try { f = JSON.parse(req.query.filtros || '{}'); } catch { /* filtros inválidos: sin filtros */ } enviarXlsx(res, await archivoSimTraspaso(f)); }));
+app.delete('/slow/cola',r((req) => vaciarColaSlow(req.query.cd, req.query.tipo === 'REU' ? 'REU' : 'SM')));
 
 // ---- ABC / XYZ y optimización
 app.get('/abcxyz', r((req) => abcXyz(req.query)));
+// venta por día del SKU buscado (mismo período de picking que la clasificación)
+app.get('/abcxyz/venta-dia', r((req) => ventaDiariaSku(req.query)));
 app.post('/abcxyz/guardar', r((req) => guardarAbcXyz(req.body?.criterio, req.body?.metodo, req.body?.fuente, req.body?.tipo)));
 app.post('/abcxyz/historia', subir.single('archivo'), r(async (req) => {
   if (!req.file) throw Object.assign(new Error('Adjunta el archivo de ventas mensuales.'), { status: 400 });
@@ -258,6 +270,9 @@ app.post('/participacion/venta/borrar', r(() => borrarVentaCd()));
 app.post('/participacion/simular', r((req) => participacion(req.body || {})));
 app.post('/participacion/sugerencia', r((req) => sugerenciaOsr(req.body || {})));
 app.post('/participacion/ingreso-y', r((req) => ingresoOsrY(req.body || {})));
+// Ingreso OSR «Y» → Camino al 85 %: brecha, SKU mínimos, espacio y días a la meta según la capacidad de ingreso y recall
+app.post('/participacion/camino-osr', r((req) => caminoOsr(req.body || {})));
+app.post('/participacion/camino-osr/categorias', r((req) => caminoCategorias(req.body || {})));
 app.get('/participacion/ingreso-y/excel', r(async (req, res) => enviarXlsx(res, await archivoIngresoOsrY({ ...req.query, soloOsr: req.query.soloOsr === '1' }))));
 app.post('/participacion/picking', r((req) => pickingOsr(req.body || {})));
 app.get('/osr/historia', r((req) => historiaOsr(req.query || {})));

@@ -2,8 +2,8 @@
 // equivocado). Cada carga actualiza los reclamos por su Código. La columna SKU puede traer varios SKU separados por coma: se
 // separan uno por fila. Cruces: la última Base de stock (depto, Logística OSR y stock por CD hoy) y el picking por CD del SKU
 // en los días previos a la entrega comprometida (CD probable de preparación).
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
 import { api, API_URL, qs as aQs } from '../../lib/api.js';
 import { Card, Cargando, PageHead } from '../../components/ui.jsx';
@@ -11,6 +11,7 @@ import SelDeptos from '../gestion/SelDeptos.jsx';
 import TrazabilidadActive from './TrazabilidadActive.jsx';
 import CausasReclamos from './CausasReclamos.jsx';
 import AlertasProceso from './AlertasProceso.jsx';
+import AlertasMerma from './AlertasMerma.jsx';
 import Cobros, { Ficha360 } from './Cobros.jsx';
 import ResumenReclamos from './ResumenReclamos.jsx';
 import { TablaOrden } from '../control/Recepcion.jsx';
@@ -18,7 +19,12 @@ import { N, dmy, fechaHora } from '../../lib/fmt.js';
 import { useRecordado } from '../../lib/recordar.js';
 
 // La antigua «Vista 360» quedó dentro del Resumen (gráficos) y la ficha de un SKU se abre desde ahí o desde Cobros.
-const VISTAS = [['resumen', 'Resumen'], ['alertas', 'Alertas tempranas'], ['causas', 'Causas'], ['tracking', 'Tracking'], ['reclamos', 'Reclamos por SKU'], ['traza', 'Trazabilidad Active'], ['skus', 'SKU reclamados'], ['cobros', 'Cobros'], ['cargas', 'Cargas']];
+// Dos menús de Auditoría con los mismos filtros de reclamos: Reclamos de clientes (/auditoria) y Tracking (/auditoria/tracking)
+const MENUS = {
+  reclamos: { titulo: 'Reclamos de clientes', vistas: [['resumen', 'Resumen'], ['causas', 'Causas'], ['reclamos', 'Reclamos por SKU'], ['skus', 'SKU reclamados'], ['cobros', 'Cobros'], ['cargas', 'Cargas']] },
+  tracking: { titulo: 'Tracking', vistas: [['alertas', 'Alertas tempranas'], ['merma', 'Alertas con merma'], ['tracking', 'Tracking'], ['traza', 'Trazabilidad Active']] },
+};
+const MENU_DE = Object.fromEntries(Object.entries(MENUS).flatMap(([m, x]) => x.vistas.map(([k]) => [k, m])));
 const VACIO = { desde: '', hasta: '', estado: '', subtipo: '', situacion: '', responsable: '', creador: '', buscar: '', ventana: '' };
 const chico = (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>;
 const estadoTag = (v, x) => <span className={`st ${x.abierto ? 'abierta' : 'cerrada'}`}>{v || '—'}</span>;
@@ -36,10 +42,18 @@ function TextoLargo({ v, largo = 110 }) {
 }
 const COL_SKU = { 'Pickeado y con stock hoy': '', 'Pickeado, sin stock hoy': 'warn', 'Pickeado en 2 o más CD': 'warn', 'Sin picking en la ventana y sin stock hoy': 'bad', 'Sin picking en la ventana, con stock hoy': 'bad' };
 
-export default function Auditoria() {
+export default function Auditoria({ menu = 'reclamos' }) {
   const { puede } = useApp();
-  const [vistaGuardada, setVista] = useRecordado('auditoria:vista', 'resumen');
-  const vista = VISTAS.some(([k]) => k === vistaGuardada) ? vistaGuardada : 'resumen';   // «v360» guardada de antes → Resumen
+  const M = MENUS[menu] || MENUS.reclamos;
+  const VISTAS = M.vistas;
+  const navigate = useNavigate();
+  const [sp, setSp] = useSearchParams();
+  const [vistaGuardada, setVista] = useRecordado(menu === 'tracking' ? 'auditoria:vistaTracking' : 'auditoria:vista', VISTAS[0][0]);
+  // ?vista=… (desde un «Ver detalle» del otro menú) elige la vista al entrar
+  useEffect(() => { const v = sp.get('vista'); if (v && VISTAS.some(([k]) => k === v)) { setVista(v); setSp({}, { replace: true }); } }, [sp]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const vista = VISTAS.some(([k]) => k === vistaGuardada) ? vistaGuardada : VISTAS[0][0];   // «v360» u otra guardada de antes → la primera
+  // ir a una vista: si está en el otro menú, se navega a ese menú
+  const irA = (k) => { if (MENU_DE[k] && MENU_DE[k] !== menu) navigate(`${MENU_DE[k] === 'tracking' ? '/auditoria/tracking' : '/auditoria'}?vista=${k}`); else setVista(k); window.scrollTo(0, 0); };
   const [f, setF] = useRecordado('auditoria:filtros', VACIO);
   const [busca, setBusca] = useState(() => f.buscar || '');
   const [sku360, setSku360] = useState('');
@@ -56,12 +70,13 @@ export default function Auditoria() {
   const filtrado = Object.entries(f).some(([k, v]) => v && k !== 'ventana');
   return (
     <>
-      <PageHead title="Reclamos de clientes" sub={ult ? `Última carga: ${ult.archivo} · ${fechaHora(new Date(ult.cargado_en).getTime())}${ult.cargado_por ? ` · ${ult.cargado_por}` : ''}. Cada carga actualiza los reclamos por su Código.` : 'Carga el archivo de reclamos de clientes (Excel) en Datos para comenzar.'}>
+      <PageHead title={M.titulo} sub={ult ? `Última carga: ${ult.archivo} · ${fechaHora(new Date(ult.cargado_en).getTime())}${ult.cargado_por ? ` · ${ult.cargado_por}` : ''}. Cada carga actualiza los reclamos por su Código.` : 'Carga el archivo de reclamos de clientes (Excel) en Datos para comenzar.'}>
         {puede('au.reclamos.cargar', 'da.cargas') && <Link className="btn" to="/cargas#carga-reclamos">Cargar reclamos (en Datos)</Link>}
         {r && !r.sinDatos && <a className="btn" href={`${API_URL}/auditoria/alertas/reporte`} title="Excel con resumen, gráficos, tablas dinámicas y las bases de reclamos y auditoría. Tarda unos 20 segundos.">Descargar reporte gerencial</a>}
-        {r && !r.sinDatos && <a className="btn" href={`${API_URL}/auditoria/reclamos/excel?${q}`}>Exportar a Excel</a>}
+        {r && !r.sinDatos && menu === 'reclamos' && <a className="btn" href={`${API_URL}/auditoria/reclamos/excel?${q}`}>Exportar a Excel</a>}
       </PageHead>
       {!r ? <Cargando error={d.error} /> : r.sinDatos ? <p className="empty">Aún no hay reclamos cargados.</p> : <>
+        {vista !== 'alertas' && vista !== 'merma' && <>
         <div className="filters" style={{ alignItems: 'flex-end', marginTop: 12 }}>
           <label className="field" style={{ width: 'auto' }}><span>Reclamo desde</span><input type="date" value={f.desde} onChange={set('desde')} /></label>
           <label className="field" style={{ width: 'auto' }}><span>Hasta</span><input type="date" value={f.hasta} onChange={set('hasta')} /></label>
@@ -83,10 +98,11 @@ export default function Auditoria() {
           Cruces: stock por CD de la Base del {r.base ? dmy(r.base.fecha) : '—'} y picking por CD cargado del {r.cobertura?.desde ? `${dmy(r.cobertura.desde)} al ${dmy(r.cobertura.hasta)}` : '—'}
           {r.cobertura?.desde ? '. Los reclamos de antes de esa fecha quedan «Sin picking».' : '.'}
         </p>
+        </>}
         <div className="row" style={{ gap: 6, margin: '4px 0 12px', flexWrap: 'wrap' }}>{VISTAS.map(([k, t]) => <button key={k} type="button" className={vista === k ? 'btn' : 'ghost'} aria-pressed={vista === k} onClick={() => { setSku360(''); setVista(k); }}>{t}</button>)}</div>
         {vista === 'resumen' && (sku360
           ? <Ficha360 key={sku360} buscar={sku360} setBuscar={(x) => { setSku360(x); window.scrollTo(0, 0); }} />
-          : <ResumenReclamos r={r} q={q} ir={(k) => { setVista(k); window.scrollTo(0, 0); }}
+          : <ResumenReclamos r={r} q={q} ir={irA}
               filtrar={(k, v) => { setF({ ...f, [k]: v }); setVista('reclamos'); }}
               ver360={(x) => { setSku360(x); window.scrollTo(0, 0); }} />)}
         {vista === 'reclamos' && <Card title={`Reclamos por SKU (${N(r.nDetalle)} líneas de ${N(r.nReclamos)} reclamos)`}
@@ -107,6 +123,7 @@ export default function Auditoria() {
         </Card>}
         {vista === 'traza' && <TrazabilidadActive q={q} />}
         {vista === 'alertas' && <AlertasProceso />}
+        {vista === 'merma' && <AlertasMerma />}
         {vista === 'cobros' && <Cobros ver360={(x) => { setSku360(x); setVista('resumen'); window.scrollTo(0, 0); }} />}
         {vista === 'causas' && <CausasReclamos q={q} />}
         {vista === 'tracking' && <CausasReclamos q={q} tracking />}

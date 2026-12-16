@@ -18,6 +18,7 @@ import { leerParametros } from './parametros.js';
 import { diasPeriodo } from './pickingOsr.js';
 import { up, hoyIso } from '../engine/util.js';
 import { libro } from './tareas.js';
+import { factoresEvento } from './eventosOsr.js';
 
 const LIMITE = 400;
 const COBS = [3, 5, 7, 10, 14, 21, 30];
@@ -277,7 +278,7 @@ async function calcular(params = {}) {
   }
   const porDia = [...diaM.values()].map((x) => ({ ...x, pct: x.u ? x.obj / x.u : 0, pctNuevo: x.u ? (x.obj + x.mueve) / x.u : 0 }));
 
-  const fila = (c) => ({ ola: c.ola, accion: NOM_OLA[c.ola], sku: c.x.sku, desc: c.x.desc, depto: nomDep.get(c.x.dkey) || c.x.dkey, matriz: c.x.b?.matriz || '', temp: c.x.temp,
+  const fila = (c) => ({ ola: c.ola, accion: NOM_OLA[c.ola], sku: c.x.sku, desc: c.x.desc, depto: nomDep.get(c.x.dkey) || c.x.dkey, deptoBase: c.x.b?.depto || '', matriz: c.x.b?.matriz || '', temp: c.x.temp,
     u: c.x.u, otros: c.x.otros, cdPrincipal: c.x.cdPrincipal, ventaDia: c.ventaDia, necesita: c.necesita, stockOsr: c.x.b ? c.x.b.osr : null, stockFuera: c.fuera,
     mover: c.mover, diasReales: c.diasReales, limitado: c.limitado, almac: c.e.almac, totes: c.e.totes,
     estado: c.sinStock ? 'SIN STOCK' : c.cabe ? 'ENTRA' : 'NO CABE' });
@@ -300,13 +301,15 @@ async function calcular(params = {}) {
     nSkus: skus.length, skus: skus.slice(0, LIMITE).map(fila), todos: skus.map(fila),
     recall: { ...RC.res, diasVenta: R.dias, porDepto: [...dM2.values()].map((a) => ({ ...a, totes: Math.floor(a.totes) })).sort((a, b) => b.totes - a.totes),
       lista: rec.slice(0, LIMITE).map(filaR) }, recallTodos: rec.map(filaR),
+    // para el dashboard por categoría (no se envían a la vista): stock del OSR por SKU y venta por SKU (total y desde el OSR)
+    stockOsr: R.items.map((t) => ({ k: t.k, stock: t.stock, matriz: t.b?.matriz || '', depto: t.b?.depto || '' })),
+    partSkus: d.skus.map((x) => ({ k: skuKey(x.sku), u: x.u, uObj: x.uObj, matriz: x.b?.matriz || '', depto: x.b?.depto || '' })),
   };
 }
 
 export async function ingresoOsrY(params = {}) {
   const r = await calcular(params);
-  if (r.todos) delete r.todos;
-  if (r.recallTodos) delete r.recallTodos;
+  for (const k of ['todos', 'recallTodos', 'stockOsr', 'partSkus']) delete r[k];
   return r;
 }
 
@@ -351,5 +354,224 @@ export async function archivoIngresoOsrY(params = {}) {
   return {
     buffer: libro([['Resumen', resumen, [34, 12, 14, 10, 10, 10, 10, 10, 12, 14, 14]], ['SKU', sku, [10, 10, 12, 40, 24, 7, 11, 11, 12, 10, 12, 10, 10, 11, 10, 9, 22, 8]], ['Recall', recallH, [18, 12, 40, 24, 9, 7, 10, 11, 10, 10, 11, 11, 9, 9, 10, 8]], ['Deptos', dep, [30, 12]], ['Por dia', dia, [12, 12]]]),
     nombre: `Ingreso_OSR_Y_${r.conf.cob}dias_${hoyIso()}.xlsx`,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Camino al 85 %: cuánta venta hay que traer al OSR para llegar a la meta de participación, con qué SKU (filtros y orden
+// del potencial OSR: clases, deptos, evento), si caben y en cuántos días según la capacidad diaria de ingreso y de recall.
+// - Candidatos: los «Y» que hoy venden desde otros CD (ingresar) y, si se pide, los que ya están en el OSR pero parte de su
+//   venta sale de otros CD (ampliar = reabastecer a tiempo). Cada uno suma a la participación su venta desde otros CD.
+// - Curva: participación acumulada a medida que se ingresan en el orden elegido; el primero que cruza la meta da el mínimo.
+// - Simulación por día: el recall saca `capRecall` u./día y va liberando totes (proporcional a lo sacado); el ingreso mueve
+//   `capDia` u./día. Un SKU empieza solo si tiene totes; si no, espera el recall (o se salta si el recall ya terminó).
+// ---------------------------------------------------------------------------------------------
+export const ORDENES_CAMINO = { CLASE: 'Clase ABC (A primero) y más venta', VENTA: 'Más venta desde otros CD', TOTE: 'Más participación por tote' };
+const CLASES_9 = ['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'];
+const lista = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[|,]/)).map((x) => String(x).trim()).filter(Boolean);
+const masDiasIso = (iso, n) => { const t = new Date(`${iso}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const diasHasta = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
+const MAX_DIAS = 365;
+
+export async function caminoOsr(params = {}, interno = false) {
+  const ampliar = !(params.ampliar === false || params.ampliar === '0' || params.ampliar === 'false');
+  const r = await calcular({ ...params, ampliar });
+  if (r.sinDatos || !r.aplica) { for (const k of ['todos', 'recallTodos', 'stockOsr', 'partSkus']) delete r[k]; return interno ? { out: r } : r; }
+  const target = r.target, U = r.hoy.u, OBJ = r.hoy.obj, HOY = hoyIso();
+  const evt = await factoresEvento(params.evento || '');
+  const conEvt = !!evt.evento;
+  const evtModo = params.evtModo === 'SOLO' ? 'SOLO' : 'PRIORIZAR';
+  const evtMin = num0(params.evtMin, 0);
+  const potenciado = (f) => (evtMin > 0 ? f >= evtMin : f > evt.general);
+  const clases = new Set(lista(params.clases).filter((c) => CLASES_9.includes(c) || c === 'SIN'));
+  const deptos = new Set(lista(params.deptos));
+  const minVenta = num0(params.minVenta, 0), maxSkus = Math.floor(num0(params.maxSkus, 0));
+  const orden = params.orden in ORDENES_CAMINO ? params.orden : 'CLASE';
+  const capDia = Math.min(100000, Math.max(50, num0(params.capDia, 2000) || 2000));
+  const conRecall = r.conf.conRecall;
+  const capRecall = Math.min(100000, Math.max(50, num0(params.capRecall, 3000) || 3000));
+
+  // universo: los que se pueden llevar (con stock fuera) y suman venta; los filtros del potencial (salvo la clase) lo acotan
+  const sinStock = r.todos.filter((x) => x.estado === 'SIN STOCK' && x.otros > 0);
+  const universo = r.todos.filter((x) => x.estado !== 'SIN STOCK' && x.otros > 0 && x.mover > 0).map((x) => {
+    const fe = conEvt ? evt.deDepto(x.deptoBase || x.depto) : { factor: 1, categoria: '' };
+    return { ...x, clase: CLASES_9.includes(x.matriz) ? x.matriz : 'SIN', abc: CLASES_9.includes(x.matriz) ? x.matriz[0] : '—', factor: fe.factor, categoria: fe.categoria };
+  }).filter((x) => (!deptos.size || deptos.has(x.depto)) && x.ventaDia >= minVenta && (!conEvt || evtModo !== 'SOLO' || potenciado(x.factor)));
+  const matriz = Object.fromEntries([...CLASES_9, 'SIN'].map((c) => [c, { skus: 0, gana: 0 }]));
+  for (const x of universo) { matriz[x.clase].skus++; matriz[x.clase].gana += x.otros; }
+  const rango = { A: 0, B: 1, C: 2, '—': 3 };
+  let cand = universo.filter((x) => !clases.size || clases.has(x.clase)).sort((a, b) => (conEvt ? b.factor - a.factor : 0)
+    || (orden === 'CLASE' ? rango[a.abc] - rango[b.abc] : 0)
+    || (orden === 'TOTE' ? b.otros / Math.max(b.totes, 0.05) - a.otros / Math.max(a.totes, 0.05) : 0)
+    || b.otros - a.otros || String(a.sku).localeCompare(String(b.sku)));
+  const fuera = maxSkus > 0 ? cand.length - Math.min(cand.length, maxSkus) : 0;
+  if (maxSkus > 0) cand = cand.slice(0, maxSkus);
+
+  // curva: participación acumulada en el orden de ingreso y el mínimo para la meta
+  const brecha = Math.max(0, target * U - OBJ);
+  let g = 0, t = 0, u = 0, meta = OBJ / U >= target ? { skus: 0, unidades: 0, totes: 0, gana: 0, i: -1 } : null;
+  cand.forEach((x, i) => {
+    g += x.otros; t += x.totes; u += x.mover;
+    x.pctAcum = U ? (OBJ + g) / U : 0; x.totesAcum = t; x.uAcum = u;
+    if (!meta && x.pctAcum >= target - 1e-12) meta = { i, skus: i + 1, unidades: u, totes: t, gana: g };
+  });
+  const paso = Math.max(1, Math.ceil(cand.length / 300));
+  const curva = [{ n: 0, pct: U ? OBJ / U : 0, totes: 0, u: 0 }];
+  cand.forEach((x, i) => { if ((i + 1) % paso === 0 || i === cand.length - 1 || (meta && i === meta.i)) curva.push({ n: i + 1, pct: x.pctAcum, totes: x.totesAcum, u: x.uAcum }); });
+  // aporte por clase ABC: de todos los candidatos y de los que hacen falta para la meta
+  const porClase = ['A', 'B', 'C', '—'].map((k) => {
+    const l = cand.filter((x) => x.abc === k), lm = meta ? cand.slice(0, meta.i + 1).filter((x) => x.abc === k) : l;
+    const s2 = (a, f) => a.reduce((z, x) => z + f(x), 0);
+    return { k, skus: l.length, gana: s2(l, (x) => x.otros), unidades: s2(l, (x) => x.mover), totes: s2(l, (x) => x.totes),
+      meta: { skus: lm.length, gana: s2(lm, (x) => x.otros), unidades: s2(lm, (x) => x.mover), totes: s2(lm, (x) => x.totes) } };
+  }).filter((x) => x.skus);
+  // las dos palancas: ingresar SKU nuevos (mover stock) y ampliar los que ya están en el OSR (su venta sale de otros CD aunque
+  // tengan stock: reabastecer a tiempo / asignación del picking), en el total y en lo que hace falta para la meta
+  const porAccion = ['Ingresar', 'Ampliar'].map((k) => {
+    const l = cand.filter((x) => x.accion === k), lm = meta ? cand.slice(0, meta.i + 1).filter((x) => x.accion === k) : l;
+    const s2 = (a2, f) => a2.reduce((z, x) => z + f(x), 0);
+    return { k, skus: l.length, gana: s2(l, (x) => x.otros), unidades: s2(l, (x) => x.mover), totes: s2(l, (x) => x.totes),
+      meta: { skus: lm.length, gana: s2(lm, (x) => x.otros), unidades: s2(lm, (x) => x.mover), totes: s2(lm, (x) => x.totes) } };
+  });
+
+  // espacio: libres hasta la ocupación máxima + reempaque; el recall libera el resto a medida que avanza
+  const E = r.espacio;
+  const disp0 = E.cargada ? E.hastaMeta + E.libera : Infinity;
+  const recallU = conRecall ? r.recall.unidades : 0;
+  const recallExtra = conRecall && E.cargada ? Math.max(0, r.recall.liberaTotal - E.libera) : 0;
+
+  // simulación por día
+  const serie = [];
+  let idx = 0, resto = cand[0]?.mover || 0, usados = 0, gana = 0, uIng = 0, skusIng = 0, saltados = 0, diaMeta = OBJ / U >= target ? 0 : null, recDone = 0;
+  for (let d = 1; d <= MAX_DIAS && (idx < cand.length || recDone < recallU); d++) {
+    recDone = recallU ? Math.min(recallU, d * capRecall) : 0;
+    const avail = disp0 + (recallU ? (recallExtra * recDone) / recallU : 0);
+    let budget = capDia;
+    while (budget > 0 && idx < cand.length) {
+      const c = cand[idx];
+      if (resto === c.mover) {   // empieza un SKU: necesita sus totes
+        if (usados + c.totes > avail + 1e-9) {
+          if (recDone < recallU) break;   // espera que el recall libere más
+          c.dia = null; c.salta = true; saltados++; idx++; resto = cand[idx]?.mover || 0; continue;
+        }
+        usados += c.totes;
+      }
+      const q2 = Math.min(budget, resto);
+      budget -= q2; resto -= q2; uIng += q2;
+      if (resto <= 1e-9) { gana += c.otros; skusIng++; c.dia = d; idx++; resto = cand[idx]?.mover || 0; }
+    }
+    const pct = U ? (OBJ + gana) / U : 0;
+    if (diaMeta === null && pct >= target - 1e-12) diaMeta = d;
+    serie.push({ d, fecha: masDiasIso(HOY, d), pct, uIng, recall: recDone, totes: usados, disp: E.cargada ? avail : null, skus: skusIng });
+  }
+  const gTot = cand.reduce((z, x) => z + x.otros, 0);
+  const evento = conEvt ? { evento: evt.evento.evento, clave: evt.evento.clave, inicio: evt.evento.inicio, fin: evt.evento.fin,
+    diasHasta: evt.evento.inicio ? diasHasta(HOY, String(evt.evento.inicio).slice(0, 10)) : null } : null;
+  if (evento && evento.diasHasta !== null) evento.llega = diaMeta !== null && diaMeta <= evento.diasHasta;
+  const fila = (x, i) => ({ n: i + 1, sku: x.sku, desc: x.desc, depto: x.depto, clase: x.clase, accion: x.accion, factor: conEvt ? x.factor : null,
+    gana: x.otros, ventaDia: x.ventaDia, mover: x.mover, totes: x.totes, pctAcum: x.pctAcum, dia: x.dia ?? null, salta: !!x.salta, enMeta: meta ? i <= meta.i : false });
+  const out = {
+    aplica: true, cdObj: r.cdObj, target, dias: r.dias, info: r.info, tipo: r.tipo, fechaBase: r.fechaBase,
+    conf: { ...r.conf, capDia, capRecall, orden, evtModo, ampliar },
+    hoy: r.hoy, brecha: { u: brecha, uDia: brecha / r.dias },
+    potencial: { skus: cand.length, gana: gTot, pct: U ? (OBJ + gTot) / U : 0, unidades: cand.reduce((z, x) => z + x.mover, 0), totes: cand.reduce((z, x) => z + x.totes, 0),
+      sinStock: sinStock.length, ganaSinStock: sinStock.reduce((z, x) => z + x.otros, 0), fueraMax: fuera, universo: universo.length },
+    meta: meta && { ...meta, uDiaReab: meta.gana / r.dias }, curva, porClase, porAccion,
+    espacio: { cargada: E.cargada, positions: E.positions ?? null, occupied: E.occupied ?? null, ocupMax: E.ocupMax, hastaMeta: E.hastaMeta ?? null, libera: E.libera,
+      disp0: E.cargada ? disp0 : null, recallExtra, liberaTotal: conRecall ? r.recall.liberaTotal : E.libera, totesMeta: meta ? meta.totes : null,
+      dispFinal: E.cargada ? disp0 + recallExtra : null },
+    recall: { unidades: recallU, totes: conRecall ? r.recall.totes : 0, skus: conRecall ? r.recall.skus : 0, dias: recallU ? Math.ceil(recallU / capRecall) : 0 },
+    sim: { diaMeta, fechaMeta: diaMeta !== null ? masDiasIso(HOY, diaMeta) : null, dias: serie.length, saltados, serie, final: serie[serie.length - 1] || null, hoy: HOY },
+    evento, eventos: evt.eventos, matriz, opcDeptos: [...new Set(r.todos.map((x) => x.depto).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')),
+    porDia: r.porDia.filter((x) => x.fecha < HOY && x.u > 0).map((x) => ({ fecha: x.fecha, pct: x.pct, u: x.u })),   // real: solo días ya cerrados reposDia: r.plan.reposDia,
+    skus: cand.slice(0, 400).map(fila), nSkus: cand.length,
+  };
+  return interno ? { out, cand, meta, r, conRecall } : out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dashboard por categoría (clase ABC, clase ABC-XYZ o depto): en cada una, la participación del OSR en el picking y el stock
+// en el OSR hoy, cómo deben quedar con el plan del camino a la meta (SKU mínimos que la cierran + recall) y la brecha;
+// y el seguimiento diario: stock en el OSR de cada foto de KiSoft y participación del OSR en el picking de cada día.
+// ---------------------------------------------------------------------------------------------
+const AGRUPAR = { abc: 'Clase ABC', matriz: 'Clase ABC-XYZ', depto: 'Depto' };
+export async function caminoCategorias(params = {}) {
+  const t0 = Date.now();
+  const { out, cand, meta, r, conRecall } = await caminoOsr(params, true);
+  const tCamino = Date.now() - t0;
+  if (!out.aplica) return out;
+  const agrupar = params.agrupar in AGRUPAR ? params.agrupar : 'abc';
+  const CL = new Set(['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ']);
+  const grupoDe = (matriz, depto) => (agrupar === 'depto' ? depto || '(sin depto)' : !CL.has(matriz) ? 'Sin clase' : agrupar === 'abc' ? matriz[0] : matriz);
+  const HOY = hoyIso();
+  const G = new Map();
+  const g = (k) => G.get(k) || G.set(k, { k, u: 0, uObj: 0, skus: 0, gana: 0, skusMeta: 0, ingreso: 0, recall: 0, skusRecall: 0, stockHoy: 0, stockCalc: 0 }).get(k);
+  // venta (participación) por SKU «Y» del período
+  const mapa = new Map();
+  for (const x of r.partSkus) { const k = grupoDe(x.matriz, x.depto); mapa.set(x.k, k); const a = g(k); a.u += x.u; a.uObj += x.uObj; a.skus++; }
+  // lo que entra para la meta (SKU mínimos en el orden elegido)
+  const enMeta = meta ? cand.slice(0, meta.i + 1) : cand;
+  for (const x of enMeta) { const a = g(grupoDe(x.matriz, x.deptoBase || x.depto)); a.gana += x.otros; a.ingreso += x.mover; a.skusMeta++; }
+  // recall: lo que sale del OSR (exceso sobre la cobertura y Logística N)
+  if (conRecall) for (const x of r.recallTodos) { const a = g(grupoDe(x.matriz, x.depto)); a.recall += x.exceso; a.skusRecall++; }
+  // stock del OSR: última foto de KiSoft por SKU (si no hay fotos, la distribución / Base que usa el recall)
+  const grupoSku = new Map(r.stockOsr.map((t) => [t.k, grupoDe(t.matriz, t.depto)]));
+  for (const t of r.stockOsr) g(grupoSku.get(t.k)).stockCalc += t.stock;
+  // la clase / depto de cada SKU sale de la Base (también los que ya no están en el OSR, para las fotos anteriores);
+  // un SKU que no está en la Base queda «Sin clase»
+  for (const [k, v] of mapa) if (!grupoSku.has(k)) grupoSku.set(k, v);
+  const bs = await guardado('bs', () => baseSku());
+  for (const x of bs.skus) { const k = skuKey(x.sku); if (!grupoSku.has(k)) grupoSku.set(k, grupoDe(x.matriz || '', x.depto || '')); }
+  const desdeSeg = /^\d{4}-\d{2}-\d{2}$/.test(params.inicio || '') ? params.inicio : masDiasIso(HOY, -30);
+  const skusM = [...grupoSku.keys()], grpM = skusM.map((k) => grupoSku.get(k));
+  const sinGrupo = agrupar === 'depto' ? '(sin depto)' : 'Sin clase';
+  const claveSeg = JSON.stringify([agrupar, desdeSeg, r.tipo, r.fechaBase, params.excluir || '', skusM.length]);
+  const { rows: fotos } = await guardado('cf' + claveSeg, () => q(`WITH m AS (SELECT * FROM unnest($1::text[], $2::text[]) AS m(sku, g))
+    SELECT s.fecha::text AS fecha, coalesce(m.g, $4) AS g, sum(s.qty)::float8 AS u, count(DISTINCT s.sku)::int AS skus FROM gestion.osr_slots s LEFT JOIN m ON m.sku = s.sku
+    WHERE s.fecha >= $3::date - 1 GROUP BY 1, 2 ORDER BY 1`, [skusM, grpM, desdeSeg, sinGrupo]));
+  const ultFoto = fotos.length ? fotos[fotos.length - 1].fecha : null;
+  for (const f of fotos) if (f.fecha === ultFoto) g(f.g).stockHoy = f.u;
+  if (!ultFoto) for (const a of G.values()) a.stockHoy = a.stockCalc;
+  // participación diaria por grupo (mismos filtros del total: tipo de picking y CD que entran)
+  const F = colFecha(r.fechaBase);
+  const val = [[...mapa.keys()], [...mapa.values()], desdeSeg, HOY, r.cdObj];
+  const cond = [`${F} >= $3::date`, `${F} < $4::date`];
+  if (r.tipo !== 'TODOS') { val.push(r.tipo); cond.push(`v.tipo = $${val.length}`); }
+  const excl = Array.isArray(params.excluir) ? params.excluir : String(params.excluir || '').split(',').filter(Boolean);
+  if (excl.length) { val.push(excl); cond.push(`NOT (v.cd = ANY($${val.length}::text[]))`); }
+  const { rows: vd } = await guardado('cv' + claveSeg, () => q(`WITH m AS (SELECT * FROM unnest($1::text[], $2::text[]) AS m(sku, g))
+    SELECT (${F})::text AS fecha, m.g, sum(v.unidades)::float8 AS u, sum(v.unidades) FILTER (WHERE upper(trim(v.cd)) = $5)::float8 AS obj
+    FROM venta_cd v JOIN m ON m.sku = v.sku WHERE ${cond.join(' AND ')} GROUP BY 1, 2 ORDER BY 1`, val));
+  const fotoDe = new Map(fotos.map((x) => [`${x.fecha}|${x.g}`, x])), ventaDe = new Map(vd.map((x) => [`${x.fecha}|${x.g}`, x]));
+  // armado por grupo con su serie diaria
+  const fechasStock = [...new Set(fotos.map((f) => f.fecha))], fechasVenta = [...new Set(vd.map((x) => x.fecha))];
+  const target = out.target;
+  const grupos = [...G.values()].filter((a) => a.u > 0 || a.stockHoy > 0).map((a) => {
+    const pctHoy = a.u ? a.uObj / a.u : 0, pctMeta = a.u ? (a.uObj + a.gana) / a.u : 0;
+    const stockMeta = Math.max(0, a.stockHoy - a.recall + a.ingreso);
+    const stock = fechasStock.map((f) => fotoDe.get(`${f}|${a.k}`)?.u || 0);
+    const part = fechasVenta.map((f) => { const x = ventaDe.get(`${f}|${a.k}`); return x && x.u ? (x.obj || 0) / x.u : null; });
+    const uDia = fechasVenta.map((f) => ventaDe.get(`${f}|${a.k}`)?.u || 0);
+    // avance del stock hacia la meta desde la primera foto del seguimiento
+    const s0 = stock.find((v) => v > 0) ?? a.stockHoy;
+    const avanceStock = stockMeta !== s0 ? (a.stockHoy - s0) / (stockMeta - s0) : null;
+    const ult7 = part.slice(-7).filter((v) => v !== null), u7 = uDia.slice(-7);
+    const pct7 = u7.reduce((z, v) => z + v, 0) ? part.slice(-7).reduce((z, v, i) => z + (v || 0) * u7[i], 0) / u7.reduce((z, v) => z + v, 0) : null;
+    return { k: a.k, u: a.u, uObj: a.uObj, skus: a.skus, pctHoy, pctMeta, brechaU: a.gana, brechaPts: pctMeta - pctHoy, skusMeta: a.skusMeta,
+      stockHoy: a.stockHoy, recall: a.recall, skusRecall: a.skusRecall, ingreso: a.ingreso, stockMeta, brechaStock: stockMeta - a.stockHoy, stockIni: s0, avanceStock,
+      pct7, cumple: pct7 !== null ? pct7 / Math.max(pctMeta, 1e-9) : null, sobreMeta: pct7 !== null && pct7 >= pctMeta - 1e-9, dias7: ult7.length,
+      serie: { stock, part, uDia } };
+  });
+  const orden = agrupar === 'depto' ? (a, b) => b.u - a.u : (a, b) => (a.k === 'Sin clase') - (b.k === 'Sin clase') || a.k.localeCompare(b.k);
+  grupos.sort(orden);
+  const tot = grupos.reduce((t, a) => ({ u: t.u + a.u, uObj: t.uObj + a.uObj, gana: t.gana + a.brechaU, stockHoy: t.stockHoy + a.stockHoy, recall: t.recall + a.recall, ingreso: t.ingreso + a.ingreso, stockMeta: t.stockMeta + a.stockMeta }),
+    { u: 0, uObj: 0, gana: 0, stockHoy: 0, recall: 0, ingreso: 0, stockMeta: 0 });
+  // participación diaria total (todas las categorías) para el gráfico general
+  const partTot = fechasVenta.map((f) => { const l = vd.filter((y) => y.fecha === f); const u = l.reduce((z, y) => z + y.u, 0); return u ? l.reduce((z, y) => z + (y.obj || 0), 0) / u : null; });
+  const stockTot = fechasStock.map((f) => fotos.filter((x) => x.fecha === f).reduce((z, x) => z + x.u, 0));
+  return {
+    aplica: true, cdObj: out.cdObj, target, agrupar, nomAgrupar: AGRUPAR[agrupar], cds: out.info?.cds || [], dias: out.dias, hoy: out.hoy, brecha: out.brecha, meta: out.meta, sim: { diaMeta: out.sim.diaMeta, fechaMeta: out.sim.fechaMeta },
+    conf: out.conf, inicio: desdeSeg, ms: { camino: tCamino, total: Date.now() - t0 }, ultFoto, fuenteStock: ultFoto ? 'KiSoft' : 'Distribución / Base', fechasStock, fechasVenta, partTot, stockTot,
+    tot: { ...tot, pctHoy: tot.u ? tot.uObj / tot.u : 0, pctMeta: tot.u ? (tot.uObj + tot.gana) / tot.u : 0 }, grupos,
   };
 }

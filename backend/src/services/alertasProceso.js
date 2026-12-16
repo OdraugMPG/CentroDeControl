@@ -177,23 +177,66 @@ async function cdDePickers(pickers, per, version) {
 // tipos de orden por los que se puede filtrar (lista cerrada: va directo en la consulta)
 const FLUJOS = ['Mono', 'Multi', 'Pick a etiqueta'];
 
+/**
+ * «Dónde se concentra»: % de órdenes con desviación por muro, operario, estación o picker. Se calcula aparte (y se guarda unos
+ * minutos) para que cambiar la dimensión no recalcule toda la vista.
+ */
+const cacheDim = new Map();
+async function concentracionDe(p, info, per) {
+  const flujo = FLUJOS.includes(p.flujo) ? p.flujo : '';
+  const tipoSel = TIPOS.find((x) => x.k === p.tipo) || null;
+  const colSel = tipoSel ? tipoSel.col : ALGUNA;
+  const dimK = DIMS[p.dim] ? p.dim : 'muro';
+  const [dimNombre, dimCol] = DIMS[dimK];
+  const k = JSON.stringify([per.desde, per.fin, flujo, tipoSel?.k || '', dimK, String(info.construido)]);
+  const c = cacheDim.get(k);
+  if (c && Date.now() - c.t < 10 * 60000) return c.r;
+  const { rows: dim } = await q(`SELECT v AS k, count(*)::int AS ordenes, count(*) FILTER (WHERE ${colSel})::int AS desvios
+      FROM actividad_orden o, unnest(o.${dimCol}) v WHERE o.f_pick >= $1 AND o.f_pick < $2${flujo ? ` AND o.flujo = '${flujo}'` : ''} GROUP BY 1`, [per.desde, per.fin]);
+  const mediaDim = dim.reduce((a, x) => a + x.desvios, 0) / (dim.reduce((a, x) => a + x.ordenes, 0) || 1);
+  let concentracion = dim.filter((x) => x.ordenes >= 100 && x.desvios > 0)
+    .map((x) => ({ ...x, pct: x.ordenes ? x.desvios / x.ordenes : 0, veces: mediaDim ? x.desvios / x.ordenes / mediaDim : null, exceso: x.desvios - x.ordenes * mediaDim }))
+    .sort((a, b) => b.exceso - a.exceso).slice(0, 15);
+  if (dimK === 'picker') {
+    const cds = await cdDePickers(concentracion.map((x) => x.k), per, info.construido);
+    concentracion = concentracion.map((x) => ({ ...x, cd: cds.get(x.k) || '—' }));
+  }
+  if (['picker', 'ubica', 'saca', 'empacador'].includes(dimK)) {
+    const emp = await mapaEmpresas();
+    concentracion = concentracion.map((x) => ({ ...x, empresa: emp.get(String(x.k).toLowerCase()) || '—' }));
+  }
+  const r = { dim: dimK, dimNombre, dims: Object.entries(DIMS).map(([kk, [n]]) => [kk, n]), concentracion, mediaDim };
+  if (cacheDim.size > 60) cacheDim.clear();
+  cacheDim.set(k, { t: Date.now(), r });
+  return r;
+}
+
+/** Solo «Dónde se concentra» (la pantalla lo pide aparte al cambiar de dimensión) */
+export async function concentracion(p = {}) {
+  const info = await estadoAlertas();
+  if (!info.construido) return { sinDatos: true };
+  return { ...(await concentracionDe(p, info, await periodo(p, info))), tipo: TIPOS.find((x) => x.k === p.tipo)?.k || '' };
+}
+
+const cacheAl = new Map();
 export async function alertas(p = {}) {
   const info = await estadoAlertas();
   // la primera vez (o con actividad nueva) se arma en segundo plano
   if (info.desactualizado && !info.construyendo && !info.error) reconstruirAlertas().catch((e) => console.error('alertas del proceso:', e.message));
   if (!info.construido) return { sinDatos: true, info: { ...info, construyendo: !!construyendo } };
   const per = await periodo(p, info);
+  const kAl = JSON.stringify([per.desde, per.fin, p.flujo || '', p.tipo || '', p.dim || '', p.limite || '', String(info.construido), !!construyendo]);
+  const cAl = cacheAl.get(kAl);
+  if (cAl && Date.now() - cAl.t < 5 * 60000) return cAl.r;
   const arg = [per.desde, per.fin];
   const flujo = FLUJOS.includes(p.flujo) ? p.flujo : '';
   const soloFlujo = flujo ? ` AND o.flujo = '${flujo}'` : '';
   const W = `o.f_pick >= $1 AND o.f_pick < $2${soloFlujo}`;
   const tipoSel = TIPOS.find((x) => x.k === p.tipo) || null;
   const colSel = tipoSel ? tipoSel.col : ALGUNA;
-  const dimK = DIMS[p.dim] ? p.dim : 'muro';
-  const [dimNombre, dimCol] = DIMS[dimK];
 
   const cont = TIPOS.map((x) => `count(*) FILTER (WHERE ${x.col})::int AS "${x.k}"`).join(', ');
-  const [{ rows: [tot] }, { rows: dias }, { rows: turnos }, { rows: dim }, { rows: efecto }, { rows: lista }, { rows: semanas }, { rows: porFlujo }] = await Promise.all([
+  const [{ rows: [tot] }, { rows: dias }, { rows: turnos }, C, { rows: efecto }, { rows: lista }, { rows: semanas }, { rows: porFlujo }] = await Promise.all([
     q(`WITH ${CTE_REC} SELECT count(*)::int AS ordenes, count(*) FILTER (WHERE ${ALGUNA})::int AS con_desvio, ${cont},
         coalesce(sum(faltan) FILTER (WHERE ${ALGUNA}), 0)::int AS faltan,
         count(*) FILTER (WHERE ${ALGUNA} AND r.orden IS NULL)::int AS sin_reclamo,
@@ -203,8 +246,7 @@ export async function alertas(p = {}) {
     q(`SELECT f_pick::date::text AS d, count(*)::int AS ordenes, count(*) FILTER (WHERE ${ALGUNA})::int AS con_desvio, ${cont}
       FROM actividad_orden o WHERE ${W} GROUP BY 1 ORDER BY 1`, arg),
     q(`SELECT turno AS k, count(*)::int AS ordenes, count(*) FILTER (WHERE ${colSel})::int AS desvios FROM actividad_orden o WHERE ${W} GROUP BY 1 ORDER BY 1`, arg),
-    q(`SELECT v AS k, count(*)::int AS ordenes, count(*) FILTER (WHERE ${colSel})::int AS desvios
-      FROM actividad_orden o, unnest(o.${dimCol}) v WHERE ${W} GROUP BY 1`, arg),
+    concentracionDe(p, info, per),
     // cuánto más reclaman las órdenes con cada desviación: todo el historial con tiempo suficiente para que llegue el reclamo
     q(`WITH ${CTE_REC}, lim AS (SELECT max(fecha_reclamo) - 6 AS f FROM reclamo)
       SELECT ${[...TIPOS.map((x) => [x.k, x.col]), ['varios', 'varios'], ['normal', `NOT ${ALGUNA}`]].map(([k, c]) => `count(*) FILTER (WHERE ${c})::int AS "${k}_n", count(*) FILTER (WHERE (${c}) AND r.orden IS NOT NULL)::int AS "${k}_r"`).join(', ')}
@@ -228,21 +270,12 @@ export async function alertas(p = {}) {
   })).sort((a, b) => b.ordenes - a.ordenes);
   const media = tot.ordenes ? (tipoSel ? tot[tipoSel.k] : tot.con_desvio) / tot.ordenes : 0;
   const conPct = (l, m = media) => l.map((x) => ({ ...x, pct: x.ordenes ? x.desvios / x.ordenes : 0, veces: m ? x.desvios / x.ordenes / m : null, exceso: x.desvios - x.ordenes * m }));
-  const mediaDim = dim.reduce((a, x) => a + x.desvios, 0) / (dim.reduce((a, x) => a + x.ordenes, 0) || 1);
   const txt = (l) => (l || []).join(', ');
-  let concentracion = conPct(dim.filter((x) => x.ordenes >= 100 && x.desvios > 0), mediaDim).sort((a, b) => b.exceso - a.exceso).slice(0, 15);
-  if (dimK === 'picker') {
-    const cds = await cdDePickers(concentracion.map((x) => x.k), per, info.construido);
-    concentracion = concentracion.map((x) => ({ ...x, cd: cds.get(x.k) || '—' }));
-  }
-  if (['picker', 'putwall', 'salida', 'empacador'].includes(dimK)) {
-    const emp = await mapaEmpresas();
-    concentracion = concentracion.map((x) => ({ ...x, empresa: emp.get(String(x.k).toLowerCase()) || '—' }));
-  }
-  return {
+  const { dim: dimK, dimNombre, concentracion, mediaDim } = C;
+  const out = {
     info: { ...info, construyendo: !!construyendo }, desde: per.desde, hasta: per.hasta, tipo: tipoSel?.k || '', dim: dimK, dimNombre, flujo, flujos: FLUJOS,
     porFlujo: porFlujo.map((x) => ({ ...x, pct: x.ordenes ? x.con_desvio / x.ordenes : 0 })),
-    dims: Object.entries(DIMS).map(([k, [n]]) => [k, n]), tot, tipos, normalPorMil: normal, variosVeces: normal ? tasa('varios') / normal : null,
+    dims: C.dims, tot, tipos, normalPorMil: normal, variosVeces: normal ? tasa('varios') / normal : null,
     dias, turnos: conPct(turnos), concentracion, media, mediaDim, semanas,
     lista: lista.map((x) => ({
       orden: x.orden, flujo: x.flujo, fecha: x.fecha, turno: x.turno, desvio: TIPOS.filter((t) => x[t.col]).map((t) => t.nombre).join(' · '), faltan: x.faltan, skus: x.skus || '',
@@ -250,6 +283,9 @@ export async function alertas(p = {}) {
     })),
     totalLista: tipoSel ? tot[tipoSel.k] : tot.sin_reclamo,
   };
+  if (cacheAl.size > 30) cacheAl.clear();
+  cacheAl.set(kAl, { t: Date.now(), r: out });
+  return out;
 }
 
 // Cancelaciones (CancelOlpn) y descargas (UNLOAD_OLPN) de cartones en el período, por fecha de la cancelación. Las órdenes

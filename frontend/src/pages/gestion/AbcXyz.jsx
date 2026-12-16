@@ -1,6 +1,89 @@
 import React, { useEffect, useState } from 'react';
 import { api, qs, fmt, fFecha, hora } from './api.js';
 import { IrACarga, toast, useCarga } from './ui.jsx';
+import Grafico from '../../components/Grafico.jsx';
+import { css } from '../../lib/fmt.js';
+
+// ---------- Venta por día del SKU buscado (picking por CD del mismo período que la clasificación) ----------
+// color fijo por CD (sigue al CD, no al orden)
+const COLOR_CD = { CD1: '--blue', CD2: '--violet', OSR: '--green', RCI: '--yellow', 'SHELVING 3': '--teal' };
+const colorCd = (cd) => COLOR_CD[cd] || '--slate';
+const diaMes = (f) => `${f.slice(8, 10)}-${f.slice(5, 7)}`;
+const pcS = (x) => `${x > 0 ? '+' : ''}${fmt(x * 100, 0)}%`;
+
+/** Dashboard de la venta diaria de un SKU: indicadores, barras por día apiladas por CD con promedio móvil de 7 días,
+ *  promedio por día de la semana, participación por CD y una lectura en texto. */
+function VentaDiaria({ sku, tipo, cdSel }) {
+  const [v, err] = useCarga(() => api.get('/api/abcxyz/venta-dia' + qs({ sku, tipo })), [sku, tipo]);
+  if (err) return <div className="sec"><h2>Venta por día</h2><p className="note">{err}</p></div>;
+  if (!v) return <div className="sec"><h2>Venta por día</h2><p className="note">Cargando la venta por día…</p></div>;
+  if (v.sinPicking) return <div className="sec"><h2>Venta por día</h2><p className="note">No hay picking por CD cargado para el período de la Base. <IrACarga id="venta" etiqueta="Cargar picking (en Datos)" /></p></div>;
+  const t = v.tot;
+  if (!t.u) return <div className="sec"><h2>Venta por día · SKU <span className="mono">{v.sku}</span></h2><p className="note">Sin picking del {fFecha(v.desde)} al {fFecha(v.hasta)}{v.tipo ? ` (${v.tipo.toLowerCase()})` : ''}: el SKU no vendió en el período de la clasificación.</p></div>;
+  const cds = v.cds.map((c) => c.cd);
+  const datos = {
+    labels: v.serie.map((x) => diaMes(x.f)),
+    datasets: [
+      { type: 'line', label: 'Promedio móvil 7 días', data: v.serie.map((x) => Math.round(x.mm7 * 10) / 10), borderColor: css('--ink'), backgroundColor: css('--ink'), borderWidth: 2, pointRadius: 0, tension: 0.3, order: 0 },
+      ...cds.map((cd) => ({ label: cd, data: v.serie.map((x) => x.porCd[cd] || 0), backgroundColor: css(colorCd(cd)), borderRadius: 3, borderSkipped: false, maxBarThickness: 22, order: 1, stack: 'u' })),
+    ],
+  };
+  const opciones = {
+    interaction: { mode: 'index', intersect: false },
+    scales: { x: { stacked: true, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 16 } }, y: { stacked: true } },
+    plugins: { tooltip: { callbacks: {
+      title: (it) => { const x = v.serie[it[0].dataIndex]; return `${fFecha(x.f)} · ${['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date(x.f + 'T12:00:00').getDay()]}`; },
+      footer: (it) => { const x = v.serie[it[0].dataIndex]; return `Total ${fmt(x.u)} u. · ${fmt(x.l)} líneas · ${fmt(x.pedidos)} pedidos${x.pico ? ' · pico (sobre promedio + 2 desv.)' : ''}`; },
+    } } },
+  };
+  const dow = v.porDow;
+  const maxDow = dow.reduce((m, x) => (x.prom > m.prom ? x : m), dow[0]);
+  const datosDow = { labels: dow.map((x) => x.dia), datasets: [{ label: 'Promedio por día', data: dow.map((x) => Math.round(x.prom * 10) / 10), backgroundColor: dow.map((x) => css(x.i === maxDow.i ? '--blue' : '--slate')), borderRadius: 4, borderSkipped: false, maxBarThickness: 34 }] };
+  const estab = t.cv === null ? '—' : t.cv <= 0.5 ? 'Estable' : t.cv <= 1 ? 'Variable' : 'Errática';
+  const pDias = v.dias ? t.diasVenta / v.dias : 0;
+  const lectura = [
+    `Vendió ${fmt(t.u)} u. en ${fmt(t.diasVenta)} de ${fmt(v.dias)} días (${fmt(pDias * 100, 0)}%), ${fmt(t.prom, 1)} u. por día en promedio.`,
+    v.cds[0] && `${v.cds[0].pct >= 0.95 ? 'Sale casi todo de' : 'Sale sobre todo de'} ${v.cds[0].cd} (${fmt(v.cds[0].pct * 100, 0)}%).`,
+    maxDow.prom > 0 && `El día que más vende es el ${maxDow.dia.toLowerCase()} (${fmt(maxDow.prom, 1)} u. en promedio).`,
+    t.var7 !== null && `Últimos 7 días: ${fmt(t.ult7)} u., ${pcS(t.var7)} frente a los 7 anteriores.`,
+    `Venta diaria ${estab.toLowerCase()} (CV ${t.cv === null ? '—' : fmt(t.cv, 2)})${t.picos ? `, con ${fmt(t.picos)} día${t.picos > 1 ? 's' : ''} de pico` : ''}.`,
+  ].filter(Boolean).join(' ');
+  return (
+    <div className="sec">
+      <div className="row spread" style={{ marginBottom: 4 }}>
+        <h2 style={{ margin: 0 }}>Venta por día · SKU <span className="mono">{v.sku}</span>{v.desc ? ` · ${v.desc}` : ''}</h2>
+      </div>
+      <p className="note" style={{ marginTop: 0 }}>Picking por CD del {fFecha(v.desde)} al {fFecha(v.hasta)} ({fmt(v.dias)} días con archivo{v.tipo ? `, solo ${v.tipo.toLowerCase()}` : ''}; sin VE): el mismo período que usa la clasificación. Los días sin picking del SKU cuentan como 0.</p>
+      <div className="grid-kpi kpi-fila">
+        <div className="kpi"><div className="k">Unidades</div><div className="v">{fmt(t.u)}</div><div className="n">{fmt(t.l)} líneas · {fmt(t.pedidos)} pedidos</div></div>
+        <div className="kpi"><div className="k">Promedio diario</div><div className="v">{fmt(t.prom, 1)}</div><div className="n">desv. {fmt(t.sd, 1)} u.</div></div>
+        <div className="kpi"><div className="k">Días con venta</div><div className="v">{fmt(t.diasVenta)} / {fmt(v.dias)}</div><div className="n">{fmt(pDias * 100, 0)}% de los días</div></div>
+        <div className="kpi"><div className="k">Día máximo</div><div className="v">{t.max ? fmt(t.max.u) : '—'}</div><div className="n">{t.max ? fFecha(t.max.f) : ''}{t.picos ? ` · ${fmt(t.picos)} picos` : ''}</div></div>
+        <div className={'kpi ' + (t.var7 === null ? '' : t.var7 >= 0.1 ? 'good' : t.var7 <= -0.1 ? 'warn' : '')}><div className="k">Últimos 7 días</div><div className="v">{fmt(t.ult7)}</div><div className="n">{t.var7 === null ? 'sin 7 días anteriores' : `${pcS(t.var7)} vs 7 anteriores (${fmt(t.prev7)})`}</div></div>
+        <div className="kpi"><div className="k">Variabilidad diaria</div><div className="v">{estab}</div><div className="n">CV {t.cv === null ? '—' : fmt(t.cv, 2)} (desv. / promedio)</div></div>
+      </div>
+      <p style={{ margin: '0 0 10px', fontSize: 14 }}>{lectura}</p>
+      <Grafico datos={datos} opciones={opciones} alto={300} label={`Unidades vendidas por día del SKU ${v.sku}, por CD, con promedio móvil de 7 días`} />
+      <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', marginTop: 14 }}>
+        <div>
+          <h3 style={{ margin: '0 0 6px', fontSize: 14 }}>Promedio por día de la semana</h3>
+          <Grafico datos={datosDow} alto={210} leyenda={false} label="Unidades promedio por día de la semana" />
+        </div>
+        <div>
+          <h3 style={{ margin: '0 0 6px', fontSize: 14 }}>Por CD</h3>
+          <table>
+            <thead><tr><th>CD</th><th className="num">Unidades</th><th className="num">% venta</th><th className="num">Días con venta</th><th className="num">Líneas</th></tr></thead>
+            <tbody>{v.cds.map((c) => (
+              <tr key={c.cd} aria-selected={c.cd === cdSel}>
+                <td><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: `var(${colorCd(c.cd)})`, marginRight: 6 }} /><b>{c.cd}</b></td>
+                <td className="num">{fmt(c.u)}</td><td className="num">{fmt(c.pct * 100, 1)}%</td><td className="num">{fmt(c.diasVenta)}</td><td className="num">{fmt(c.l)}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const TODOS = 'TODOS';
 const ABC = { A: 'Alto', B: 'Medio', C: 'Bajo' };
@@ -583,6 +666,8 @@ export default function AbcXyz() {
       </div>
 
       <PorPiso porPiso={d.resumen.porPiso || {}} ambito={ambito} todos={d.cd === TODOS} />
+
+      {d.skuCds && <VentaDiaria sku={d.detalle[0].sku} tipo={d.tipoPicking || ''} cdSel={d.cd} />}
     </>
   );
 }

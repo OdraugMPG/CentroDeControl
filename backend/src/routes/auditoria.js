@@ -7,7 +7,8 @@ import { importarReclamos, reclamos, archivoReclamos, trazabilidadReclamos } fro
 import { importarActividad, importarCarpeta, resumenCarga, estadoActividad, estadoAuto, configurarAuto, trazaCartones } from '../services/actividadActive.js';
 import { diagnosticoReclamos, archivoDiagnostico, reconstruirResumen, estadoResumen } from '../services/diagnosticoReclamos.js';
 
-import { alertas, cancelaciones, porEmpresa, archivoAlertas, reconstruirAlertas, estadoAlertas } from '../services/alertasProceso.js';
+import { alertasMerma, archivoAlertasMerma } from '../services/alertasMerma.js';
+import { alertas, concentracion, cancelaciones, porEmpresa, archivoAlertas, reconstruirAlertas, estadoAlertas } from '../services/alertasProceso.js';
 
 import { reporteGerencial } from '../services/reporteGerencial.js';
 
@@ -39,6 +40,14 @@ r.post('/reclamos/cargar', upload.single('archivo'), ah(async (req, res) => {
 
 // ---------- Alertas tempranas: desviaciones del proceso antes de que llegue el reclamo ----------
 r.get('/alertas', ah(async (req, res) => { res.json(await conEmpresas(await alertas(req.query))); }));
+// alertas tempranas cruzadas con la base de merma (vínculo por SKU + ubicación del pick + fecha)
+r.get('/alertas/merma', ah(async (req, res) => { res.json(await conEmpresas(await alertasMerma(req.query))); }));
+r.get('/alertas/merma/excel', ah(async (req, res) => {
+  const { buffer, nombre: n } = await archivoAlertasMerma(req.query);
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', `attachment; filename="${n}"`).send(Buffer.from(buffer));
+}));
+r.get('/alertas/concentracion', ah(async (req, res) => { res.json(await conEmpresas(await concentracion(req.query))); }));
 r.get('/alertas/empresas', ah(async (req, res) => { res.json(await porEmpresa(req.query)); }));
 r.get('/alertas/cancelaciones', ah(async (req, res) => { res.json(await conEmpresas(await cancelaciones(req.query))); }));
 // reporte gerencial: resumen, dashboards con gráficos, tablas dinámicas y las bases de reclamos y auditoría

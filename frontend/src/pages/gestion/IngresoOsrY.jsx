@@ -10,6 +10,8 @@ import { css } from '../../lib/fmt.js';
 import { useRecordado } from '../../lib/recordar.js';
 import { NOM_TEMP } from './ParticipacionCd.jsx';
 import { Gerencial as RecallGerencial, Ocupacion as UsoTotes } from './RecallTotes.jsx';
+import CaminoOsr from './CaminoOsr.jsx';
+import CategoriasOsr from './CategoriasOsr.jsx';
 
 /** Vistas de Abastecimiento OSR → Optimización de totes (foto de KiSoft por compartimento, criterios por defecto del recall). */
 function TotesKisoft() {
@@ -37,7 +39,16 @@ const pts = (a, b) => `${b >= a ? '+' : ''}${fmt((b - a) * 100, 1)} pts`;
 const TIPOS_TOTE = [['QUARTER', 'Quarter', 'mezQ', '--teal'], ['HALF', 'Half', 'mezH', '--blue'], ['ENTERO', 'Full', 'mezF', '--violet']];
 const ESTADO = { ENTRA: ['good', 'Entra'], 'NO CABE': ['bad', 'No cabe'], 'SIN STOCK': ['warn', 'Sin stock'] };
 
+const PESTANAS = [['sim', 'Simulación del ingreso'], ['meta', 'Camino al 85 %'], ['cat', 'Dashboard por categoría']];
+
+/** Ingreso OSR «Y» con sus dos vistas: la simulación del ingreso y recall, y el camino a la meta de participación. */
 export default function IngresoOsrY() {
+  const [vista, setVista] = useRecordado('ingresoY:vista', 'sim');
+  const tabs = <div className="chips" style={{ marginBottom: 10 }}>{PESTANAS.map(([k, t]) => <button key={k} className="chip" aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>)}</div>;
+  return vista === 'meta' ? <CaminoOsr tabs={tabs} /> : vista === 'cat' ? <CategoriasOsr tabs={tabs} /> : <SimulacionY tabs={tabs} />;
+}
+
+function SimulacionY({ tabs }) {
   const [f, setF] = useRecordado('ingresoY:filtros', { tipo: 'TAREA', fechaBase: '', desde: '', hasta: '', temporada: 'AUTO', soloOsr: false, excluir: [], target: '', cob: 7, almac: 'AUTO', ocupMax: 85, ampliar: false, conRecall: true, minDejar: '', minReab: '', salidaN: true, salidaRev: false, mezQ: 50, mezH: 25, mezF: 25 });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
@@ -53,11 +64,11 @@ export default function IngresoOsrY() {
   const altCd = (c) => setF({ ...f, excluir: f.excluir.includes(c) ? f.excluir.filter((x) => x !== c) : [...f.excluir, c] });
   const excel = urlApi('/api/participacion/ingreso-y/excel' + qs({ ...cuerpo, excluir: f.excluir.join(','), soloOsr: f.soloOsr ? '1' : '', ampliar: f.ampliar ? '1' : '', conRecall: f.conRecall !== false ? '1' : '0' }));
 
-  const top = (
+  const top = (<>{tabs}
     <div className="top">
       <h1>Ingreso OSR «Y»</h1>
       {r?.aplica && <a className="btn primary" href={excel}>Exportar a Excel</a>}
-    </div>
+    </div></>
   );
   if (!r) return <>{top}<div className="sec"><p className="note">{cargando ? 'Calculando…' : ''}</p></div></>;
   if (r.sinDatos) return <>{top}<div className="sec"><div className="alert">Falta el Picking por CD. <IrACarga id="venta" etiqueta="Cargar venta (en Datos)" /></div></div></>;

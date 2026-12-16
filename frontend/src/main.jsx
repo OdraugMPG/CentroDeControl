@@ -56,6 +56,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="empaque" element={<SimuladorEmpaque />} />
             <Route path="agendamiento" element={<Agendamiento />} />
             <Route path="auditoria" element={<Auditoria />} />
+            <Route path="auditoria/tracking" element={<Auditoria key="tracking" menu="tracking" />} />
             <Route path="continuidad" element={<PanelCont />} />
             <Route path="continuidad/turno" element={<MiTurno />} />
             <Route path="continuidad/calendario" element={<Calendario />} />

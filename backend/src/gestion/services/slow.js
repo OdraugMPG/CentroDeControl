@@ -22,6 +22,9 @@ async function detalle() {
   return { ...cache.get(key), p };
 }
 
+/** Base de stock vigente por SKU y CD (con sus ubicaciones): la usa también Sloting → Sim_Traspaso. */
+export const baseVigente = detalle;
+
 export async function opciones() {
   const d = await detalle();
   return { carga: d.carga, ...opcionesFiltros(d.detalle), tramos: d.p.tramosArr, hayVentas: d.hayVentas, hayCosto: d.hayCosto, destino: d.p.smDestino };

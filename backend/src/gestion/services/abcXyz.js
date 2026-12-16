@@ -213,3 +213,55 @@ export async function borrarHistoria() {
   versionHist++;
   return { eliminadas: r.rowCount };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Venta por día de un SKU (búsqueda por SKU en ABC / XYZ): el picking por CD del mismo período que usa la clasificación
+// (hasta 60 días antes de la Base, sin VE), día a día por CD y tipo de picking, con pedidos, promedio móvil y estadísticas.
+// Los días sin venta del SKU cuentan como 0 solo si el archivo de picking trae ese día.
+// ---------------------------------------------------------------------------------------------
+const DIAS_SEMANA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+export async function ventaDiariaSku({ sku, tipo } = {}) {
+  const s = skuKey(sku);
+  if (!s) throw Object.assign(new Error('Indica el SKU.'), { status: 400 });
+  const carga = await cargaHasta();
+  if (!carga) throw Object.assign(new Error('Carga primero una Base de stock.'), { status: 400 });
+  const per = await periodoPicking(carga);
+  if (!per) return { sinPicking: true };
+  const t = normTipo(tipo);
+  const [{ rows: fechas }, { rows }, { rows: ped }] = await Promise.all([
+    q('SELECT DISTINCT fecha::text AS f FROM venta_cd WHERE fecha BETWEEN $1 AND $2 ORDER BY 1', [per.desde, per.hasta]),
+    q(`SELECT fecha::text AS f, cd, tipo, sum(unidades)::float8 AS u, sum(lineas)::int AS l, max(descripcion) AS d FROM venta_cd
+       WHERE sku = $1 AND fecha BETWEEN $2 AND $3 AND cd <> 'VE' AND ($4::text IS NULL OR tipo = $4) GROUP BY 1, 2, 3`, [s, per.desde, per.hasta, t]),
+    q('SELECT fecha::text AS f, sum(pedidos)::int AS p FROM venta_cd_ped WHERE sku = $1 AND fecha BETWEEN $2 AND $3 GROUP BY 1', [s, per.desde, per.hasta]),
+  ]);
+  const pedDe = new Map(ped.map((x) => [x.f, x.p]));
+  const dia = new Map(fechas.map(({ f }) => [f, { f, dow: new Date(f + 'T12:00:00').getDay(), u: 0, l: 0, pedidos: pedDe.get(f) || 0, porCd: {}, porTipo: {} }]));
+  const porCd = new Map();
+  let desc = '';
+  for (const x of rows) {
+    const o = dia.get(x.f);
+    if (!o) continue;
+    o.u += x.u; o.l += x.l; o.porCd[x.cd] = (o.porCd[x.cd] || 0) + x.u; o.porTipo[x.tipo] = (o.porTipo[x.tipo] || 0) + x.u;
+    const c = porCd.get(x.cd) || porCd.set(x.cd, { cd: x.cd, u: 0, l: 0, dias: new Set() }).get(x.cd);
+    c.u += x.u; c.l += x.l; if (x.u > 0) c.dias.add(x.f);
+    if (x.d) desc = x.d;
+  }
+  const serie = [...dia.values()];
+  const n = serie.length, tot = serie.reduce((a, x) => a + x.u, 0);
+  const prom = n ? tot / n : 0;
+  const sd = n ? Math.sqrt(serie.reduce((a, x) => a + (x.u - prom) ** 2, 0) / n) : 0;
+  // promedio móvil de 7 días (de los días con archivo)
+  serie.forEach((x, i) => { const v = serie.slice(Math.max(0, i - 6), i + 1); x.mm7 = v.reduce((a, y) => a + y.u, 0) / v.length; x.pico = sd > 0 && x.u > prom + 2 * sd; });
+  const max = serie.reduce((m, x) => (!m || x.u > m.u ? x : m), null);
+  const sumaUlt = (a, b) => serie.slice(Math.max(0, n - b), n - a).reduce((s2, x) => s2 + x.u, 0);
+  const ult7 = sumaUlt(0, 7), prev7 = sumaUlt(7, 14);
+  const porDow = DIAS_SEMANA.map((nom, i) => { const l = serie.filter((x) => x.dow === i); return { dia: nom, i, dias: l.length, u: l.reduce((a, x) => a + x.u, 0), prom: l.length ? l.reduce((a, x) => a + x.u, 0) / l.length : 0 }; });
+  return {
+    sku: s, desc, tipo: t, desde: per.desde, hasta: per.hasta, base: per.base, dias: n,
+    cds: [...porCd.values()].sort((a, z) => z.u - a.u).map((c) => ({ cd: c.cd, u: c.u, l: c.l, diasVenta: c.dias.size, pct: tot ? c.u / tot : 0 })),
+    tot: { u: tot, l: serie.reduce((a, x) => a + x.l, 0), pedidos: serie.reduce((a, x) => a + x.pedidos, 0), prom, sd, cv: prom ? sd / prom : null,
+      diasVenta: serie.filter((x) => x.u > 0).length, max: max && max.u > 0 ? { f: max.f, u: max.u } : null, ult7, prev7, var7: prev7 ? ult7 / prev7 - 1 : null, picos: serie.filter((x) => x.pico).length },
+    porDow: [...porDow.slice(1), porDow[0]],   // de lunes a domingo
+    serie: serie.map(({ dow, ...x }) => x),
+  };
+}

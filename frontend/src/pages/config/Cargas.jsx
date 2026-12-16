@@ -64,6 +64,9 @@ const ARCHIVOS = {
     ['slow', 'Listado a validar (Slow moving)', 'Listado de SKU y QTY para cruzar con la Base vigente: stock y ubicaciones por CD y diferencia contra el listado. Cada carga reemplaza el listado anterior.',
       '/gestion/slow/validar', ['gd.slow'], 'slow', ['/gestion/slow', 'Slow moving'],
       r => `${N(r.skus)} SKU, ${N(r.unidades)} unidades.`],
+    ['traspaso', 'Base de traspasos (Sim_Traspaso)', 'Base_Traspasos.xlsx tal como viene: se lee la hoja BASE (o la primera si no existe). Columna K = SKU (Item), N = Tienda y O = Tda (el origen, se elige en el filtro) y V = cantidad solicitada (Disp CD100). Se cruza con la Base de stock vigente en Sloting, Sim_Traspaso. Cada carga reemplaza la anterior.',
+      '/gestion/traspaso/cargar', ['gd.slow', 'da.cargas'], null, ['/gestion/traspaso', 'Sim_Traspaso'],
+      r => `Hoja ${r.hoja}: ${N(r.filas)} líneas, ${N(r.skus)} SKU, ${N(r.solicitado)} u. solicitadas (columna V «${r.nomSolicitado}») en ${N(r.tiendas)} orígenes (Tienda · Tda).`],
   ],
   continuidad: [
     ['inventario', 'Inventario: programación de CE, resultado de la toma y toma de CE', 'Se reconoce solo cuál archivo es. Programación de Control de Existencia (Loc, Ubicación, Zona, Pasillo, Fecha programada, Re-Programación…): se reemplaza todo el rango de fechas programadas que cubre el archivo (del primer al último día), sin perder las asignaciones. Una Re-Programación más de un mes antes de la fecha programada es la toma anterior y no cambia la fecha. Resultado de la toma (UBICACION, CD, SKU, CONTADO, SISTEMA, FECHA…): se reemplazan los días que trae. Toma oficial de CE (Fecha, Ubicación, SKU, Teorico, Fisico, Costo…): se reemplazan los días que trae y se compara en Toma CE vs operación.',
@@ -197,7 +200,7 @@ const patronDe = (n) => String(n).toLowerCase().replace(/\.[a-z0-9]+$/, '').repl
   .replace(/[^a-záéíóúñ]+/g, ' ').trim() || '(solo fecha)';   // la Base de stock suele llamarse solo con la fecha (28-11-2026AM.xlsx)
 // sugerencias por nombre cuando aún no hay uno recordado (en orden: la primera que calce)
 const SUGERENCIAS = [
-  [/acta|cobro/, 'actas'], [/db[ _]?user|user[ _]?emp|usuarios/, 'usuarios'], [/vac[ií]o|empty/, 'osrvacios'], [/pkt|picking/, 'venta'], [/seg[ _]?alm|actividad/, 'actividad'], [/kisoft|slot/, 'osrslots'], [/capacidad|rack/, 'osrcap'],
+  [/traspaso/, 'traspaso'], [/acta|cobro/, 'actas'], [/db[ _]?user|user[ _]?emp|usuarios/, 'usuarios'], [/vac[ií]o|empty/, 'osrvacios'], [/pkt|picking/, 'venta'], [/seg[ _]?alm|actividad/, 'actividad'], [/kisoft|slot/, 'osrslots'], [/capacidad|rack/, 'osrcap'],
   [/distrib|totes/, 'osrtotes'], [/pro[ _]?evt|proyecc/, 'proevt'], [/agenda/, 'agenda'], [/olas|simulador/, 'olas'],
   [/alm[ _]?user|almacenad/, 'almacenado'], [/pendiente|por almacenar/, 'almacenamiento'], [/flujo|pedido/, 'pedidos'],
   [/recepci|citas/, 'recepcion'], [/maestro|ubicacion/, 'ubicaciones'], [/reservad|blq/, 'reservadas'], [/reclamo|csi/, 'reclamos'],

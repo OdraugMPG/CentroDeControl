@@ -84,6 +84,8 @@ export const REGLAS = [
   R('POST', '/gestion/avances/importar', 'gd.conciliacion'),
   R('PATCH', '/gestion/tareas/[^/]+', 'gd.tareas', 'gd.turno'),
   R('(POST|DELETE)', '/gestion/slow/.*', 'gd.slow'),
+  R('POST', '/gestion/traspaso/(cargar|borrar)', 'gd.slow', 'da.cargas'),
+  R('POST', '/gestion/traspaso/.*', 'gd.slow'),
   R('(POST|DELETE)', '/gestion/abcxyz(/.*)?', 'gd.abc'),
   R('POST', '/gestion/participacion/.*', 'gd.participacion'),
   R('(POST|PUT)', '/gestion/log-osr/.*', 'gd.osr'),

@@ -73,7 +73,7 @@ r.get('/almacenamiento/pendiente', ah(async (req, res) => {
   res.json(await analisisPendiente(f && typeof f === 'object' ? f : {}));
 }));
 // Tracking de lo pendiente: causa de cada iLPN con sus movimientos en Active (y los de su pallet PINT)
-const filtrosTracking = (qq) => ({ causa: texto(qq.causa, 30), zona: texto(qq.zona, 600), origen: texto(qq.origen, 300), cdOrigen: texto(qq.cdOrigen, 300), empresa: texto(qq.empresa, 300), merma: texto(qq.merma, 60), buscar: texto(qq.buscar, 60),
+const filtrosTracking = (qq) => ({ causa: texto(qq.causa, 30), zona: texto(qq.zona, 600), origen: texto(qq.origen, 300), cdOrigen: texto(qq.cdOrigen, 300), empresa: texto(qq.empresa, 300), merma: texto(qq.merma, 60), pedido: texto(qq.pedido, 20), buscar: texto(qq.buscar, 60),
   desde: /^\d{4}-\d{2}-\d{2}$/.test(qq.desde || '') ? qq.desde : null, hasta: /^\d{4}-\d{2}-\d{2}$/.test(qq.hasta || '') ? qq.hasta : null });
 // Base de merma: carga manual, estado, ruta con lectura automática y lectura inmediata
 r.get('/merma/estado', ah(async (req, res) => { res.json(await estadoMerma()); }));

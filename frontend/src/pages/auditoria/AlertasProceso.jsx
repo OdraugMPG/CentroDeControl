@@ -73,8 +73,11 @@ function Cancelaciones({ q }) {
 export default function AlertasProceso() {
   const { puede, avisar } = useApp();
   const [f, setF] = useState({ desde: '', hasta: '', tipo: '', dim: 'muro', flujo: '' });
-  const q = aQs(f);
+  // la vista completa no depende de la dimensión de «Dónde se concentra»: esa tarjeta se pide aparte al cambiar el botón
+  const q = aQs({ ...f, dim: '' });
+  const qc = aQs(f);
   const d = useCarga(() => api.get(`/auditoria/alertas?${q}`), [q]);
+  const cc = useCarga(() => api.get(`/auditoria/alertas/concentracion?${qc}`), [qc]);
   const r = d.data;
   const construyendo = r?.info?.construyendo;
   useEffect(() => {
@@ -96,6 +99,8 @@ export default function AlertasProceso() {
   const mejorTurno = [...r.turnos].sort((a, b) => a.pct - b.pct)[0];
   const masRiesgo = r.tipos.filter((x) => x.veces > 1 && x.casos >= 30).sort((a, b) => (b.veces || 0) - (a.veces || 0)).slice(0, 2);
   const tipoSel = r.tipos.find((x) => x.k === r.tipo);
+  const C = cc.data && !cc.data.sinDatos ? cc.data : r;   // mientras llega la primera, la que trae la vista
+  const calcDim = cc.cargando || C.dim !== (f.dim || 'muro');
   const visibles = r.tipo ? r.tipos.filter((x) => x.k === r.tipo) : r.tipos;
   const grafDias = {
     labels: r.dias.map((x) => dm(x.d)),
@@ -116,7 +121,7 @@ export default function AlertasProceso() {
           {construyendo ? <b> Actualizando…</b> : puede('au.reclamos.cargar') && <> <button type="button" className="link" style={{ padding: 0 }} onClick={actualizar}>Actualizar ahora</button></>}
         </span>
         <a className="btn" href={`${API_URL}/auditoria/alertas/reporte?${aQs({ desde: f.desde, hasta: f.hasta })}`} title="Resumen, gráficos, tablas dinámicas y bases, con el período elegido. Tarda unos 20 segundos.">Reporte gerencial</a>
-        <a className="btn" href={`${API_URL}/auditoria/alertas/excel?${q}`}>Exportar a Excel</a>
+        <a className="btn" href={`${API_URL}/auditoria/alertas/excel?${qc}`}>Exportar a Excel</a>
       </div>
 
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
@@ -166,14 +171,17 @@ export default function AlertasProceso() {
         <Card className="s5" title="Reclamos «Despacho incompleto» por semana" hint={`Reclamos cargados hasta el ${sem.length ? dmy(sem[sem.length - 1].ultima) : '—'}. El cliente reclama en general 6 días después del despacho.`}>
           <Grafico leyenda={false} alto={230} label="Reclamos por despacho incompleto por semana" datos={grafSem} />
         </Card>
-        <Card className="s7" title={`Dónde se concentra${tipoSel ? ` · ${tipoSel.nombre}` : ''}`} hint={`% de las órdenes de cada uno que tienen desviación. Promedio de esta vista: ${pct(r.mediaDim)}. Indica dónde revisar el proceso primero; no prueba responsabilidad.${r.dim === 'picker' ? ' CD de origen: de dónde salieron las unidades que pickeó en el período (si son varios, con su %).' : ''}`}>
+        <Card className="s7" title={`Dónde se concentra${tipoSel ? ` · ${tipoSel.nombre}` : ''}`} hint={`% de las órdenes de cada uno que tienen desviación. Promedio de esta vista: ${pct(C.mediaDim)}. Indica dónde revisar el proceso primero; no prueba responsabilidad.${C.dim === 'picker' ? ' CD de origen: de dónde salieron las unidades que pickeó en el período (si son varios, con su %).' : ''}`}>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-            {r.dims.map(([k, n]) => <button key={k} type="button" className={r.dim === k ? 'btn' : 'ghost'} aria-pressed={r.dim === k} onClick={() => setF({ ...f, dim: k })}>{n}</button>)}
+            {(C.dims || r.dims).map(([k, n]) => <button key={k} type="button" className={(f.dim || 'muro') === k ? 'btn' : 'ghost'} aria-pressed={(f.dim || 'muro') === k} onClick={() => setF({ ...f, dim: k })}>{n}</button>)}
+            {calcDim && <span className="muted" style={{ fontSize: 13, alignSelf: 'center' }}>Calculando…{f.dim === 'picker' ? ' (Picker tarda unos segundos la primera vez: calcula el CD de origen)' : ''}</span>}
           </div>
-          {r.concentracion.length ? <TablaOrden filas={r.concentracion} inicial={['exceso', -1]} clave={(x) => x.k} cols={[
-            ['k', r.dimNombre], ...(r.concentracion[0]?.empresa ? [['empresa', 'Empresa', false, chico]] : []), ...(r.dim === 'picker' ? [['cd', 'CD de origen', false, chico]] : []), ['ordenes', 'Órdenes', true, N], ['desvios', 'Con desviación', true, N], ['pct', '%', true, (v) => pct(v)],
+          <div style={{ opacity: calcDim ? 0.45 : 1, transition: 'opacity .15s' }}>
+          {C.concentracion.length ? <TablaOrden key={C.dim} filas={C.concentracion} inicial={['exceso', -1]} clave={(x) => x.k} cols={[
+            ['k', C.dimNombre], ...(C.concentracion[0]?.empresa ? [['empresa', 'Empresa', false, chico]] : []), ...(C.dim === 'picker' ? [['cd', 'CD de origen', false, chico]] : []), ['ordenes', 'Órdenes', true, N], ['desvios', 'Con desviación', true, N], ['pct', '%', true, (v) => pct(v)],
             ['veces', 'Veces el promedio', true, (v) => <b className={v >= 2 ? 'bad' : v >= 1.2 ? 'warn' : ''}>{dec(v)}×</b>]]} />
             : <p className="empty">Sin datos en esta vista.</p>}
+          </div>
         </Card>
       </div>
 

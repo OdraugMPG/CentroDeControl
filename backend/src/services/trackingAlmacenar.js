@@ -37,6 +37,17 @@ export const CAUSAS = [
 ];
 const NOMBRE = Object.fromEntries(CAUSAS.map(([k, n]) => [k, n]));
 
+// ¿La extracción fue para cumplir un pedido? La extracción no trae la orden: se deduce de la base de merma y de los picks de
+// pedido en Active del mismo SKU cerca de la hora de la extracción (6 h antes en la misma ubicación, o 6 h después en cualquiera)
+export const VINCULOS = [
+  ['cumplir', 'Para cumplir un pedido (merma «Ext para cumplir»)', 'La base de merma registra el iLPN con motivo «Ext para cumplir»: se extrajo para completar un pedido.'],
+  ['pickUbic', 'Tras un pick de pedido en la misma ubicación', 'En las 6 h anteriores un pedido pickeó el mismo SKU en la ubicación de donde se extrajo: lo más probable es que el picker no encontró la unidad (o la cantidad) y la ubicación se regularizó.'],
+  ['demanda', 'Pick de pedido del SKU en las 6 h siguientes', 'Sin pick previo en esa ubicación, pero un pedido pickeó el mismo SKU (en otra ubicación o en la misma) en las 6 h siguientes: posible extracción para abastecer el pedido.'],
+  ['sin', 'Sin pick de pedido cerca: ajuste o limpieza', 'Ningún pedido pickeó ese SKU 6 h antes en esa ubicación ni 6 h después: extracción por conteo, ajuste o limpieza de la ubicación, no por un pedido.'],
+  ['anterior', 'Anterior a los datos de Active', 'Se extrajo antes del primer día cargado de Active: no se pueden ver los picks.'],
+];
+const VINC = Object.fromEntries(VINCULOS.map(([k, n]) => [k, n]));
+
 // tipo de extracción según la columna PROCESS de la extracción de pendientes
 function tipoExtraccion(p) {
   const s = String(p || '').replace(/::\d+$/, '');
@@ -87,6 +98,17 @@ async function base() {
       FROM merma WHERE lpn = ANY($1) ORDER BY fecha`, [lpis]),
     q(`SELECT id, archivo, cargado_en, hasta FROM merma_carga ORDER BY id DESC LIMIT 1`),
   ]);
+  // picks de pedido del SKU de cada extracción: el último en la misma ubicación en las 6 h previas y el primero en las 6 h siguientes
+  const { rows: PK } = await q(`WITH o AS (SELECT ilpn, sku, replace(upper(otros->>'DESDE'), '-', '') AS ub, COALESCE(fecha_creac, fecha_mod) AS f
+      FROM alm_pendiente WHERE carga_id = $1 AND origen = 'EXTRACCIÓN' AND ilpn IS NOT NULL AND sku IS NOT NULL AND COALESCE(fecha_creac, fecha_mod) IS NOT NULL)
+    SELECT o.ilpn, a.orden AS a_orden, a.usuario AS a_usuario, a.contenedor AS a_tote, a.ubic_ant AS a_ubic, to_char(a.fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS a_f,
+      d.orden AS d_orden, d.usuario AS d_usuario, d.contenedor AS d_tote, d.ubic_ant AS d_ubic, to_char(d.fecha_act, 'YYYY-MM-DD HH24:MI:SS') AS d_f
+    FROM o
+    LEFT JOIN LATERAL (SELECT orden, usuario, contenedor, ubic_ant, fecha_act FROM actividad_alm x WHERE x.tipo_trx = 'Pick' AND x.orden IS NOT NULL AND x.sku = o.sku
+        AND x.fecha_act BETWEEN o.f - interval '6 hour' AND o.f AND replace(upper(x.ubic_ant), '-', '') = o.ub ORDER BY x.fecha_act DESC LIMIT 1) a ON true
+    LEFT JOIN LATERAL (SELECT orden, usuario, contenedor, ubic_ant, fecha_act FROM actividad_alm x WHERE x.tipo_trx = 'Pick' AND x.orden IS NOT NULL AND x.sku = o.sku
+        AND x.fecha_act > o.f AND x.fecha_act <= o.f + interval '6 hour' ORDER BY x.fecha_act LIMIT 1) d ON true`, [carga.id]);
+  const pkDe = new Map(PK.map((x) => [x.ilpn, x]));
   // maestro de ubicaciones: CD, zona y piso de la ubicación de origen de cada extracción (exacta o por el prefijo del pasillo)
   const ubics = new Set(P.map((x) => x.desde).filter(Boolean));
   for (const x of ME) if (x.ubicacion) ubics.add(x.ubicacion);
@@ -97,11 +119,11 @@ async function base() {
     q(`SELECT left(ubicacion, 3) AS p, min(upper(trim(cd))) AS cd, min(operacion) AS operacion FROM gestion.ubic_maestro WHERE cd IS NOT NULL GROUP BY 1`),
   ]);
   const maestro = { exacta: new Map(UM.map((x) => [x.ubicacion, x])), prefijo: new Map(UP.map((x) => [x.p, x])) };
-  return { carga, P, M, MP, LP, pintDe, cob, emp, c, ME, mc: mc || null, maestro };
+  return { carga, P, M, MP, LP, pintDe, cob, emp, c, ME, mc: mc || null, maestro, pkDe };
 }
 
 function analizar(B) {
-  const { carga, P, M, MP, LP, pintDe, cob, emp, c, ME, maestro } = B;
+  const { carga, P, M, MP, LP, pintDe, cob, emp, c, ME, maestro, pkDe } = B;
   const mermaDe = new Map();
   for (const x of ME) (mermaDe.get(x.lpn) || mermaDe.set(x.lpn, []).get(x.lpn)).push(x);
   const corte = new Date(carga.corte).getTime();
@@ -155,6 +177,13 @@ function analizar(B) {
       const ub = ubicarEn(maestro, u);
       ext = { ubic: u, fuente, cd: ub?.cd || 'Sin ubicación de origen', zona: ub ? `${ub.cd} · ${ub.zona}` : 'Sin ubicación de origen', piso: ub ? `${ub.cd} · ${ub.piso}` : 'Sin ubicación de origen',
         tipo: tipoExtraccion(x.process), usuario: x.creado_por || null, empresa: x.creado_por ? (SISTEMA.test(x.creado_por) ? 'Sistema' : empresa(x.creado_por)) : '—' };
+      // vínculo con un pedido: merma «Ext para cumplir», pick previo en la misma ubicación, pick posterior del SKU o ninguno
+      const pk = pkDe.get(x.ilpn) || {};
+      const k = mr && /cumplir/i.test(mr.motivo || '') ? 'cumplir' : pk.a_orden ? 'pickUbic' : pk.d_orden ? 'demanda'
+        : x.creado && cob.desde && x.creado.slice(0, 10) < cob.desde ? 'anterior' : 'sin';
+      const [orden, picker, tote, ubicPick, fPick] = pk.a_orden ? [pk.a_orden, pk.a_usuario, pk.a_tote, pk.a_ubic, pk.a_f] : pk.d_orden ? [pk.d_orden, pk.d_usuario, pk.d_tote, pk.d_ubic, pk.d_f] : [];
+      ext.pedido = { k, txt: VINC[k], orden: orden || null, picker: picker || null, empPicker: picker ? empresa(picker) : null, tote: tote || null, ubic: ubicPick || null, f: fPick || null,
+        antes: !!pk.a_orden, mismoUsuario: !!picker && !!x.creado_por && picker.toLowerCase() === x.creado_por.toLowerCase() };
     }
     // paso por DZI: quién la dejó en una ubicación DZI (último movimiento hacia DZI) y quién la sacó de DZI (a ALM u otro destino)
     const esDzi = (u) => /^DZI/i.test(String(u || '').replace(/-/g, ''));
@@ -242,6 +271,14 @@ function resumir(filas) {
       porEmpresa: agrupar(E, (x) => x.ext.empresa),
       porUsuario: agrupar(E.filter((x) => x.ext.usuario), (x) => x.ext.usuario, (o, x) => { o.empresa = x.ext.empresa; }).slice(0, 60),
       porFuente: agrupar(E, (x) => x.ext.fuente),
+      // ¿para cumplir un pedido? en el orden de VINCULOS, con su explicación
+      porPedido: (() => { const g = agrupar(E, (x) => x.ext.pedido.k); return VINCULOS.map(([k, nombre, ayuda]) => ({ ...(g.find((x) => x.k === k) || {}), k: nombre, clave: k, ayuda })).filter((x) => x.ilpns); })(),
+      // extracciones con un pedido cerca (las más recientes primero), para ver el pedido y el picker
+      conPedido: E.filter((x) => x.ext.pedido.orden).sort((a, b) => String(b.creado).localeCompare(String(a.creado))).slice(0, 300)
+        .map((x) => ({ ilpn: x.ilpn, sku: x.sku, descripcion: x.descripcion, qty: x.qty, zona: x.zona, creado: x.creado, desde: x.ext.ubic, extrae: x.ext.usuario, empExtrae: x.ext.empresa,
+          vinculo: x.ext.pedido.txt, orden: x.ext.pedido.orden, picker: x.ext.pedido.picker, empPicker: x.ext.pedido.empPicker, ubicPick: x.ext.pedido.ubic, fPick: x.ext.pedido.f,
+          mismoUsuario: x.ext.pedido.mismoUsuario, merma: x.merma })),
+      nConPedido: E.filter((x) => x.ext.pedido.orden).length,
     },
     // base de merma: motivo del registro, zona del proceso donde se detectó y zona donde está pendiente
     porMotivoMerma: agrupar(conMerma, (x) => x.merma, (o, x) => { cuenta(o, 'zonas', x.zona); cuenta(o, 'proceso', x.mermaZona); }),
@@ -299,6 +336,10 @@ const pasaOrigen = (x, p) => { const o = listaDe(p.origen); return !o || o.has(x
 const pasaEmpresa = (x, p) => { const o = listaDe(p.empresa); return !o || o.has(x.empresa) || (!!x.ext && o.has(x.ext.empresa)); };
 // CD de origen de la extracción (uno o varios con «|»): deja solo las extracciones de esos CD
 const pasaCdOrigen = (x, p) => { const o = listaDe(p.cdOrigen); return !o || (!!x.ext && o.has(x.ext.cd)); };
+// vínculo de la extracción con un pedido (una clave de VINCULOS): deja solo las extracciones con ese vínculo
+const pasaPedido = (x, p) => !p.pedido || x.ext?.pedido?.k === p.pedido;
+const pasaTodo = (x, p, zonas) => (!p.causa || x.causa === p.causa) && (!zonas || zonas.has(x.zona || '(vacío)')) && pasaMerma(x, p.merma) && pasaFecha(x, p) && pasaOrigen(x, p)
+  && pasaCdOrigen(x, p) && pasaEmpresa(x, p) && pasaPedido(x, p);
 
 /** Tracking de lo pendiente: resumen por causa, pallet (PINT), ASN, usuario, empresa y turno. Filtros: causa, zona (varias con «|»), buscar. */
 export async function trackingAlmacenar(p = {}) {
@@ -306,10 +347,9 @@ export async function trackingAlmacenar(p = {}) {
   if (!r) return { cargado: false };
   const b = String(p.buscar || '').trim().toUpperCase();
   const zonas = zonasDe(p);
-  const filtra = (x) => (!p.causa || x.causa === p.causa) && (!zonas || zonas.has(x.zona || '(vacío)')) && pasaMerma(x, p.merma) && pasaFecha(x, p) && pasaOrigen(x, p) && pasaCdOrigen(x, p) && pasaEmpresa(x, p)
-    && (!b || [x.ilpn, x.pint, x.asn, x.sku, x.usuario].some((v) => String(v || '').toUpperCase().includes(b)));
+  const filtra = (x) => pasaTodo(x, p, zonas) && (!b || [x.ilpn, x.pint, x.asn, x.sku, x.usuario].some((v) => String(v || '').toUpperCase().includes(b)));
   const filas = r.filas.filter(filtra);
-  const res = p.causa || p.zona || p.origen || p.cdOrigen || p.empresa || p.merma || p.desde || p.hasta || b ? resumir(filas) : r;
+  const res = p.causa || p.zona || p.origen || p.cdOrigen || p.empresa || p.merma || p.pedido || p.desde || p.hasta || b ? resumir(filas) : r;
   const M = filas.filter((x) => x.merma);
   const tot = { ilpns: filas.length, u: filas.reduce((s, x) => s + x.qty, 0), costo: filas.reduce((s, x) => s + x.costo, 0),
     conMov: filas.filter((x) => x.movs).length, pallets: new Set(filas.map((x) => x.pint).filter(Boolean)).size, asns: new Set(filas.map((x) => x.asn).filter(Boolean)).size,
@@ -317,7 +357,7 @@ export async function trackingAlmacenar(p = {}) {
     skus: new Set(filas.map((x) => x.sku).filter(Boolean)).size, skusMerma: new Set(M.map((x) => x.sku).filter(Boolean)).size, skusSinMerma: new Set(filas.filter((x) => !x.merma).map((x) => x.sku).filter(Boolean)).size };
   const LIM = 500;
   return {
-    cargado: true, carga: r.carga, cobertura: r.cobertura, causas: r.causas, tot,
+    cargado: true, carga: r.carga, cobertura: r.cobertura, causas: r.causas, tot, vinculos: VINCULOS.map(([k, nombre, ayuda]) => ({ k, nombre, ayuda })),
     zonas: r.porZona.map((x) => x.k),   // todas las zonas de la foto (opciones del filtro, sin filtrar)
     origenes: r.porOrigen.map((x) => x.k), cdsOrigen: r.ext.porCd.map((x) => x.k),
     empresas: [...new Set([...r.porEmpresa.map((x) => x.k), ...r.ext.porEmpresa.map((x) => x.k)])].filter((k) => k && k !== '—').sort(),
@@ -360,16 +400,19 @@ export async function archivoTracking(p = {}) {
   if (!r) throw Object.assign(new Error('No hay foto de pendientes cargada.'), { status: 404 });
   const d = await trackingAlmacenar(p);
   const zonas = zonasDe(p);
-  const filas = r.filas.filter((x) => (!p.causa || x.causa === p.causa) && (!zonas || zonas.has(x.zona || '(vacío)')) && pasaMerma(x, p.merma) && pasaFecha(x, p) && pasaOrigen(x, p) && pasaCdOrigen(x, p) && pasaEmpresa(x, p));
+  const filas = r.filas.filter((x) => pasaTodo(x, p, zonas));
   const det = [['iLPN', 'SKU', 'Descripción', 'Unidades', 'Costo', 'Zona', 'Ubicación (extracción pendientes)', 'Origen', 'ASN', 'CD', 'Depto', 'PINT', 'LPI del pallet', 'Ya almacenados del pallet',
     'Causa', 'Creado', 'Antigüedad (h)', 'Movimientos en Active', 'Último movimiento', 'Ubicación del último movimiento', 'Fecha último movimiento', 'Horas detenido', 'Último usuario', 'Empresa', 'Turno',
     'Merma: motivo', 'Merma: fecha', 'Merma: zona del proceso', 'Merma: área', 'Merma: empresa', 'Merma: generador', 'Merma: N° acta', 'Registros de merma del LPI',
     'Extracción: ubicación de origen', 'Extracción: fuente de la ubicación', 'Extracción: CD', 'Extracción: zona', 'Extracción: piso', 'Extracción: tipo', 'Extracción: usuario', 'Extracción: empresa',
+    'Extracción: ¿para un pedido?', 'Pedido', 'Picker del pedido', 'Empresa del picker', 'Ubicación del pick', 'Fecha del pick', 'Picker = quien extrajo',
     'DZI: ubicación asignada', 'DZI: asignó (usuario)', 'DZI: empresa', 'DZI: fecha', 'DZI: movimiento', 'DZI: fuente', 'Salida de DZI: destino', 'Salida de DZI: usuario', 'Salida de DZI: empresa', 'Salida de DZI: fecha', 'Salida de DZI: movimiento'],
     ...filas.map((x) => [x.ilpn, x.sku, x.descripcion, x.qty, x.costo, x.zona, x.ubicacion, x.origen, x.asn, x.cd, x.depto, x.pint, x.lpisPallet || '', x.almacenadosPallet || '',
       x.causaTxt, x.creado, x.edad, x.movs, x.ultTrx, x.ultUbic, x.ultF, x.detenido, x.usuario, x.empresa, x.turno,
       x.merma || '', x.mermaF || '', x.mermaZona || '', x.mermaArea || '', x.mermaEmpresa || '', x.mermaGenerador || '', x.mermaActa || '', x.mermaN || '',
       x.ext?.ubic || '', x.ext?.fuente || '', x.ext?.cd || '', x.ext?.zona || '', x.ext?.piso || '', x.ext?.tipo || '', x.ext?.usuario || '', x.ext?.empresa || '',
+      x.ext?.pedido?.txt || '', x.ext?.pedido?.orden || '', x.ext?.pedido?.picker || '', x.ext?.pedido?.empPicker || '', x.ext?.pedido?.ubic || '', x.ext?.pedido?.f || '',
+      x.ext?.pedido?.orden ? (x.ext.pedido.mismoUsuario ? 'Sí' : 'No') : '',
       x.dzi?.ubic || '', x.dzi?.usuario || '', x.dzi ? x.dzi.empresa : '', x.dzi?.f || '', x.dzi?.trx || '', x.dzi?.fuente || '',
       x.dziSale?.ubic || (x.dzi ? 'sigue en DZI' : ''), x.dziSale?.usuario || '', x.dziSale ? x.dziSale.empresa : '', x.dziSale?.f || '', x.dziSale?.trx || ''])];
   const R = resumir(filas);
@@ -377,7 +420,8 @@ export async function archivoTracking(p = {}) {
   const ori = [['Origen de las extracciones pendientes (origen EXTRACCIÓN)'], [], ['CD de origen', 'iLPN', 'Unidades', 'SKU', 'Costo', 'Antigüedad promedio (h)'], ...R.ext.porCd.map(linea), [],
     ['CD · zona de origen', 'iLPN', 'Unidades', 'SKU', 'Costo', 'Antigüedad promedio (h)'], ...R.ext.porZona.map(linea), [],
     ['Tipo de extracción', 'iLPN', 'Unidades', 'SKU', 'Costo', 'Antigüedad promedio (h)'], ...R.ext.porTipo.map(linea), [],
-    ['Empresa que extrajo', 'iLPN', 'Unidades', 'SKU', 'Costo', 'Antigüedad promedio (h)'], ...R.ext.porEmpresa.map(linea)];
+    ['Empresa que extrajo', 'iLPN', 'Unidades', 'SKU', 'Costo', 'Antigüedad promedio (h)'], ...R.ext.porEmpresa.map(linea), [],
+    ['¿Para cumplir un pedido?', 'iLPN', 'Unidades', 'SKU', 'Costo', 'Antigüedad promedio (h)', 'Cómo se deduce'], ...R.ext.porPedido.map((x) => [...linea(x), x.ayuda])];
   const mer = [['Motivo de merma', 'iLPN pendientes', 'Unidades', 'Costo', 'Antigüedad promedio (h)', 'Zona donde está pendiente', 'Zona del proceso (merma)'],
     ...R.porMotivoMerma.map((x) => [x.k, x.ilpns, x.u, Math.round(x.costo), x.edadProm, Object.entries(x.zonas || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · '),
       Object.entries(x.proceso || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ')])];
