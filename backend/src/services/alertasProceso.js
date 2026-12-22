@@ -11,6 +11,7 @@ import { conEmpresas, mapaEmpresas, nombreEmpresa } from './usuariosEmpresa.js';
 const SIS_SQL = `'^(system|parimheuser|sys|integra|interfaz|batch)'`;
 const SUBTIPOS = `('Despacho Incompleto', 'Despacho Equivocado')`;
 // horas que se dejan fuera al final de los datos: esas órdenes aún están en proceso y parecerían incompletas
+// (salvo las que ya tienen todos sus cartones cargados: esas terminaron y entran siempre)
 const MARGEN_H = 36;
 
 export const TIPOS = [
@@ -111,7 +112,9 @@ async function construir() {
         coalesce(x.d_carga, false), f.d_cero, coalesce(x.d_sinload, false), coalesce(cardinality(x.cartones) > 1, false),
         CASE WHEN coalesce(x.canc, false) THEN 0 ELSE f.faltan END + coalesce(x.f_carga, 0), f.skus, x.cartones, ${cols.map((col) => `_d_${col}.l`).join(', ')}, f.flujo, coalesce(f.d_reubica, false), f.ops_reubica, coalesce(pe.d, false)
       FROM _o f LEFT JOIN _c x ON x.orden = f.orden LEFT JOIN _pe pe ON pe.orden = f.orden ${cols.map((col) => `LEFT JOIN _d_${col} ON _d_${col}.orden = f.orden`).join(' ')}
-      WHERE f.fp IS NOT NULL AND f.fp < (SELECT max(fecha_act) FROM actividad_alm) - interval '${MARGEN_H} hours'`);
+      WHERE f.fp IS NOT NULL AND (f.fp < (SELECT max(fecha_act) FROM actividad_alm) - interval '${MARGEN_H} hours'
+        -- una orden con todos sus cartones ya cargados terminó su proceso: entra aunque sea reciente
+        OR (x.orden IS NOT NULL AND NOT coalesce(x.d_sinload, true) AND coalesce(cardinality(x.cartones), 0) > 0))`);
     const { rows: [n] } = await cn.query('SELECT count(*)::int AS n, min(f_pick) AS d FROM actividad_orden');
     await cn.query('UPDATE actividad_orden_info SET construido = now(), ordenes = $1, desde = $2, hasta = $3 WHERE id = 1', [n.n, n.d, fin.h]);
     await cn.query('COMMIT');

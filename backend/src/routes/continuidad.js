@@ -7,6 +7,7 @@ import { addDias, fechaOperativa, instancia } from '../lib/turnos.js';
 import { estadoTarea, autoTraspaso, indicadores, dotacionTurno } from '../services/continuidad.js';
 import { leerLibro } from '../import/excel.js';
 import { importarInventario, analisisInventario, asignar } from '../services/inventarioCe.js';
+import { estadoInventarioSql, configurarInventarioSql, actualizarInventarioSql } from '../import/inventarioSql.js';
 import { simularDia } from '../services/inventarioTurnos.js';
 import { dashboardInventario } from '../services/inventarioDashboard.js';
 import { validacionToma } from '../services/inventarioValidacion.js';
@@ -231,6 +232,10 @@ r.get('/inventario', ah(async (req, res) => {
   ]);
   res.json({ layout: lay.rows, asignaciones: asig.rows });
 }));
+// Resultado de la toma desde SQL Server (vista Proyectos.VW_REPORTE_INVENTARIO_HISTORICO): estado, encender/apagar y leer ahora
+r.get('/inventario/sql', ah(async (req, res) => { res.json(await estadoInventarioSql()); }));
+r.post('/inventario/sql', ah(async (req, res) => { res.json(await configurarInventarioSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/inventario/sql/actualizar', ah(async (req, res) => { res.json(await actualizarInventarioSql()); }));
 // Programación de Control de Existencia y resultado de la toma (se reconoce solo cuál archivo es)
 r.post('/inventario/importar', upload.single('archivo'), ah(async (req, res) => {
   if (!req.file) throw bad('Adjunta el archivo.');

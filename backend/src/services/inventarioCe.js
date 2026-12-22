@@ -55,13 +55,7 @@ export async function importarInventario(hojas, archivo, { todo = false } = {}) 
   const tomaCe = buscarTablas(hojas, ['UBICACION', 'SKU', 'TEORICO', 'FISICO']);
   if (tomaCe.length) return { tipo: 'toma_ce', ...(await guardarTomaCe(tomaCe.flatMap((t) => t.filas), archivo)) };
   const res = buscarTablas(hojas, ['UBICACION', 'CONTADO', 'SISTEMA']);
-  if (res.length) {
-    const r = await guardarResultado(res.flatMap((t) => t.filas), archivo);
-    // completa el avance de las tareas de inventario publicadas en la asignación diaria (días de operación hasta 14 días después)
-    const dias = []; for (let f = r.desde; f <= addDias(r.hasta, 14); f = addDias(f, 1)) dias.push(f);
-    const av = await avanceDesdeResultado(dias).catch(() => ({ actualizadas: 0 }));
-    return { tipo: 'resultado', ...r, tareas: av.actualizadas };
-  }
+  if (res.length) return cargarResultadoFilas(res.flatMap((t) => t.filas), archivo);
   const prog = buscarTablas(hojas, ['UBICACION', 'ZONA', 'PASILLO']).filter((t) => t.filas.some((f) => Object.keys(f).some((k) => k.startsWith('FECHA_PR'))));
   if (prog.length) {
     const r = await guardarPrograma(prog.flatMap((t) => t.filas), archivo, todo);
@@ -118,6 +112,15 @@ async function guardarPrograma(crudas, archivo, todo = false) {
   });
   const ops = filas.map((f) => f.fecha_op).sort();
   return { filas: filas.length, sinFecha, reprogAntigua, reemplazadas, todo, desde: pDesde, hasta: pHasta, opDesde: ops[0], opHasta: ops[ops.length - 1], reprogramadas: filas.filter((f) => f.fecha_reprog).length, ajustadas };
+}
+
+/** Resultado de la toma desde filas ya leídas (del archivo o de SQL; encabezados normalizados: UBICACION, CD, CONTADO…). */
+export async function cargarResultadoFilas(crudas, archivo) {
+  const r = await guardarResultado(crudas, archivo);
+  // completa el avance de las tareas de inventario publicadas en la asignación diaria (días de operación hasta 14 días después)
+  const dias = []; for (let f = r.desde; f <= addDias(r.hasta, 14); f = addDias(f, 1)) dias.push(f);
+  const av = await avanceDesdeResultado(dias).catch(() => ({ actualizadas: 0 }));
+  return { tipo: 'resultado', ...r, tareas: av.actualizadas };
 }
 
 async function guardarResultado(crudas, archivo) {

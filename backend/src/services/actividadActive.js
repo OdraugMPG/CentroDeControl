@@ -194,13 +194,44 @@ export function resumenCarga(out) {
   };
 }
 
+// Movimientos y contenedores por día: contarlos sobre toda la actividad tarda minutos, así que se guardan en memoria y,
+// con cada archivo nuevo, se recalculan solo los días que ese archivo trae (unos segundos por día)
+const diasCache = { id: 0, mapa: new Map(), calculando: null };
+async function refrescarDias() {
+  const { rows: [m] } = await q('SELECT coalesce(max(id), 0)::int AS id FROM actividad_archivo');
+  if (m.id === diasCache.id) return;
+  let filtro = '', params = [];
+  if (diasCache.id) {
+    const { rows: [r] } = await q('SELECT min(desde)::date::text AS d1, max(hasta)::date::text AS d2 FROM actividad_archivo WHERE id > $1', [diasCache.id]);
+    if (!r.d1 || !r.d2) { diasCache.id = m.id; return; }
+    filtro = 'AND fecha_act >= $1::date AND fecha_act < $2::date + 1';
+    params = [r.d1, r.d2];
+  }
+  const { rows } = await q(`SELECT fecha_act::date::text AS dia, count(*)::int AS movimientos, count(DISTINCT contenedor)::int AS contenedores
+    FROM actividad_alm WHERE fecha_act IS NOT NULL ${filtro} GROUP BY 1`, params);
+  for (const x of rows) diasCache.mapa.set(x.dia, x);
+  diasCache.id = m.id;
+}
+function pedirDias() {
+  if (!diasCache.calculando) diasCache.calculando = refrescarDias().catch((e) => console.error('Días cargados de Active:', e.message)).finally(() => { diasCache.calculando = null; });
+  return diasCache.calculando;
+}
+setTimeout(pedirDias, 20000).unref?.();   // se precalcula al iniciar el servidor
+
 export async function estadoActividad() {
   const { rows: [t] } = await q(`SELECT count(*)::int AS archivos, coalesce(sum(nuevas), 0)::int AS movimientos, min(desde)::text AS desde, max(hasta)::text AS hasta FROM actividad_archivo`);
-  const { rows: dias } = await q(`SELECT fecha_act::date::text AS dia, count(*)::int AS movimientos, count(DISTINCT contenedor)::int AS contenedores
-    FROM actividad_alm WHERE fecha_act IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT 120`);
+  // se espera hasta 3 s el recálculo de los días; si tarda más, se responde con lo que hay y se completa en segundo plano
+  await Promise.race([pedirDias(), new Promise((ok) => setTimeout(ok, 3000))]);
+  const dias = [...diasCache.mapa.values()].sort((a, b) => b.dia.localeCompare(a.dia)).slice(0, 120);
+  const diasCalculando = !!diasCache.calculando;
   const { rows: ult } = await q('SELECT archivo, cargado_por, cargado_en, filas, nuevas, repetidas, desde::text, hasta::text FROM actividad_archivo ORDER BY id DESC LIMIT 30');
   const columnas = (await q('SELECT columnas FROM actividad_archivo ORDER BY id DESC LIMIT 1')).rows[0]?.columnas || [];
-  return { ...t, dias, ultimos: ult, columnas, carpeta: CARPETA_ROBOT, tieneOrden: columnas.map(normHeader).includes('ID_DE_LA_ORDEN') };
+  // cargas por día: una línea por fecha de carga con sus archivos sumados
+  const { rows: cargasDia } = await q(`SELECT cargado_en::date::text AS dia, count(*)::int AS archivos, coalesce(sum(filas), 0)::int AS filas,
+      coalesce(sum(nuevas), 0)::int AS nuevas, coalesce(sum(repetidas), 0)::int AS repetidas, min(cargado_en) AS primera, max(cargado_en) AS ultima,
+      min(desde)::text AS desde, max(hasta)::text AS hasta, string_agg(DISTINCT cargado_por, ', ') AS cargado_por
+    FROM actividad_archivo GROUP BY 1 ORDER BY 1 DESC LIMIT 90`);
+  return { ...t, dias, diasCalculando, ultimos: ult, cargasDia, columnas, carpeta: CARPETA_ROBOT, tieneOrden: columnas.map(normHeader).includes('ID_DE_LA_ORDEN') };
 }
 
 // ---------- trazabilidad por cartón ----------
@@ -232,6 +263,7 @@ function etapaDe(x) {
 const esCancel = (x) => /cancel|anul|short|desasign|unalloc|deallocat/i.test(`${x.tipo_trx || ''} ${x.trx || ''} ${x.excepcion || ''} ${x.criterio || ''}`);
 
 const MIN_ABIERTO = 20;   // minutos de cartón abierto entre estaciones desde los que se alerta
+const MAX_ESPERA_EMP = 20; // minutos máximos entre que el tote llega a empaque y se empaca la unidad
 const minEntre = (a, b) => Math.round((new Date(b.replace(' ', 'T')) - new Date(a.replace(' ', 'T'))) / 60000);
 /** Estaciones donde se empacó un cartón (en orden) si son dos o más y entre el primer y el último empaque pasan más de MIN_ABIERTO min */
 function dosEstaciones(packs) {
@@ -491,10 +523,19 @@ async function analizarCarton(carton, m, l) {
     const totes = new Set(propios.filter((x) => x.tipoCont === 'tote' && !/no viajó/.test(x.obs || '')).map((x) => x.contenedor));
     const tr = m.filter((x) => x.enTote && x.sku !== sku && !esPick(x) && !esUbicaPw(x) && !esSalePw(x) && totes.has(x.contenedor));
     const pk = packs.filter((x) => x.sku === sku);
+    const fPk = pk.map((x) => x.f).sort()[0];
+    // espera en empaque: de la última llegada del tote a la zona de empaque (antes del empaque) hasta el empaque del SKU
+    const llega = fPk ? [...propios, ...tr].filter((x) => x.etapa === 'Llega a empaque' && x.f && x.f <= fPk).sort((a, b) => a.f.localeCompare(b.f)).pop() : null;
+    const espera = llega && minEntre(llega.f, fPk) > MAX_ESPERA_EMP
+      ? { sku, tote: llega.contenedor, zona: llega.ubic_obj, desde: llega.f, hasta: fPk, min: minEntre(llega.f, fPk), est: pk[0]?.ubic_obj, usuario: pk[0]?.usuario } : null;
     const pasos = [...propios, ...tr, ...pk].sort((a, b) => a.f.localeCompare(b.f))
       .map((x) => ({ f: x.f, hora: hms(x.f), que: queDe(x, carton), usuario: quien(x.usuario), obs: x.obs || '', critico: !!x.obs || (!!dos && esPackFin(x)) }));
+    if (espera) {
+      const i = pasos.findIndex((p) => p.f > espera.desde);
+      pasos.splice(i < 0 ? pasos.length : i, 0, { f: espera.desde, hora: `${hms(espera.desde).slice(0, 5)} a ${hms(fPk).slice(0, 5)}`,
+        que: `El tote ${espera.tote} espera ${espera.min} minutos en ${espera.zona} antes del empaque (máximo ${MAX_ESPERA_EMP} min)`, usuario: '—', critico: true });
+    }
     // del empaque de este SKU a la carga: el resto de los empaques (otros SKU), el tiempo abierto y la salida del cartón
-    const fPk = pk.map((x) => x.f).sort()[0];
     const otrosPk = packs.filter((x) => x.sku !== sku && fPk && x.f > fPk);
     const carga = [...otrosPk, ...despues.filter((x) => !fPk || x.f > fPk)].sort((a, b) => a.f.localeCompare(b.f));
     let ant = fPk;
@@ -505,7 +546,7 @@ async function analizarCarton(carton, m, l) {
       ant = x.f;
     }
     const u = pk.reduce((a, x) => a + (x.cantidad || 0), 0);
-    return { sku, unidades: u, pasos, ultimo: pk.length ? `${hms(pk[pk.length - 1].f)} en ${pk[pk.length - 1].ubic_obj} por ${quien(pk[pk.length - 1].usuario)}` : null };
+    return { sku, unidades: u, pasos, espera, ultimo: pk.length ? `${hms(pk[pk.length - 1].f)} en ${pk[pk.length - 1].ubic_obj} por ${quien(pk[pk.length - 1].usuario)}` : null };
   });
 
   // ---------- diagnóstico: el punto crítico principal (define el título) y los demás hallazgos ----------
@@ -515,6 +556,8 @@ async function analizarCarton(carton, m, l) {
   const puntos = [], revisar = [];
   let titulo = '', foco = '', lectura = '', cadena = null;
   const alertas = String(l.alertas || '');
+  const esperas = recorridos.map((r) => r.espera).filter(Boolean);
+  const txtEspera = (e) => `El tote ${e.tote} llegó a ${e.zona} a las ${hm(e.desde)} y el SKU ${e.sku} se empacó a las ${hm(e.hasta)}${e.est ? ` en ${e.est}` : ''}${e.usuario ? ` por ${quien(e.usuario)}` : ''}: ${e.min} min de espera, sobre el máximo de ${MAX_ESPERA_EMP} min.`;
   const load = m.find((x) => !x.enTote && esLoad(x));
   const sobre = [...alertas.matchAll(/Pickeado (\d+) u\. y empacado (\d+) u\. del SKU (\S+)/g)].map((x) => ({ pk: Number(x[1]), pc: Number(x[2]), sku: x[3] }));
   // re-ubicaciones: primera ubicación (no ocurrió), salida sin la unidad y la re-ubicación
@@ -601,8 +644,22 @@ async function analizarCarton(carton, m, l) {
     lectura = l.cancelado ? 'El cartón se canceló: el producto pudo volver a pickearse en otro cartón o quedar sin despacho.' : 'Si los archivos de Active ya cubren el día de la carga, el cartón pudo quedar en el CD sin cargarse.';
     revisar.push(P('Otros contenedores de la orden:', 'si el producto salió en otro cartón.'));
     revisar.push(P('Sorter y andén:', 'si el cartón quedó sin cargar.'));
+  } else if (esperas.length) {
+    // 5) las unidades cuadran, pero el tote esperó más de lo permitido en la zona de empaque
+    foco = 'espera';
+    const e0 = esperas.reduce((a, e) => (e.min > a.min ? e : a));
+    titulo = `Las unidades cuadran, pero el tote esperó ${e0.min} min en ${e0.zona} antes del empaque (máximo ${MAX_ESPERA_EMP} min)`;
+    for (const e of esperas) puntos.push(P(`Espera de ${e.min} min en empaque.`, txtEspera(e)));
+    const est = lista(packs.map((x) => x.ubic_obj).filter(Boolean));
+    puntos.push(P('El resto de las etapas cuadra.', `Lo pickeado, lo ubicado y sacado del putwall y lo empacado coinciden para ${skus.length} SKU, y el cartón se armó en una sola estación (${est || '—'}).`));
+    if (load) puntos.push(P(`Se cargó a las ${hm(load.f)}`, `${load.pale ? `en el pallet ${load.pale} ` : ''}por ${quien(load.usuario)}, con «${load.cantidad} u.» (la cuenta del sistema, no un conteo físico).`));
+    lectura = 'Mientras el tote espera en la zona de empaque sin responsable, la unidad queda expuesta: puede sacarse del tote, mezclarse con otro o empacarse en un cartón equivocado. Si el cliente reclama un faltante, este lapso es el primer punto a revisar.';
+    revisar.push(P(`Cámaras de ${e0.zona}:`, `entre las ${hm(e0.desde)} y las ${hm(e0.hasta)}: dónde estuvo el tote ${e0.tote} y quién lo manipuló.`));
+    revisar.push(P(`Cámaras de ${e0.est || 'la estación'}:`, `el empaque a las ${hm(e0.hasta)}: qué producto entró a la caja.`));
+    revisar.push(P('Supervisión de empaque:', `por qué el tote no se empacó dentro de los ${MAX_ESPERA_EMP} min (falta de dotación, prioridad de olas o tote sin asignar).`));
+    if (load) revisar.push(P('Transporte:', `la entrega del pallet ${load.pale || ''} y la guía del cartón.`));
   } else {
-    // 5) sin desviaciones
+    // 6) sin desviaciones
     foco = 'ok';
     titulo = 'Active no muestra desviaciones: el cartón salió completo según el sistema';
     const est = lista(packs.map((x) => x.ubic_obj).filter(Boolean));
@@ -615,5 +672,6 @@ async function analizarCarton(carton, m, l) {
   // hallazgos que no son el punto principal
   if (foco !== 'pickPack' && sobre.length) for (const o of sobre) puntos.push(P('Además, se pickeó más de lo que se empacó:', `${o.pk} u. pickeadas y ${o.pc} u. empacadas del SKU ${o.sku}.`));
   if (foco !== 'carga' && l.cancelado) puntos.push(P('Además, el cartón tiene una cancelación:', l.detalleCancel || ''));
-  return { titulo, foco, recorridos, puntos, lectura, cadena, revisar, dosEstaciones: dos, sinDesvios: foco === 'ok' };
+  if (foco !== 'espera') for (const e of esperas) puntos.push(P(`Además, el tote esperó ${e.min} min en empaque:`, txtEspera(e)));
+  return { titulo, foco, recorridos, puntos, lectura, cadena, revisar, dosEstaciones: dos, esperas, sinDesvios: foco === 'ok' };
 }

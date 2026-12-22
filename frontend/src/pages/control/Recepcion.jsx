@@ -8,6 +8,7 @@ import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, css, hhmm, fechaHora, dmy, dm, diaNombre } from '../../lib/fmt.js';
 import { useRecordado } from '../../lib/recordar.js';
+import PedidosSql from '../../components/PedidosSql.jsx';
 
 const COLOR_TURNO = { AM: '--teal', PM: '--blue', NOC: '--violet' };
 const colorTurno = (t, i) => css(COLOR_TURNO[t] || ['--yellow', '--slate', '--red'][i % 3]);
@@ -77,10 +78,11 @@ export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
   const d = useCarga(() => api.get(`/recepcion/almacenado${qs ? `?${qs}` : ''}`), [qs]);
   const r = d.data;
-  if (!r) return <><PageHead title={titulo}>{extra}</PageHead><Cargando error={d.error} /></>;
+  const sql = <PedidosSql tipo="almacenado" compacto alCargar={d.recargar} />;
+  if (!r) return <><PageHead title={titulo}>{sql}{extra}</PageHead><Cargando error={d.error} /></>;
   if (!r.cargado) return (
     <>
-      <PageHead title={titulo} sub="Lo almacenado según la extracción de almacenados del WMS (ALM_USER)">{extra}</PageHead>
+      <PageHead title={titulo} sub="Lo almacenado según la extracción de almacenados del WMS (ALM_USER)">{sql}{extra}</PageHead>
       <p className="empty">Aún no hay almacenados cargados. Súbelos en <Link to="/cargas#carga-almacenamiento">Datos, Cargas (Almacenamiento)</Link>.</p>
     </>
   );
@@ -105,7 +107,7 @@ export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
   return (
     <>
       <PageHead title={titulo} sub={`Almacenado ${rango}${filtrado ? ` · ${filtrado}` : ''}. Última carga: ${r.ultima?.archivo || '—'} (${fechaHora(ms(r.ultima?.cargado_en))}), con datos hasta ${fechaHora(ms(r.ultima?.corte))}.`}>
-        <Link to="/cargas#carga-almacenamiento">Cargar almacenados</Link>{extra}
+        {sql}<Link to="/cargas#carga-almacenamiento">Cargar almacenados</Link>{extra}
       </PageHead>
       <Filtros r={r} f={f} set={setF} />
       <Kpis items={[

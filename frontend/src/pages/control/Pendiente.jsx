@@ -57,10 +57,6 @@ function ProcesosTurno({ pt, vacio }) {
         {[['ilpns', 'iLPN'], ['unidades', 'Unidades']].map(([k, l]) => <button key={k} type="button" className={med === k ? 'btn' : 'ghost'} aria-pressed={med === k} onClick={() => setMed(k)}>{l}</button>)}
       </div>}
       hint="Cada iLPN pendiente se asigna al turno en que se creó (FECHA_CREAC): el turno que lo recibió y lo dejó sin almacenar. AM 06 a 14 h, PM 14 a 22 h, Noche 22 a 06 h. Respeta los filtros de arriba.">
-      <p className="pt-res">
-        El turno con más procesos abiertos es <b>{lider.turno}</b>: {N(lider[med])} {etq} ({pctf(tot ? lider[med] / tot : 0)} del total).
-        {' '}{zonas.map((z) => { const l = liderZ(z); return <span key={z} className="pt-chip">{Z(z)}: <b>{l.turno}</b> {N(v(l, z))}</span>; })}
-      </p>
       <div className="grid">
         <div className="s5">
           <Grafico apilado alto={240} label={`Procesos abiertos por turno y zona, en ${etq}`} datos={datos} />

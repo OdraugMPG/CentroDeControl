@@ -48,7 +48,22 @@ const error = (m) => Object.assign(new Error(m), { status: 400 });
 // Carga del archivo: se reemplazan los días de venta que trae el archivo (se pueden ir sumando periodos)
 // ---------------------------------------------------------------------------------------------
 export async function cargarVentaCd(buffer, archivo) {
-  const t = await leerTabla(buffer);
+  return guardarVentaCd(await leerTabla(buffer), archivo);
+}
+
+/** Carga desde filas ya leídas (p. ej. de SQL Server): objetos con las columnas como encabezados. */
+export async function cargarVentaCdFilas(objetos, archivo, opciones = {}) {
+  const enc = Object.keys(objetos[0] || {});
+  const c = columnas(enc);
+  if (!reconoce(c)) throw error(`No reconocí las columnas: deben venir SKU, QTY_PICKING y CD_PICKING (o FACILITY). Llegaron: ${enc.join(', ')}.`);
+  return guardarVentaCd({ hoja: 'SQL', enc, c, filas: () => objetos.map((o) => enc.map((k) => o[k])) }, archivo, opciones);
+}
+
+/**
+ * «proteger»: para fuentes con ventana móvil (tabla REPORTE_PKT_PICKING), un día de salida ya pasado no se reemplaza si trae
+ * menos unidades que las ya cargadas: la fuente empezó a descartar ese día y se perdería picking.
+ */
+async function guardarVentaCd(t, archivo, { proteger = false } = {}) {
   const { c } = t;
   const ag = new Map();
   const ped = new Map(); // pedido (SOLICITUD) → tipos de picking (1 = tarea, 2 = etiqueta), fecha y SKU
@@ -93,7 +108,24 @@ export async function cargarVentaCd(buffer, archivo) {
     }
   }
   if (!filas) throw error('El archivo no tiene líneas con SKU y unidades pickeadas.');
-  const regs = [...ag.values()];
+  let regs = [...ag.values()];
+  // días ya pasados que la fuente trae incompletos (menos unidades que lo ya cargado): se dejan como estaban
+  const omitidos = [];
+  if (proteger) {
+    const hoy = hoyIso();
+    const uDia = new Map();
+    for (const x of regs) if (x.fecha && x.fecha < hoy) uDia.set(x.fecha, (uDia.get(x.fecha) || 0) + x.u);
+    if (uDia.size) {
+      const { rows } = await q('SELECT fecha::text AS f, sum(unidades)::float8 AS u FROM venta_cd WHERE fecha = ANY($1::date[]) GROUP BY 1', [[...uDia.keys()]]);
+      for (const r of rows) if (r.u > (uDia.get(r.f) || 0) + 0.5) omitidos.push({ fecha: r.f, cargadas: Math.round(r.u), fuente: Math.round(uDia.get(r.f) || 0) });
+    }
+    if (omitidos.length) {
+      const fuera = new Set(omitidos.map((o) => o.fecha));
+      regs = regs.filter((x) => !fuera.has(x.fecha));
+      for (const [k, o] of ped) if (fuera.has(o.fecha)) ped.delete(k);
+      for (const [k, f] of fill) if (fuera.has(f.fecha)) fill.delete(k);
+    }
+  }
   const fechas = [...new Set(regs.map((x) => x.fecha).filter(Boolean))].sort();
   // pedidos por SKU y cuántos de ellos mezclan tarea y etiqueta
   const pk = new Map();
@@ -134,7 +166,7 @@ export async function cargarVentaCd(buffer, archivo) {
     }
   });
   const lineasCerradas = regsFill.reduce((a, x) => a + x.lineas, 0);
-  return { archivo, hoja: t.hoja, filas, anuladas, lineasCerradas, fillConQty: c.qty >= 0, pedidos: ped.size, pedidosMixtos: mixtos, registros: regs.length, desde: fechas[0] || null, hasta: fechas[fechas.length - 1] || null, dias: fechas.length, sinFecha,
+  return { archivo, hoja: t.hoja, filas, anuladas, lineasCerradas, omitidos, fillConQty: c.qty >= 0, pedidos: ped.size, pedidosMixtos: mixtos, registros: regs.length, desde: fechas[0] || null, hasta: fechas[fechas.length - 1] || null, dias: fechas.length, sinFecha,
     unidades: 'QTY_PICKING', fecha: t.enc[c.fecha] || '', fechaPicking: c.fechaPick >= 0 ? t.enc[c.fechaPick] : '', tipos: [...new Set(regs.map((x) => x.tipo))].sort(cmp) };
 }
 

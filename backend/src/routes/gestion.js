@@ -16,7 +16,7 @@ import { agendaOsr, archivoAgendaOsr } from '../gestion/services/agendaOsr.js';
 import { opcionesLayout, simularLayout, archivoLayout, guardarExcluidos } from '../gestion/services/layout.js';
 import { cargarMaestro, infoMaestro } from '../gestion/services/ubicMaestro.js';
 import { optimizacion, generarReasignacion, simularOsr, generarIngresoOsr, archivoIngresoOsr, consolidacionCds, archivoConsolidacionCds,
-  consolidacionInterna, archivoConsolidacionInterna } from '../gestion/services/optimizacion.js';
+  consolidacionInterna, archivoConsolidacionInterna, simularTodoYOsr } from '../gestion/services/optimizacion.js';
 import { cargarProyeccion, borrarProyeccion, simularAbastecimiento, archivoAbastecimiento, versionesProyeccion, activarVersionProyeccion } from '../gestion/services/abastecimientoOsr.js';
 import { configEventos, guardarConfigEventos, restablecerConfigEventos, deptosEventos, simularTodo, simularEvento, archivoEvento, archivoTodo } from '../gestion/services/eventosOsr.js';
 import { cargarVentaCd, borrarVentaCd, participacion, archivoParticipacion } from '../gestion/services/participacionCd.js';
@@ -43,6 +43,7 @@ import { totesOsr, archivoTotesOsr, cargarDistribucionOsr, borrarDistribucionOsr
 import { leerReservadas } from '../gestion/engine/base.js';
 import { hoyIso, up } from '../gestion/engine/util.js';
 import { usuarioDe } from './util.js';
+import { estadoVentaSql, configurarVentaSql, actualizarVentaSql } from '../import/ventaSql.js';
 import { personal, guardarEmpresa, guardarPersona, bajaPersona, guardarRotacion, guardarRotacionEmpresa, validarRotacion } from '../services/personal.js';
 
 const app = Router();
@@ -170,6 +171,8 @@ app.post('/abcxyz/historia', subir.single('archivo'), r(async (req) => {
 }));
 app.delete('/abcxyz/historia', r(() => borrarHistoria()));
 app.get('/optimizacion', r((req) => optimizacion(req.query?.fecha)));
+// simulación: todo el stock Logística OSR = Y que está fuera del OSR se lleva al OSR
+app.post('/optimizacion/simular-y-osr', r((req) => simularTodoYOsr(req.body || {})));
 app.get('/optimizacion/historia', r(() => historiaClases()));
 // ---- layout (Sloting): simulación de almacenamiento en SHELVING 3
 app.get('/layout/opciones', r((req) => opcionesLayout(req.query?.cd)));
@@ -267,6 +270,10 @@ app.post('/participacion/venta', subir.single('archivo'), r(async (req) => {
   return cargarVentaCd(req.file.buffer, nombreArchivo(req.file));
 }));
 app.post('/participacion/venta/borrar', r(() => borrarVentaCd()));
+// Picking por CD desde SQL Server (tabla Reports.dbo.REPORTE_PKT_PICKING): estado, encender/apagar y leer ahora
+app.get('/participacion/venta/sql', r(() => estadoVentaSql()));
+app.post('/participacion/venta/sql', r((req) => configurarVentaSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))));
+app.post('/participacion/venta/sql/actualizar', r(() => actualizarVentaSql()));
 app.post('/participacion/simular', r((req) => participacion(req.body || {})));
 app.post('/participacion/sugerencia', r((req) => sugerenciaOsr(req.body || {})));
 app.post('/participacion/ingreso-y', r((req) => ingresoOsrY(req.body || {})));

@@ -8,13 +8,21 @@ import sql from 'mssql';
 import { q, pool } from '../db.js';
 import { normHeader } from './excel.js';
 import { normalizarFila, guardarOlas } from './olas.js';
+import { conexion as conexionCct, leerVistaCct } from './pedidosSql.js';
 
 const env = (k) => (process.env[k] || '').trim();
 const VISTA_OK = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)?$/;
 
+/** Sin OLAS_SQL_SERVER se usa el servidor de reportes (conexión CCT_SQL_*), que tiene la misma vista en la base 100. */
+const usaReportes = () => !env('OLAS_SQL_SERVER');
+
 /** Configuración de la conexión (sin la clave) y si está completa. */
 export function conexion() {
   const vista = env('OLAS_SQL_VISTA') || 'dbo.VIEW_WAVE_SIMULATION';
+  if (usaReportes()) {
+    const r = conexionCct();
+    return { ...r, database: env('OLAS_SQL_DB') || '100', vista, domain: '', lista: r.lista && VISTA_OK.test(vista), falta: [...r.falta, ...(VISTA_OK.test(vista) ? [] : ['OLAS_SQL_VISTA (nombre inválido)'])] };
+  }
   const c = { server: env('OLAS_SQL_SERVER'), database: env('OLAS_SQL_DB'), user: env('OLAS_SQL_USER'), domain: env('OLAS_SQL_DOMAIN'), vista };
   const falta = [!c.server && 'OLAS_SQL_SERVER', !c.database && 'OLAS_SQL_DB', !c.user && 'OLAS_SQL_USER', !env('OLAS_SQL_PASSWORD') && 'OLAS_SQL_PASSWORD',
     !VISTA_OK.test(vista) && 'OLAS_SQL_VISTA (nombre inválido)'].filter(Boolean);
@@ -25,6 +33,7 @@ export function conexion() {
 async function leerVista() {
   const c = conexion();
   if (!c.lista) throw Object.assign(new Error(`Falta configurar en backend/.env: ${c.falta.join(', ')}.`), { status: 400 });
+  if (usaReportes()) return leerVistaCct(c.vista, '', c.database);
   const cfg = {
     server: c.server, database: c.database, user: c.user, password: env('OLAS_SQL_PASSWORD'),
     ...(c.domain ? { domain: c.domain } : {}),
@@ -51,7 +60,7 @@ export async function cargarOlasSql({ usuario = null } = {}) {
   const faltan = ['FECHA_SALIDA', 'TIPO_PICKING', 'QTY'].filter((k) => !columnas.includes(k));
   if (faltan.length) throw new Error(`La vista ${vista} no trae las columnas ${faltan.join(', ')}.`);
   const c = conexion();
-  const carga = await guardarOlas(filas, `SQL ${c.server}/${c.database} · ${vista}`, { usuario });
+  const carga = await guardarOlas(filas, `SQL ${vista} (${new Date().toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short", hourCycle: "h23" })})`, { usuario });
   return { filas: filas.length, leidas: crudas.length, pedidos: carga.resumen?.ods ?? null, unidades: carga.resumen?.unidades ?? null, corte: carga.corte, segundos: Math.round((Date.now() - t0) / 100) / 10 };
 }
 

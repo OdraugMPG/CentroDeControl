@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead, Segmentador } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import ConsumoOlas from './ConsumoOlas.jsx';
+import PedidosSql from '../../components/PedidosSql.jsx';
 import { N, css, fechaHora, REGIONES } from '../../lib/fmt.js';
 
 // Mismos segmentadores que la planilla de Excel
@@ -97,7 +98,7 @@ export default function SimuladorOlas() {
 
   return (
     <>
-      <PageHead title="Simulador de olas" sub={`${carga.archivo}, cargado ${fechaHora(new Date(carga.cargado_en).getTime())}${carga.cargado_por ? ` por ${carga.cargado_por}` : ''}`} />
+      <PageHead title="Simulador de olas" sub={`${carga.archivo}, cargado ${fechaHora(new Date(carga.cargado_en).getTime())}${carga.cargado_por ? ` por ${carga.cargado_por}` : ''}`}><PedidosSql tipo="olas" compacto alCargar={m.recargar} /></PageHead>
 
       <div className="filters" aria-label="Picking futuro" style={{ alignItems: 'center', gap: 10, padding: '8px 10px', border: '1px solid var(--line)', borderRadius: 8, marginBottom: 8 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, margin: 0 }}>

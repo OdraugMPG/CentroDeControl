@@ -13,6 +13,7 @@ import ControlHora from './pages/control/ControlHora.jsx';
 import Cierre from './pages/control/Cierre.jsx';
 import Mapa from './pages/control/Mapa.jsx';
 import SimuladorOlas from './pages/control/SimuladorOlas.jsx';
+import Traspasos from './pages/control/Traspasos.jsx';
 import SimuladorEmpaque from './pages/control/SimuladorEmpaque.jsx';
 import Agendamiento from './pages/control/Agendamiento.jsx';
 import Auditoria from './pages/auditoria/Auditoria.jsx';
@@ -53,6 +54,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="cierre" element={<Cierre />} />
             <Route path="mapa" element={<Mapa />} />
             <Route path="olas" element={<SimuladorOlas />} />
+            <Route path="traspasos" element={<Traspasos />} />
             <Route path="empaque" element={<SimuladorEmpaque />} />
             <Route path="agendamiento" element={<Agendamiento />} />
             <Route path="auditoria" element={<Auditoria />} />

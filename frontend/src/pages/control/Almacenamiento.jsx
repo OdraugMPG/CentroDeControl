@@ -6,24 +6,34 @@ import { mAlmacen } from '../../lib/ops.jsx';
 import { useState } from 'react';
 import Pendiente from './Pendiente.jsx';
 import TrackingAlmacenar from './TrackingAlmacenar.jsx';
+import ControlAlmacenamiento from './ControlAlmacenamiento.jsx';
+import PedidosSql from '../../components/PedidosSql.jsx';
 
-const VISTAS = [['pend', 'Pendiente por almacenar'], ['track', 'Tracking'], ['ocup', 'Ocupación (plantilla)']];
-const CLAVE = 'vistaAlmacenamiento';
+const VISTAS = [['ctrl', 'Control y alertas'], ['pend', 'Análisis detallado'], ['track', 'Tracking'], ['ocup', 'Ocupación (plantilla)']];
+const CLAVE = 'vistaAlmacenamiento2';
 
 // Por almacenar: lo pendiente (foto del WMS) y la ocupación por zona solo si se cargó esa plantilla. Lo almacenado (ALM_USER) está en Almacenado.
 export default function Almacenamiento() {
   const { snap } = useApp();
-  const [vista, setVista] = useState(() => { try { return localStorage.getItem(CLAVE) || 'pend'; } catch { return 'pend'; } });
+  const [vista, setVista] = useState(() => { try { return localStorage.getItem(CLAVE) || 'ctrl'; } catch { return 'ctrl'; } });
   const vistas = VISTAS.filter(([k]) => k !== 'ocup' || snap?.cargas?.almacenamiento);
-  const v = vistas.some(([k]) => k === vista) ? vista : 'pend';
+  const v = vistas.some(([k]) => k === vista) ? vista : 'ctrl';
   const elegir = (k) => { setVista(k); try { localStorage.setItem(CLAVE, k); } catch { /* sin almacenamiento */ } };
-  const tabs = vistas.length > 1 && (
+  // tras actualizar desde SQL se vuelve a montar la vista para que lea la foto nueva
+  const [ver, setVer] = useState(0);
+  const sql = v !== 'ocup' && <PedidosSql tipo="pendiente" compacto sinEstado={v === 'ctrl'} alCargar={() => setVer((n) => n + 1)} />;
+  const tabs = <>{sql}{vistas.length > 1 && (
     <div className="row" role="tablist" aria-label="Vistas de por almacenar" style={{ gap: 6 }}>
       {vistas.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={v === k} className={v === k ? 'btn' : 'ghost'} onClick={() => elegir(k)}>{l}</button>)}
     </div>
-  );
-  if (v === 'pend') return <Pendiente extra={tabs} />;
-  if (v === 'track') return <TrackingAlmacenar extra={tabs} />;
+  )}</>;
+  // Control y alertas: pestañas como selector segmentado a la izquierda y Actualizar a la derecha
+  if (v === 'ctrl') return <ControlAlmacenamiento key={ver} accion={sql} pestañas={vistas.length > 1 && (
+    <div className="seg" role="tablist" aria-label="Vistas de por almacenar">
+      {vistas.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={v === k} onClick={() => elegir(k)}>{l}</button>)}
+    </div>)} />;
+  if (v === 'pend') return <Pendiente key={ver} extra={tabs} />;
+  if (v === 'track') return <TrackingAlmacenar key={ver} extra={tabs} />;
   return <Ocupacion extra={tabs} />;
 }
 

@@ -713,3 +713,48 @@ input[type=text],input[type=number],input[type=date],input[type=search],select,t
 .appbar .live-min:hover .live-mas,.appbar .live-min:focus-within .live-mas{display:flex}
 .appbar .live-min .cuenta summary{align-items:center;gap:6px}
 .appbar .live-min .cuenta summary .dot{margin-right:0;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+/* Por almacenar · Control y alertas: semáforo general */
+.ctl-sem{padding:14px 16px;margin:12px 0 0;border-left:6px solid var(--line)}
+.ctl-sem.ok{border-left-color:var(--green)}.ctl-sem.mid{border-left-color:var(--yellow)}.ctl-sem.bad{border-left-color:var(--red)}
+.ctl-sem-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px}
+.ctl-sem-h b{font:600 30px/1 var(--display)}
+/* Por almacenar · Control y alertas: encabezado ordenado */
+.ctl-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-top:4px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}
+.seg button{border:0;background:transparent;padding:7px 14px;font-size:14px;color:var(--muted);border-right:1px solid var(--line);border-radius:0}
+.seg button:last-child{border-right:0}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-selected="true"],.seg button[aria-pressed="true"]{background:var(--blue);color:#fff;font-weight:600}
+.ctl-btn{padding:7px 14px;font-weight:600}
+.ctl-barra{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px 24px;padding:12px 16px}
+.ctl-fechas{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.ctl-fechas input[type=date]{height:36px}
+.ctl-plazos{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px;align-items:baseline}
+.ctl-plazos dt{color:var(--muted);font-weight:600}
+.ctl-plazos dd{margin:0;display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted)}
+.ctl-plazos b{color:var(--ink)}
+.ctl-pend{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:12px}
+.ctl-pend li{display:grid;gap:4px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.ctl-pend li:last-child{border-bottom:0;padding-bottom:0}
+.ctl-pend-h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px}
+.ctl-dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.ctl-pend-bar{height:8px;border-radius:4px;background:var(--empty);overflow:hidden}
+.ctl-pend-bar span{display:block;height:100%;border-radius:4px}
+.ctl-pend small{overflow-wrap:anywhere}
+.ctl-sem p{overflow-wrap:anywhere}
+/* Por almacenar · historia de un ASN, iLPN o pallet */
+.hist-res{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.hist-res dl{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0}
+.hist-res dl div{min-width:0}
+.hist-res dt{font-size:12px;color:var(--muted)}
+.hist-res dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.hist{list-style:none;margin:8px 0 0;padding:0 0 0 6px;border-left:2px solid var(--line)}
+.hist li{position:relative;display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 14px;padding:7px 0 7px 16px}
+.hist li+li{border-top:1px dashed var(--line)}
+.hist li.ahora{background:color-mix(in srgb,var(--red) 7%,transparent);border-radius:6px}
+.hist-dot{position:absolute;left:-12px;top:12px;width:12px;height:12px;border-radius:50%;border:2px solid var(--panel)}
+.hist-f{font-variant-numeric:tabular-nums;font-size:13.5px;display:grid}
+.hist-f small{font-size:12px}
+.hist-c{min-width:0;overflow-wrap:anywhere;font-size:14px}
+.hist-c small{display:block;font-size:12px;margin-top:2px}
+@media (max-width:600px){.hist li{grid-template-columns:1fr}}

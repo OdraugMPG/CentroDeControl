@@ -17,6 +17,12 @@ import admin from './routes/admin.js';
 import auditoria from './routes/auditoria.js';
 import { iniciarAutoCarga } from './services/actividadActive.js';
 import { iniciarOlasSql } from './import/olasSql.js';
+import { iniciarPedidosSql } from './import/pedidosSql.js';
+import { iniciarPendienteSql } from './import/pendienteSql.js';
+import { iniciarAlmacenadoSql } from './import/almacenadoSql.js';
+import { iniciarVentaSql } from './import/ventaSql.js';
+import { iniciarInventarioSql } from './import/inventarioSql.js';
+import { iniciarTraspasosSql } from './import/traspasosSql.js';
 import { iniciarMerma } from './import/merma.js';
 import { proteger } from './lib/auth.js';
 
@@ -94,6 +100,12 @@ seed()   // aplica migraciones pendientes y catálogos base
   .then(() => {
     iniciarAutoCarga();   // carga automática de Active desde la carpeta del robot (si está encendida)
     iniciarOlasSql();     // Simulador de olas desde SQL Server (si está encendida)
+    iniciarPedidosSql();  // Flujo de pedidos desde SQL Server, vista CCT_LITE_A (si está encendida)
+    iniciarPendienteSql(); // Por almacenar desde SQL Server, vista Antiguedad (si está encendida)
+    iniciarAlmacenadoSql(); // Almacenado desde SQL Server, tabla Reports.dbo.ALMACENADOS (si está encendida)
+    iniciarVentaSql();    // Picking por CD desde SQL Server, tabla Reports.dbo.REPORTE_PKT_PICKING (si está encendida)
+    iniciarTraspasosSql(); // Traspasos a tiendas desde SQL Server, tabla 100.dbo.TRASPASOS_100
+    iniciarInventarioSql(); // Resultado de la toma de inventario desde SQL Server, vista Proyectos.VW_REPORTE_INVENTARIO_HISTORICO
     iniciarMerma();       // Base de merma desde la ruta configurada (si está encendida; solo carga si el archivo cambió)
     app.listen(port, () => console.log(servirWeb
       ? `Centro de control publicado en http://localhost:${port} (y en la red: http://<IP de este equipo>:${port}, zona ${process.env.TZ})`

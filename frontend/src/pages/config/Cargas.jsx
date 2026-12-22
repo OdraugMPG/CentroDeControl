@@ -6,6 +6,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
 import { api, API_URL } from '../../lib/api.js';
 import { Card, Cargando, PageHead, SubirArchivo } from '../../components/ui.jsx';
+import PedidosSql from '../../components/PedidosSql.jsx';
 import { N, fechaHora, ymd, dmy } from '../../lib/fmt.js';
 
 const modelo = (tipo) => `${API_URL}/cargas/modelo/${tipo}`;
@@ -118,6 +119,8 @@ function CargaArchivo({ id, titulo, ayuda, url, modeloTipo, ir, mensaje, campo }
       <SubirArchivo onFile={subir} disabled={subiendo} texto={subiendo ? 'Procesando…' : 'Elegir archivo'} />
       <p className="hint" style={{ marginTop: 8 }}>{!modeloTipo ? null : Array.isArray(modeloTipo) ? modeloTipo.map(([t, l]) => <span key={t}><LinkModelo tipo={t} texto={l} /> · </span>) : <><LinkModelo tipo={modeloTipo} /> · </>}{ir && <Link to={ir[0]}>Ir a {ir[1]}</Link>}</p>
       {res && <p className={`msg ${res.ok ? '' : 'err'}`} role="status">{res.t}</p>}
+      {id === 'venta' && <PedidosSql tipo="venta" />}
+      {id === 'inventario' && <PedidosSql tipo="inventario" />}
     </section>
   );
 }
@@ -351,7 +354,7 @@ function OlasSql({ alCargar }) {
   const min = Number(cada) || x.cada_min;
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
-      <b>Desde SQL Server</b> <span className="hint">{c.server ? `${c.server} · base ${c.database} · ${c.vista}` : 'sin configurar'}</span>
+      <b>Actualización automática</b> <span className="hint">{c.server ? `${c.server} · base ${c.database} · ${c.vista}` : 'sin configurar'}</span>
       {!c.lista
         ? <p className="msg err" role="status" style={{ marginTop: 6 }}>Falta configurar en backend/.env: {c.falta.join(', ')}. Luego reinicia el servidor.</p>
         : <>
@@ -469,6 +472,9 @@ export default function Cargas() {
               <p className="hint" style={{ marginTop: 8 }}>{tipo === 'almacenamiento' ? <><LinkModelo tipo="pendiente" texto="Modelo pendiente por almacenar" /> · <LinkModelo tipo="almacenado" texto="Modelo almacenados" /></> : <LinkModelo tipo={tipo} />}</p>
               {res[tipo] && <p className={`msg ${res[tipo].ok ? '' : 'err'}`} role="status">{res[tipo].t}</p>}
               {tipo === 'olas' && <OlasSql alCargar={() => { d.recargar(); refrescar(); }} />}
+              {tipo === 'pedidos' && <PedidosSql alCargar={() => { d.recargar(); refrescar(); }} />}
+              {tipo === 'almacenamiento' && <PedidosSql tipo="pendiente" alCargar={() => { d.recargar(); refrescar(); }} />}
+              {tipo === 'almacenamiento' && <PedidosSql tipo="almacenado" alCargar={() => { d.recargar(); refrescar(); }} />}
             </section>))}
           {ops && <CargaMerma />}
         </div>

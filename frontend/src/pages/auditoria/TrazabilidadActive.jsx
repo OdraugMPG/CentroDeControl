@@ -166,14 +166,8 @@ export default function TrazabilidadActive({ q }) {
   const d = useCarga(() => api.get(`/auditoria/reclamos/trazabilidad?${q}`), [q]);
   const recargar = () => { est.recargar(); d.recargar(); };
   const e = est.data, r = d.data;
-  return (
-    <>
-      <BuscarCarton />
-      <CargaActive alCargar={recargar} />
-      {e && <p className="hint" style={{ margin: '8px 0' }}>
-        {e.archivos ? <>Cargado de Active: {N(e.archivos)} archivo(s), {N(e.movimientos)} movimientos, del {fechaHora(new Date(e.desde.replace(' ', 'T')).getTime())} al {fechaHora(new Date(e.hasta.replace(' ', 'T')).getTime())}.</> : 'Aún no se ha cargado ningún archivo de Active.'}
-        {e.archivos > 0 && !e.tieneOrden && <span className="bad" style={{ display: 'block' }}>Los archivos no traen «ID de la órden»: agrégala en Active (Exportar → pasar «ID de la órden» a Seleccionado → Guardar diseño) para ver la orden de cada cartón.</span>}
-      </p>}
+  const [verCargas, setVerCargas] = useState(false);
+  const reclamos = <>
       {!r ? <Cargando error={d.error} /> : r.sinDatos ? <p className="empty">Aún no hay reclamos cargados.</p> : !r.cargado ? <p className="empty">Carga los archivos de Active para ver la trazabilidad de los cartones reclamados.</p> : <>
         <Kpis items={[['Líneas SKU con cartón', N(r.tot.lineas)], ['Encontradas en Active', N(r.tot.encontradas)], ['SKU NO empacado en su cartón', N(r.tot.noEmpacado), r.tot.noEmpacado ? 'bad' : ''],
           ['SKU empacado (salió del CD)', N(r.tot.empacado)], ['Canceladas', N(r.tot.cancelados), r.tot.cancelados ? 'warn' : ''], ['Pick y LOAD el mismo día y turno', N(r.tot.mismoTurno)],
@@ -194,9 +188,33 @@ export default function TrazabilidadActive({ q }) {
             ['alertas', 'Alertas', false, (v) => (v ? <span className="warn" style={{ fontSize: 12.5 }}>{v}</span> : '—')], ['situacion', 'Situación del caso', false, chico]]} />
         </Card>
       </>}
-      {e?.dias?.length > 0 && <Card title="Días cargados de Active" hint="Movimientos y contenedores por día de actividad: sirve para ver qué días faltan por descargar.">
-        <TablaOrden filas={e.dias} inicial={['dia', -1]} max={31} clave={(x) => x.dia} cols={[['dia', 'Día', false, dmy], ['movimientos', 'Movimientos', true, N], ['contenedores', 'Contenedores', true, N]]} />
+  </>;
+  const cargas = verCargas && <>
+      {e?.cargasDia?.length > 0 && <Card title="Archivos de Active cargados por día" hint="Una línea por día de carga (a mano o por la carga automática desde la carpeta del robot). Movimientos nuevos: los que no estaban; repetidos: los que ya venían en otro tramo y se descartaron.">
+        <TablaOrden filas={e.cargasDia} inicial={['dia', -1]} max={31} clave={(x) => x.dia} cols={[
+          ['dia', 'Día de carga', false, dmy], ['archivos', 'Archivos', true, N],
+          ['primera', 'Primera carga', false, (v) => (v ? fechaHora(new Date(v).getTime()).slice(-5) : '—')],
+          ['ultima', 'Última carga', false, (v) => (v ? fechaHora(new Date(v).getTime()).slice(-5) : '—')],
+          ['cargado_por', 'Cargado por', false, (v) => v || <span className="muted">Carga automática</span>],
+          ['filas', 'Filas', true, N], ['nuevas', 'Movimientos nuevos', true, N], ['repetidas', 'Repetidos', true, N],
+          ['desde', 'Actividad desde', false, (v) => (v ? fechaHora(new Date(v.replace(' ', 'T')).getTime()) : '—')],
+          ['hasta', 'Actividad hasta', false, (v) => (v ? fechaHora(new Date(v.replace(' ', 'T')).getTime()) : '—')]]} />
       </Card>}
+      {e && <Card title="Días cargados de Active" hint={`Movimientos y contenedores por día de actividad: sirve para ver qué días faltan por descargar.${e.diasCalculando ? ' Calculando los días de los archivos nuevos: la tabla se completa sola en unos minutos.' : ''}`}>
+        {!e.dias?.length ? <p className="empty">{e.diasCalculando ? 'Calculando los días cargados…' : 'Sin días cargados.'}</p> : <TablaOrden filas={e.dias} inicial={['dia', -1]} max={31} clave={(x) => x.dia} cols={[['dia', 'Día', false, dmy], ['movimientos', 'Movimientos', true, N], ['contenedores', 'Contenedores', true, N]]} />}
+      </Card>}
+  </>;
+  return (
+    <>
+      <BuscarCarton />
+      <CargaActive alCargar={recargar} />
+      {e && <p className="hint" style={{ margin: '8px 0' }}>
+        {e.archivos ? <>Cargado de Active: {N(e.archivos)} archivo(s), {N(e.movimientos)} movimientos, del {fechaHora(new Date(e.desde.replace(' ', 'T')).getTime())} al {fechaHora(new Date(e.hasta.replace(' ', 'T')).getTime())}.</> : 'Aún no se ha cargado ningún archivo de Active.'}
+        {e.archivos > 0 && <>{' '}<button type="button" className="link" aria-expanded={verCargas} onClick={() => setVerCargas(!verCargas)}>{verCargas ? 'Ocultar archivos y días cargados ▴' : 'Ver archivos y días cargados ▾'}</button></>}
+        {e.archivos > 0 && !e.tieneOrden && <span className="bad" style={{ display: 'block' }}>Los archivos no traen «ID de la órden»: agrégala en Active (Exportar → pasar «ID de la órden» a Seleccionado → Guardar diseño) para ver la orden de cada cartón.</span>}
+      </p>}
+      {cargas}
+      {reclamos}
     </>
   );
 }

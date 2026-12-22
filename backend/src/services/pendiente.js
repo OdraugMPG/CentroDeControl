@@ -4,7 +4,7 @@ import { q } from '../db.js';
 import { cat } from '../lib/catalogos.js';
 import { fechaOperativa } from '../lib/turnos.js';
 
-export const DIMS = [['zona', 'Zona'], ['origen', 'Origen'], ['anio', 'Año'], ['mes', 'Mes'], ['dia', 'Día'], ['empresa_usuario', 'Empresa usuario'],
+export const DIMS = [['zona', 'Zona'], ['origen', 'Origen'], ['anio', 'Año'], ['mes', 'Mes'], ['dia', 'Día'], ['responsable', 'Responsable'], ['empresa_usuario', 'Empresa usuario'],
   ['level', 'Level'], ['desc_depto', 'Depto'], ['temporada', 'Temporada'], ['cd_desde', 'CD desde'], ['cd', 'CD']];
 const COLS = new Set(DIMS.map(d => d[0]));
 const VACIO = '(vacío)';

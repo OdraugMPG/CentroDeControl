@@ -28,7 +28,9 @@ export async function importarAlmacenado(buffer, archivo, { usuario = null } = {
   return guardarAlmacenado(tablas[0].filas, archivo, usuario);
 }
 
-export async function guardarAlmacenado(crudas, archivo, usuario = null) {
+/** «desdeHora»: en cada día se reemplaza solo desde el primer F_MOD que trae la carga (para fuentes con ventana móvil, como
+ *  la tabla ALMACENADOS, cuyo día más antiguo viene cortado); sin él, se reemplazan los días completos (archivo ALM_). */
+export async function guardarAlmacenado(crudas, archivo, usuario = null, { desdeHora = false } = {}) {
   const filas = crudas.map(r => {
     const f = fechaHora(r.F_MOD);
     const dia = soloFecha(r.DIA) || soloFecha(f);
@@ -47,7 +49,14 @@ export async function guardarAlmacenado(crudas, archivo, usuario = null) {
   const unidades = filas.reduce((s, f) => s + f.qty, 0);
   const ultima = filas.reduce((m, f) => Math.max(m, f.f_mod?.getTime() || 0), 0);
   return tx(async c => {
-    const reemplazadas = (await c.query('DELETE FROM recepcion_almacenado WHERE dia = ANY($1::date[])', [dias])).rowCount;
+    let reemplazadas;
+    if (desdeHora) {
+      const ini = new Map();
+      for (const f of filas) if (f.f_mod && (!ini.has(f.dia) || f.f_mod < ini.get(f.dia))) ini.set(f.dia, f.f_mod);
+      const ds = dias.filter((d) => ini.has(d));
+      reemplazadas = (await c.query(`DELETE FROM recepcion_almacenado r USING unnest($1::date[], $2::timestamptz[]) AS x(dia, desde)
+        WHERE r.dia = x.dia AND (r.f_mod IS NULL OR r.f_mod >= x.desde)`, [ds, ds.map((d) => ini.get(d))])).rowCount;
+    } else reemplazadas = (await c.query('DELETE FROM recepcion_almacenado WHERE dia = ANY($1::date[])', [dias])).rowCount;
     const { rows: [carga] } = await c.query(
       `INSERT INTO cargas (tipo, archivo, filas, corte, cargado_por, resumen) VALUES ('almacenado',$1,$2,$3,$4,$5) RETURNING *`,
       [archivo, filas.length, ultima ? new Date(ultima) : new Date(), usuario,

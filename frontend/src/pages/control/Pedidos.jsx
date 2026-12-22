@@ -5,6 +5,7 @@ import { useApp } from '../../lib/contexto.jsx';
 import { Kpis, Card, Cargando, PageHead, Segmentador } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import Flujo from '../../components/Flujo.jsx';
+import PedidosSql from '../../components/PedidosSql.jsx';
 import { N, sum, uniq, css, fmtAge, minsDesde, hhmm, fechaHora, ymd, REGIONES, FASES, FASES_ORDEN } from '../../lib/fmt.js';
 import { FILTROS, BLANCO, val, filtrar, nFiltros, catalogoEtapas, mPedidos, etapasParaFlujo, FASES_FLUJO } from '../../lib/ops.jsx';
 
@@ -37,7 +38,7 @@ export default function Pedidos() {
 
   return (
     <>
-      <PageHead title="Flujo de pedidos" sub={`Extracción ${snap.cargas.pedidos?.archivo || ''}, corte ${fechaHora(snap.corte)}`} />
+      <PageHead title="Flujo de pedidos" sub={`Extracción ${snap.cargas.pedidos?.archivo || ''}, corte ${fechaHora(snap.corte)}`}><PedidosSql compacto /></PageHead>
       <div className="filters" aria-label="Filtros de pedidos">
         {FILTROS.map(([k, l]) => (
           <Segmentador key={k} label={l} valores={opciones[k] || []} sel={filtros[k] || new Set()}

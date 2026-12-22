@@ -9,6 +9,7 @@ import { api } from '../../lib/api.js';
 import { Card, Cargando, PageHead, Kpis } from '../../components/ui.jsx';
 import { N, pctf, dmy, fechaHora } from '../../lib/fmt.js';
 import { TablaOrden } from '../control/Recepcion.jsx';
+import PedidosSql from '../../components/PedidosSql.jsx';
 
 const DIAS = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
 const ESTADO = {
@@ -143,6 +144,7 @@ export default function Inventario() {
   return (
     <>
       <PageHead title="Inventario CD" sub={`Programación oficial de Control de Existencia: la operación pasa ${P.diasAntes} ${P.diasAntes === 1 ? 'día hábil' : 'días hábiles'} antes (lunes a sábado). Las fechas se confirman los jueves.`}>
+        <PedidosSql tipo="inventario" compacto alCargar={d.recargar} />
         {verCargar && <Link className="btn" to="/cargas#carga-inventario">Cargar archivos (en Datos)</Link>}
       </PageHead>
       {!verCargar && !verAsignar && !verCal && !verRes && <p className="empty">Tu rol no tiene ningún bloque de Inventario CD habilitado. Pídelo en Administración, Roles y permisos.</p>}

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { api, qs, urlApi, fmt, pct, fFecha } from './api.js';
 import { IrACarga, toast } from './ui.jsx';
 import { useRecordado } from '../../lib/recordar.js';
+import PedidosSql from '../../components/PedidosSql.jsx';
 
 const tono = (m) => 'm-' + ('ABC'.indexOf(m[0]) + 'XYZ'.indexOf(m[1]));
 
@@ -155,6 +156,7 @@ export default function ParticipacionCd({ irA }) {
             <div className="row" style={{ gap: 8, alignItems: 'center' }}>
               <IrACarga id="venta" etiqueta={r?.info?.registros ? 'Agregar / reemplazar venta (en Datos)' : 'Cargar venta (en Datos)'} />
               {r?.info?.registros > 0 && <button className="btn sm" onClick={borrar}>Borrar todo</button>}
+              <PedidosSql tipo="venta" compacto alCargar={() => setRec((n) => n + 1)} />
             </div>
           </fieldset>
           {r?.info?.registros > 0 && (

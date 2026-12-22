@@ -9,6 +9,12 @@ import { controlPorHora, porOperacion } from '../services/control.js';
 import * as cierre from '../services/cierre.js';
 import { filasAsistencia, CATEGORIAS } from '../services/continuidad.js';
 import { importarPedidos } from '../import/pedidos.js';
+import { estadoPedidosSql, configurarPedidosSql, actualizarPedidosSql } from '../import/pedidosSql.js';
+import { estadoPendienteSql, configurarPendienteSql, actualizarPendienteSql } from '../import/pendienteSql.js';
+import { estadoAlmacenadoSql, configurarAlmacenadoSql, actualizarAlmacenadoSql } from '../import/almacenadoSql.js';
+import { estadoTraspasosSql, configurarTraspasosSql, actualizarTraspasosSql } from '../import/traspasosSql.js';
+import { dashboardTraspasos } from '../services/traspasos.js';
+import { historicoTraspasos } from '../services/traspasosHist.js';
 import { importarRecepcion } from '../import/recepcion.js';
 import { importarAlmacenamiento } from '../import/almacenamiento.js';
 import { importarOlas } from '../import/olas.js';
@@ -18,6 +24,7 @@ import { agenda, variacionAgenda, cumplimientoAgenda, versionesAgenda } from '..
 import { analisisAlmacenado } from '../services/almacenado.js';
 import { analisisPendiente } from '../services/pendiente.js';
 import { trackingAlmacenar, fichaTracking, archivoTracking } from '../services/trackingAlmacenar.js';
+import { controlAlmacenamiento, detalleControl, archivoControl, historiaControl } from '../services/controlAlmacenamiento.js';
 import { importarMerma, estadoMerma, configurarMerma, actualizarMerma } from '../import/merma.js';
 import { dashboardGerencial } from '../services/dashboardGerencial.js';
 import { plantilla } from '../import/plantillas.js';
@@ -71,6 +78,17 @@ r.get('/almacenamiento/pendiente', ah(async (req, res) => {
   let f = {};
   try { f = req.query.f ? JSON.parse(String(req.query.f)) : {}; } catch { throw bad('Filtros inválidos.'); }
   res.json(await analisisPendiente(f && typeof f === 'object' ? f : {}));
+}));
+// Control de cierre de lo recibido (iLPN y ASN), alertas y foto actual: rango por fecha de recepción (desde, hasta)
+const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const rangoControl = (qq) => ({ desde: FECHA_RE.test(qq.desde || '') ? qq.desde : null, hasta: FECHA_RE.test(qq.hasta || '') ? qq.hasta : null });
+r.get('/almacenamiento/control', ah(async (req, res) => { res.json(await controlAlmacenamiento(rangoControl(req.query))); }));
+r.get('/almacenamiento/control/detalle', ah(async (req, res) => { res.json(await detalleControl({ ...rangoControl(req.query), q: texto(req.query.q, 60) })); }));
+r.get('/almacenamiento/control/historia', ah(async (req, res) => { res.json(await historiaControl(texto(req.query.q, 60))); }));
+r.get('/almacenamiento/control/excel', ah(async (req, res) => {
+  const { buffer, nombre } = await archivoControl(rangoControl(req.query));
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
 }));
 // Tracking de lo pendiente: causa de cada iLPN con sus movimientos en Active (y los de su pallet PINT)
 const filtrosTracking = (qq) => ({ causa: texto(qq.causa, 30), zona: texto(qq.zona, 600), origen: texto(qq.origen, 300), cdOrigen: texto(qq.cdOrigen, 300), empresa: texto(qq.empresa, 300), merma: texto(qq.merma, 60), pedido: texto(qq.pedido, 20), buscar: texto(qq.buscar, 60),
@@ -131,6 +149,26 @@ r.get('/cierres/pareto', ah(async (req, res) => {
     WHERE d.fecha BETWEEN $1 AND $2 GROUP BY 1, 2, 3 ORDER BY 4 DESC`, [desde, hasta]);
   res.json(rows);
 }));
+
+// ---------- Flujo de pedidos desde SQL Server (vista CCT_LITE_A): estado, encender/apagar con su intervalo y leer ahora ----------
+r.get('/pedidos/sql', ah(async (req, res) => { res.json(await estadoPedidosSql()); }));
+r.post('/pedidos/sql', ah(async (req, res) => { res.json(await configurarPedidosSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/pedidos/sql/actualizar', ah(async (req, res) => { res.json(await actualizarPedidosSql(usuarioDe(req))); }));
+// Por almacenar desde SQL Server (vista Antiguedad, iLPN de 2026 en adelante)
+r.get('/pendiente/sql', ah(async (req, res) => { res.json(await estadoPendienteSql()); }));
+r.post('/pendiente/sql', ah(async (req, res) => { res.json(await configurarPendienteSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/pendiente/sql/actualizar', ah(async (req, res) => { res.json(await actualizarPendienteSql(usuarioDe(req))); }));
+// Almacenado desde SQL Server (tabla Reports.dbo.ALMACENADOS, la del archivo ALM_)
+r.get('/almacenado/sql', ah(async (req, res) => { res.json(await estadoAlmacenadoSql()); }));
+r.post('/almacenado/sql', ah(async (req, res) => { res.json(await configurarAlmacenadoSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/almacenado/sql/actualizar', ah(async (req, res) => { res.json(await actualizarAlmacenadoSql(usuarioDe(req))); }));
+
+// ---------- Traspasos a tiendas (foto de TRASPASOS_100 desde SQL Server) ----------
+r.get('/traspasos', ah(async (req, res) => { res.json(await dashboardTraspasos(req.query || {})); }));
+r.get('/traspasos/historico', ah(async (req, res) => { res.json(await historicoTraspasos(req.query || {})); }));
+r.get('/traspasos/sql', ah(async (req, res) => { res.json(await estadoTraspasosSql()); }));
+r.post('/traspasos/sql', ah(async (req, res) => { res.json(await configurarTraspasosSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/traspasos/sql/actualizar', ah(async (req, res) => { res.json(await actualizarTraspasosSql()); }));
 
 // ---------- Cargas de extracciones ----------
 const IMPORT = { pedidos: importarPedidos, recepcion: importarRecepcion, almacenamiento: importarAlmacenamiento, olas: importarOlas, almacenado: importarAlmacenado, agenda: importarAgenda };

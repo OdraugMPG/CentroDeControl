@@ -117,7 +117,7 @@ export default function AlertasProceso() {
         <label className="field" style={{ width: 'auto' }}><span>Pick desde</span><input type="date" value={f.desde || r.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} /></label>
         <label className="field" style={{ width: 'auto' }}><span>Hasta</span><input type="date" value={f.hasta || r.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></label>
         <span className="muted" style={{ fontSize: 13, flex: '1 1 300px' }}>
-          Active hasta el {r.info.hasta ? dmy(String(r.info.hasta).slice(0, 10)) : '—'} (calculado el {fechaHora(new Date(r.info.construido).getTime())}). Se dejan fuera las últimas 36 horas: esas órdenes aún están en proceso. Los filtros de reclamos de arriba no se aplican aquí.
+          Active hasta el {r.info.hasta ? dmy(String(r.info.hasta).slice(0, 10)) : '—'} (calculado el {fechaHora(new Date(r.info.construido).getTime())}). Se incluyen todas las órdenes ya cargadas; solo quedan fuera las que aún no se cargan y se pickearon en las últimas 36 horas, porque siguen en proceso. Los filtros de reclamos de arriba no se aplican aquí.
           {construyendo ? <b> Actualizando…</b> : puede('au.reclamos.cargar') && <> <button type="button" className="link" style={{ padding: 0 }} onClick={actualizar}>Actualizar ahora</button></>}
         </span>
         <a className="btn" href={`${API_URL}/auditoria/alertas/reporte?${aQs({ desde: f.desde, hasta: f.hasta })}`} title="Resumen, gráficos, tablas dinámicas y bases, con el período elegido. Tarda unos 20 segundos.">Reporte gerencial</a>

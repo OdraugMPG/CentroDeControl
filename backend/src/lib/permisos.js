@@ -6,7 +6,7 @@ export const PERMISOS = [
   ['Operación', [
     ['op.resumen', 'Resumen'], ['op.almacenamiento', 'Por almacenar'], ['op.recepcion', 'Almacenado'],
     ['op.pedidos', 'Flujo de pedidos'], ['op.control', 'Control por hora'], ['op.cierre', 'Cierre de turno (ver)'],
-    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.empaque', 'Simulador de empaque: estaciones, tiempos muertos y productividad (Active)'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda']]],
+    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.empaque', 'Simulador de empaque: estaciones, tiempos muertos y productividad (Active)'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda'], ['op.traspasos', 'Traspasos: flujo de traspasos a tiendas (CD de salida, depto, tienda)']]],
   ['Gestión diaria', [
     ['gd.asignacion', 'Asignación del día (ver)'], ['gd.asignacion.config', 'Asignación del día: ver configuración (CD activos y reservadas)'],
     ['gd.asignacion.base', 'Asignación del día: cargar Base del inicio de la jornada'], ['gd.asignacion.generar', 'Asignación del día: generar y regenerar la asignación'], ['gd.tareas', 'Tareas'], ['gd.conciliacion', 'Conciliación'],
@@ -56,6 +56,14 @@ export const REGLAS = [
   R('DELETE', '/cargas/[^/]+', 'da.cargas'),
   R('POST', '/olas/(pivot|detalle|consumo)', 'op.olas'),
   R('POST', '/olas/sql(/actualizar)?', 'da.cargas', 'op.olas'),
+  R('POST', '/pedidos/sql', 'da.cargas'),                              // Flujo de pedidos desde SQL: encender/apagar
+  R('POST', '/pedidos/sql/actualizar', 'da.cargas', 'op.pedidos'),     // Flujo de pedidos desde SQL: leer ahora
+  R('POST', '/pendiente/sql', 'da.cargas'),                            // Por almacenar desde SQL: encender/apagar
+  R('POST', '/pendiente/sql/actualizar', 'da.cargas', 'op.almacenamiento'), // Por almacenar desde SQL: leer ahora
+  R('POST', '/traspasos/sql', 'da.cargas'),                            // Traspasos desde SQL: encender/apagar
+  R('POST', '/traspasos/sql/actualizar', 'da.cargas', 'op.traspasos'), // Traspasos desde SQL: leer ahora
+  R('POST', '/almacenado/sql', 'da.cargas'),                           // Almacenado desde SQL: encender/apagar
+  R('POST', '/almacenado/sql/actualizar', 'da.cargas', 'op.recepcion'), // Almacenado desde SQL: leer ahora
   R('POST', '/merma/(cargar|config|actualizar)', 'da.cargas'),   // base de merma (Datos)   // Simulador de olas desde SQL Server          // consultas con filtros en el cuerpo
   // Datos: metas, calendario, causas y parámetros
   R('(PUT|POST|PATCH)', '/config/.*', 'da.configuracion'),
@@ -69,6 +77,7 @@ export const REGLAS = [
   R('PUT', '/continuidad/dotacion', 'co.dotacion'),
   R('PUT', '/continuidad/asistencia', 'co.turno', 'co.dotacion'),
   R('POST', '/continuidad/inventario/importar', 'co.inventario.cargar'),
+  R('POST', '/continuidad/inventario/sql(/actualizar)?', 'co.inventario.cargar'),   // resultado de la toma desde SQL
   R('PUT', '/continuidad/inventario/asignacion', 'co.inventario.asignar'),
   R('POST', '/continuidad/inventario/(reprogramar|quitar|restaurar|asignar-pasillos|repartir-turnos|turno-pasillo|calendario/pdf|calendario/pdf/aplicar|calendario/pdf/deshacer)', 'co.inventario.planificar'),
   // Auditoría

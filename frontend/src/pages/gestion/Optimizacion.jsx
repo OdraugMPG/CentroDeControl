@@ -24,6 +24,25 @@ function Apilada({ v }) {
   );
 }
 
+/** Barra de la brecha entre dos repartos A/B/C (meta − actual), con el mismo formato que la barra por clase: el ancho de cada
+ *  clase es cuánto cambia su participación (en %) y el rótulo dice si sube (+) o baja (−); las que bajan van más claras. */
+function BarraBrecha({ meta, actual }) {
+  const tm = meta.A + meta.B + meta.C, ta = actual.A + actual.B + actual.C;
+  if (!tm || !ta) return <span className="muted">—</span>;
+  const d = Object.fromEntries(['A', 'B', 'C'].map((k) => [k, meta[k] / tm - actual[k] / ta]));
+  if (!['A', 'B', 'C'].some((k) => Math.abs(d[k]) >= 0.0005)) return <span className="muted">sin cambio</span>;
+  return (
+    <div className="apil" role="img" aria-label={['A', 'B', 'C'].map((k) => `clase ${k} ${d[k] >= 0 ? 'sube' : 'baja'} ${fmt(Math.abs(d[k]) * 100, 1)}%`).join(', ')}>
+      {['A', 'B', 'C'].map((k) => Math.abs(d[k]) >= 0.0005 && (
+        <i key={k} className={TONO[k]} style={{ flex: `${Math.abs(d[k])} 1 0`, minWidth: 52, opacity: d[k] < 0 ? 0.55 : 1 }}
+          title={`Clase ${k}: ${pc(actual[k], ta)} hoy → ${pc(meta[k], tm)} con la simulación (${d[k] >= 0 ? '+' : '−'}${fmt(Math.abs(d[k]) * 100, 1)}%)`}>
+          {d[k] >= 0 ? '+' : '−'}{fmt(Math.abs(d[k]) * 100, 0)}%
+        </i>
+      ))}
+    </div>
+  );
+}
+
 // Leyenda de los colores de la barra por clase
 const LEYENDA_ABC = [['A', 'Clase A: alta rotación'], ['B', 'Clase B: rotación media'], ['C', 'Clase C: baja rotación o sin venta']];
 const LeyendaAbc = () => (
@@ -433,6 +452,252 @@ const SUBS_OPT = [
   ['dispersion', () => 'Dispersión entre CD'], ['interna', () => 'Consolidación dentro del CD'], ['porClase', () => 'Por clase y flujo del día'],
 ];
 
+// tono de una clase ABC-XYZ (como la matriz de ABC / XYZ)
+const tonoMatriz = (m) => 'm-' + ('ABC'.indexOf(m[0]) + 'XYZ'.indexOf(m[1]));
+const NOM_CLASE = { AX: 'Estrella', AY: 'Importante con cobertura alta', BX: 'Regular eficiente', BY: 'Regular con cobertura alta' };
+const SIM0 = { cds: [], meta: 85, minIngreso: 10, clases: ['AX', 'AY', 'BX', 'BY'], cob: 21, llevar: 'COB', limite: 'CABE', recall: true, compactar: true, salidaN: true };
+
+const ppc1 = (x) => (x === null || x === undefined ? '—' : fmt(x * 100, 1) + '%');
+const kpi = (k, v, n, cls = '') => <div className={'kpi ' + cls}><div className="k">{k}</div><div className="v">{v}</div>{n && <div className="n">{n}</div>}</div>;
+
+/** Abastecimiento: qué SKU entran al OSR, cuánto lleva cada uno y de qué CD sale. */
+function VistaAbast({ r }) {
+  const A = r.abastecimiento, M = r.mueve, O = r.osrRes, osr = r.osr;
+  return (
+    <>
+      <div className="grid-kpi">
+        {kpi(`SKU que entran al ${osr}`, fmt(M.skus), `${fmt(M.nuevos)} hoy no están en el ${osr}${M.noCaben ? ` · ${fmt(M.noCaben)} no caben` : ''}`)}
+        {kpi('Unidades a mover', fmt(M.uni), `${fmt(O.totes)} totes · ${fmt(A.ubicOrigen)} ubicaciones de origen`)}
+        {kpi('Mínimo a ingresar', `${fmt(A.minIngreso)} u.`, A.bajoMin ? `${fmt(A.bajoMin)} SKU quedan fuera por tener menos de ${fmt(A.minIngreso)} u. fuera del ${osr}` : 'ningún SKU queda fuera por el mínimo', A.bajoMin ? 'warn' : '')}
+        {kpi(`Participación ${osr}`, `${ppc1(r.meta.hoy)} → ${ppc1(r.meta.despues)}`, `meta ${ppc1(r.meta.meta)} · ${r.meta.cumple ? 'cumple' : `faltan ${fmt(r.meta.brechaDesp * 100, 1)}%`}`, r.meta.cumple ? 'good' : 'bad')}
+      </div>
+      <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)' }}>
+        <table>
+          <thead><tr><th>Clase</th><th className="num">SKU que entran</th><th className="num">Unidades</th><th className="num">Totes</th></tr></thead>
+          <tbody>{r.porClase.map((c) => <tr key={c.k}><td><span className={'pill ' + tonoMatriz(c.k)}>{c.k}</span> <span className="note">{NOM_CLASE[c.k] || ''}</span></td>
+            <td className="num">{fmt(c.entran)}{c.entran < c.skus ? <span className="muted"> / {fmt(c.skus)}</span> : ''}</td><td className="num">{fmt(c.uniEntran)}</td><td className="num">{fmt(c.totesEntran, 0)}</td></tr>)}</tbody>
+        </table>
+        <table>
+          <thead><tr><th>CD de origen</th><th className="num">SKU</th><th className="num">Unidades</th><th className="num">Ubicaciones</th></tr></thead>
+          <tbody>{A.porCd.map((c) => <tr key={c.cd}><td><b>{c.cd}</b></td><td className="num">{fmt(c.skus)}</td><td className="num">{fmt(c.uni)}</td><td className="num">{fmt(c.ubic)}</td></tr>)}</tbody>
+        </table>
+      </div>
+      <h3 style={{ margin: '14px 0 6px', fontSize: 15 }}>SKU en orden de ingreso ({fmt(Math.min(300, M.candidatos))} de {fmt(M.candidatos)})</h3>
+      <div className="tbl" style={{ maxHeight: 460 }}><table>
+        <thead><tr><th>SKU</th><th>Descripción</th><th>Clase</th><th className="num">Venta/día</th><th className="num">Ya en {osr}</th><th className="num">Fuera</th><th className="num">Lleva</th><th>Desde</th><th className="num">Totes</th><th>Estado</th></tr></thead>
+        <tbody>{r.skus.map((x) => (
+          <tr key={x.sku}><td className="mono">{x.sku}</td><td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td><td><span className={'pill ' + tonoMatriz(x.matriz)}>{x.matriz}</span></td>
+            <td className="num">{fmt(x.ventaDia, 1)}</td><td className="num">{x.yaOsr ? fmt(x.yaOsr) : '—'}</td><td className="num">{fmt(x.fuera)}</td><td className="num"><b>{fmt(x.lleva)}</b></td>
+            <td className="note">{Object.entries(x.cds).map(([cd, u]) => `${cd} ${fmt(u)}`).join(' · ')}</td><td className="num">{fmt(x.totes, 2)}</td>
+            <td>{x.cabe ? <span className="ok">Entra</span> : <span className="bad">No cabe</span>}</td></tr>))}</tbody>
+      </table></div>
+      <p className="note">Cada SKU lleva {r.conf.llevar === 'TODO' ? 'todo su stock fuera' : `su cobertura de ${fmt(r.conf.cob)} días (lo que le falta sobre lo que ya tiene en el ${osr})`}, con un mínimo de {fmt(A.minIngreso)} u.; se toma de sus ubicaciones con más unidades.</p>
+    </>
+  );
+}
+
+/** Optimización de totes: compactar (reempacar) lo que ya está en el OSR. */
+function VistaOptim({ r }) {
+  const X = r.compactacion, osr = r.osr;
+  if (!X.activa) return <div className="alert">La compactación está apagada en los filtros («Sin compactar»).</div>;
+  return (
+    <>
+      <div className="grid-kpi">
+        {kpi(`Totes del ${osr} hoy`, fmt(X.totesHoy), 'según la distribución de totes cargada')}
+        {kpi('Reempacados', fmt(X.totesCompacto), 'enteros llenos + half / quarter para el resto')}
+        {kpi('Totes que se liberan', fmt(X.libera), `${fmt(X.skus)} SKU con totes por compactar`, 'good')}
+      </div>
+      <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,2fr)' }}>
+        <div className="tbl" style={{ maxHeight: 460 }}><table>
+          <thead><tr><th>Depto</th><th className="num">SKU</th><th className="num">Totes hoy</th><th className="num">Libera</th></tr></thead>
+          <tbody>{X.porDepto.map((d) => <tr key={d.depto}><td>{d.depto}</td><td className="num">{fmt(d.skus)}</td><td className="num">{fmt(d.totesHoy, 0)}</td><td className="num"><b>{fmt(d.libera, 0)}</b></td></tr>)}</tbody>
+        </table></div>
+        <div className="tbl" style={{ maxHeight: 460 }}><table>
+          <thead><tr><th>SKU</th><th>Descripción</th><th>Clase</th><th className="num">Stock</th><th className="num">Totes hoy</th><th className="num">Reempacado</th><th className="num">Libera</th></tr></thead>
+          <tbody>{X.lista.map((x) => <tr key={x.sku}><td className="mono">{x.sku}</td><td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td><td><span className={'pill ' + tonoMatriz(x.matriz)}>{x.matriz}</span></td>
+            <td className="num">{fmt(x.stock)}</td><td className="num">{fmt(x.totesHoy, 2)}</td><td className="num">{fmt(x.totesCompacto, 2)}</td><td className="num"><b>{fmt(x.libCompacta, 2)}</b></td></tr>)}</tbody>
+        </table></div>
+      </div>
+      <p className="note">Los {fmt(Math.min(300, X.skus))} SKU que más totes liberan. Capacidad del tote por depto: percentil 90 de las unidades por tote de los totes actuales del {osr}.</p>
+    </>
+  );
+}
+
+/** Recall: lo que sale del OSR por estar sobre los días de cobertura (o por tener Logística OSR N). */
+function VistaRecall({ r }) {
+  const X = r.recallDet, RC = r.recall, osr = r.osr;
+  if (!X.activo) return <div className="alert">El recall está apagado en los filtros («Sin recall»).</div>;
+  return (
+    <>
+      <div className="grid-kpi">
+        {kpi('SKU con recall', fmt(RC.skus), `${fmt(X.sinVenta)} sin venta · ${fmt(RC.skusN)} con Logística N`)}
+        {kpi(`Unidades que salen del ${osr}`, fmt(RC.unidades), `se deja la venta de ${fmt(X.cob)} días`)}
+        {kpi('Totes que se liberan', fmt(RC.totes), 'además de la compactación', 'good')}
+      </div>
+      <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)' }}>
+        <table>
+          <thead><tr><th>Clase</th><th className="num">SKU</th><th className="num">Unidades que salen</th><th className="num">Totes que libera</th></tr></thead>
+          <tbody>{X.porClase.map((c) => <tr key={c.k}><td><span className={'pill ' + tonoMatriz(c.k)}>{c.k}</span></td><td className="num">{fmt(c.skus)}</td><td className="num">{fmt(c.saca)}</td><td className="num">{fmt(c.libera, 0)}</td></tr>)}</tbody>
+        </table>
+        <div className="tbl" style={{ maxHeight: 300 }}><table>
+          <thead><tr><th>Depto</th><th className="num">SKU</th><th className="num">Unidades</th><th className="num">Totes</th></tr></thead>
+          <tbody>{X.porDepto.map((d) => <tr key={d.depto}><td>{d.depto}</td><td className="num">{fmt(d.skus)}</td><td className="num">{fmt(d.saca)}</td><td className="num">{fmt(d.libera, 0)}</td></tr>)}</tbody>
+        </table></div>
+      </div>
+      <h3 style={{ margin: '14px 0 6px', fontSize: 15 }}>SKU que más totes liberan ({fmt(Math.min(300, RC.skus))} de {fmt(RC.skus)})</h3>
+      <div className="tbl" style={{ maxHeight: 460 }}><table>
+        <thead><tr><th>SKU</th><th>Descripción</th><th>Clase</th><th>Log. OSR</th><th className="num">Stock {osr}</th><th className="num">Venta/día</th><th className="num">Días que cubre</th><th className="num">Deja</th><th className="num">Saca</th><th className="num">Totes que libera</th><th>Motivo</th></tr></thead>
+        <tbody>{X.lista.map((x) => <tr key={x.sku}><td className="mono">{x.sku}</td><td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td><td><span className={'pill ' + tonoMatriz(x.matriz)}>{x.matriz}</span></td><td>{x.log}</td>
+          <td className="num">{fmt(x.stock)}</td><td className="num">{fmt(x.ventaDia, 1)}</td><td className="num">{x.diasCubre === null ? 'sin venta' : fmt(x.diasCubre, 0)}</td><td className="num">{fmt(x.deja)}</td><td className="num"><b>{fmt(x.saca)}</b></td><td className="num">{fmt(x.libRecall, 2)}</td><td className="note">{x.motivo}</td></tr>)}</tbody>
+      </table></div>
+    </>
+  );
+}
+
+/** Simulación de ingreso al OSR de los SKU «Y» de las clases elegidas (por defecto AX, AY, BX y BY) junto con el recall por días
+ *  de cobertura y la compactación de totes: espacio que se libera, qué entra, cómo quedan los CD y la participación del OSR. */
+function SimTodoYOsr({ fecha }) {
+  const [f, setF] = useRecordado('optimizacion:simY3', SIM0);
+  const [vista, setVista] = useRecordado('optimizacion:simY:vista', 'resumen');
+  const [r, setR] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  const ultima = React.useRef(0);
+  React.useEffect(() => {
+    const n = ++ultima.current;
+    setCargando(true);
+    const t = setTimeout(() => api.post('/api/optimizacion/simular-y-osr', { ...f, fecha, cob: Number(f.cob) || 21, meta: (Number(f.meta) || 85) / 100, minIngreso: f.minIngreso === '' ? 10 : Number(f.minIngreso) })
+      .then((x) => { if (n === ultima.current) setR(x); }).catch((e) => toast(e.message, true)).finally(() => { if (n === ultima.current) setCargando(false); }), 300);
+    return () => clearTimeout(t);
+  }, [fecha, JSON.stringify(f)]);
+  const titulo = <h2>Simulación: ingreso al OSR de los SKU «Y» con recall y compactación de totes</h2>;
+  if (!r) return <div className="sec">{titulo}<p className="note">{cargando ? 'Simulando…' : ''}</p></div>;
+  const O = r.osrRes, C = O.cap, P = r.part, M = r.mueve, RC = r.recall, osr = r.osr, MT = r.meta;
+  const filasCd = [...r.porCd].sort((a, b) => (b.esOsr ? 1 : 0) - (a.esOsr ? 1 : 0));
+  const partDe = (cd) => r.partPorCd[cd] || { hoy: 0, despues: 0 };
+  const difN = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${fmt(Math.abs(x))}`;
+  const difP = (a, b) => `${a - b >= 0 ? '+' : '−'}${fmt(Math.abs(a - b) * 100, 1)}%`;
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const alt = (k, v) => setF({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] });
+  const flecha = (a, b) => <>{fmt(a)} <span className="muted">→</span> <b>{fmt(b)}</b></>;
+  const ppc = (x) => (x === null || x === undefined ? '—' : fmt(x * 100, 1) + '%');
+  const chip2 = (k, a, b) => <div className="chips"><button className="chip" aria-pressed={f[k] === a[0]} onClick={() => set(k)(a[0])}>{a[1]}</button><button className="chip" aria-pressed={f[k] === b[0]} onClick={() => set(k)(b[0])}>{b[1]}</button></div>;
+  return (
+    <div className="sec">
+      {titulo}
+      <p className="note" style={{ marginTop: -4 }}>Va de la mano con el recall por días de cobertura y la compactación de los totes del {osr}: el espacio para el ingreso son las posiciones libres hasta la ocupación máxima, más lo que libera reempacar lo que ya está (compactación), más lo que libera el recall (stock sobre {fmt(r.conf.cob)} días de venta{r.conf.salidaN ? ' y SKU con Logística OSR N completos' : ''}). Entran primero AX, luego AY, BX y BY (y dentro de cada clase, más venta diaria); cada SKU lleva {r.conf.llevar === 'TODO' ? 'todo su stock fuera' : `su cobertura de ${fmt(r.conf.cob)} días (lo que le falta sobre lo que ya tiene en el ${osr})`}, tomado de sus ubicaciones con más unidades. Totes estimados con la capacidad por depto de los totes actuales del {osr}.</p>
+      {!r.hayCol && <div className="alert warn">La Base no trae la columna Logística OSR: no se puede simular.</div>}
+      <div className="row" style={{ gap: 14, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 12 }}>
+        <div><div className="lbl">Clases a ingresar</div>
+          <div className="chips">{['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'].map((k) => <button key={k} className="chip" aria-pressed={f.clases.includes(k)} onClick={() => alt('clases', k)}>{k}</button>)}</div></div>
+        <div><label className="lbl" htmlFor="sy-meta">Meta participación %</label><input id="sy-meta" type="number" className="w90" min="1" max="100" value={f.meta} onChange={(e) => set('meta')(e.target.value)} /></div>
+        <div><label className="lbl" htmlFor="sy-min">Mínimo a ingresar (u.)</label><input id="sy-min" type="number" className="w90" min="0" value={f.minIngreso} onChange={(e) => set('minIngreso')(e.target.value)} title="Cada SKU lleva al menos estas unidades; si no las tiene fuera del OSR, no entra" /></div>
+        <div><label className="lbl" htmlFor="sy-cob">Días de cobertura</label><input id="sy-cob" type="number" className="w90" min="1" max="120" value={f.cob} onChange={(e) => set('cob')(e.target.value)} /></div>
+        <div><div className="lbl">Cuánto llevar por SKU</div>{chip2('llevar', ['COB', 'Su cobertura'], ['TODO', 'Todo su stock'])}</div>
+        <div><div className="lbl">Recall</div>{chip2('recall', [true, 'Con recall'], [false, 'Sin recall'])}</div>
+        <div><div className="lbl">Compactación</div>{chip2('compactar', [true, 'Compactar totes'], [false, 'Sin compactar'])}</div>
+        <div><div className="lbl">Logística N</div>{chip2('salidaN', [true, 'Salen del OSR'], [false, 'Se quedan'])}</div>
+        <div><div className="lbl">Si no cabe todo</div>{chip2('limite', ['CABE', 'Solo lo que cabe'], ['TODO', 'Llevar todo igual'])}</div>
+        <div><div className="lbl">CD de origen</div>
+          <div className="chips">{r.cdsFuera.map((cd) => <button key={cd} className="chip" aria-pressed={!f.cds.length || f.cds.includes(cd)} onClick={() => alt('cds', cd)}>{cd}</button>)}
+            {f.cds.length > 0 && <button className="chip" onClick={() => set('cds')([])}>Todos ✕</button>}</div></div>
+        {cargando && <span className="note" style={{ margin: 0 }}>Simulando…</span>}
+      </div>
+
+      <div className="chips" role="tablist" aria-label="Vistas de la simulación" style={{ margin: '4px 0 12px' }}>
+        {[['resumen', 'Resumen'], ['abast', `Abastecimiento ${osr}`], ['optim', 'Optimización de totes'], ['recall', 'Recall']].map(([k, t]) => (
+          <button key={k} type="button" role="tab" className="chip" aria-pressed={vista === k} aria-selected={vista === k} onClick={() => setVista(k)}>{t}</button>))}
+      </div>
+      {vista === 'abast' && <VistaAbast r={r} />}
+      {vista === 'optim' && <VistaOptim r={r} />}
+      {vista === 'recall' && <VistaRecall r={r} />}
+      {vista === 'resumen' && <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 12 }}>
+        {r.porClase.map((c) => (
+          <div key={c.k} className={'card ' + tonoMatriz(c.k)} style={{ textAlign: 'center' }}>
+            <div style={{ fontSize: 22, fontWeight: 700 }}>{c.k}</div>
+            <div className="note" style={{ margin: 0 }}>{NOM_CLASE[c.k] || ''}</div>
+            <div style={{ fontWeight: 700, marginTop: 4 }}>{fmt(c.entran)} SKU entran{c.entran < c.skus ? ` de ${fmt(c.skus)}` : ''}</div>
+            <div className="note" style={{ margin: 0 }}>{fmt(c.uniEntran)} u. · {fmt(c.totesEntran, 0)} totes</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid-kpi">
+        <div className="kpi"><div className="k">Entran al {osr}</div><div className="v">{fmt(M.skus)}</div><div className="n">SKU · {fmt(M.uni)} u. · {fmt(M.nuevos)} hoy no están{M.noCaben ? ` · ${fmt(M.noCaben)} no caben` : ''}</div></div>
+        <div className="kpi good"><div className="k">Libera el recall</div><div className="v">{fmt(RC.totes)}</div><div className="n">totes · saca {fmt(RC.unidades)} u. de {fmt(RC.skus)} SKU{RC.skusN ? ` (${fmt(RC.skusN)} Logística N)` : ''}</div></div>
+        <div className="kpi good"><div className="k">Libera la compactación</div><div className="v">{C.cargada ? fmt(C.liberaCompactar) : '—'}</div><div className="n">totes reempacando lo que ya está</div></div>
+        <div className={'kpi ' + (!C.cargada ? '' : C.sobra >= 0 ? 'good' : 'bad')}><div className="k">Totes: pide / disponibles</div><div className="v">{C.cargada ? `${fmt(C.pide)} / ${fmt(C.disponible)}` : fmt(O.totes)}</div>
+          <div className="n">{!C.cargada ? 'sin capacidad del OSR cargada' : `libres hasta ${ppc(C.ocupMax)}: ${fmt(C.hastaMeta)} + compactación + recall${C.sobra >= 0 ? ` · sobran ${fmt(C.sobra)}` : ''}`}</div></div>
+        <div className={'kpi ' + (!C.cargada ? '' : C.ocupFin <= C.ocupMax ? 'good' : 'bad')}><div className="k">Ocupación del {osr}</div><div className="v">{C.cargada ? `${ppc(C.ocupHoy)} → ${ppc(C.ocupFin)}` : '—'}</div><div className="n">después del recall, la compactación y el ingreso</div></div>
+      </div>
+
+      <div className="tbl">
+        <table>
+          <thead><tr><th>CD</th><th className="num">Ubicaciones hoy → después</th><th className="num">Se liberan</th><th style={{ minWidth: 240 }}>Ubicaciones por clase ABC después</th><th className="num">Unid. clase A</th><th className="num">Unidades hoy → después</th><th className="num">Movimiento</th><th className="num" title="Participación de cada CD en el picking tarea de los SKU «Y»">Participación hoy → después</th></tr></thead>
+          <tbody>{filasCd.map((c) => c.esOsr ? (
+            <React.Fragment key={c.cd}>
+              <tr style={{ background: 'color-mix(in srgb, var(--teal) 9%, transparent)' }}>
+                <td><b>{c.cd}</b> <span className="tag">Meta</span><div className="note" style={{ margin: 0 }}>con la simulación</div></td>
+                <td className="num">{C.cargada ? <><b>{fmt(Math.round(C.ocupFin * C.positions))}</b> <span className="muted">totes ({ppc(C.ocupFin)})</span></> : '—'}</td>
+                <td className="num">{C.cargada ? <>{fmt(C.liberaCompactar + C.liberaRecall)} <span className="muted">totes</span></> : '—'}</td>
+                <td><Apilada v={O.despues.uniAbc} /></td>
+                <td className="num"><b>{pc(O.despues.uniAbc.A, O.despues.uni)}</b></td>
+                <td className="num"><b>{fmt(O.despues.uni)}</b></td>
+                <td className="num">+{fmt(M.uni)} <span className="muted">/ −{fmt(RC.unidades)}</span></td>
+                <td className="num"><b className={MT.cumple ? 'ok' : 'bad'}>{ppc(MT.despues)}</b><div className="note" style={{ margin: 0 }}>meta {ppc(MT.meta)}</div></td>
+              </tr>
+              <tr style={{ background: 'color-mix(in srgb, var(--teal) 4%, transparent)' }}>
+                <td><b>{c.cd}</b> <span className="tag">Actual</span><div className="note" style={{ margin: 0 }}>{fmt(c.antes.ubic)} ubicaciones en la Base</div></td>
+                <td className="num">{C.cargada ? <>{fmt(C.occupied)} <span className="muted">totes ({ppc(C.ocupHoy)})</span></> : fmt(c.antes.ubic)}</td>
+                <td className="num">—</td>
+                <td><Apilada v={O.antes.uniAbc} /></td>
+                <td className="num">{pc(O.antes.uniAbc.A, O.antes.uni)}</td>
+                <td className="num">{fmt(O.antes.uni)}</td>
+                <td className="num">—</td>
+                <td className="num">{ppc(MT.hoy)}</td>
+              </tr>
+              <tr style={{ background: 'color-mix(in srgb, var(--teal) 4%, transparent)', borderBottom: '2px solid var(--line)' }}>
+                <td><b>{c.cd}</b> <span className="tag">Brecha</span><div className="note" style={{ margin: 0 }}>meta − actual</div></td>
+                <td className="num">{C.cargada ? <>{difN(Math.round(C.ocupFin * C.positions) - C.occupied)} <span className="muted">totes</span></> : '—'}</td>
+                <td className="num">—</td>
+                <td><BarraBrecha meta={O.despues.uniAbc} actual={O.antes.uniAbc} /></td>
+                <td className="num">{difP(O.despues.uni ? O.despues.uniAbc.A / O.despues.uni : 0, O.antes.uni ? O.antes.uniAbc.A / O.antes.uni : 0)}</td>
+                <td className="num">{difN(O.despues.uni - O.antes.uni)}</td>
+                <td className="num">—</td>
+                <td className="num"><b className={MT.brechaHoy > 0 ? 'bad' : 'ok'}>{MT.brechaHoy > 0 ? `${fmt(MT.brechaHoy * 100, 1)}% bajo la meta` : 'Cumple hoy'}</b>
+                  <div className="note" style={{ margin: 0 }}>{MT.brechaHoy > 0 ? `${fmt(MT.brechaHoyU)} u. de venta · ` : ''}{MT.cumple ? `la simulación la cubre (+${fmt(MT.sobre * 100, 1)}%)` : `con la simulación faltan ${fmt(MT.brechaDesp * 100, 1)}%`}</div></td>
+              </tr>
+            </React.Fragment>
+            ) : (
+            <tr key={c.cd} className={c.origen ? '' : 'muted'}>
+              <td><b>{c.cd}</b>{!c.origen && <span className="tag" style={{ marginLeft: 6 }}>no participa</span>}</td>
+              <td className="num">{flecha(c.antes.ubic, c.despues.ubic)}</td>
+              <td className="num">{c.libera ? <b className="ok">{fmt(c.libera)}</b> : '—'} <span className="muted">{c.libera ? `(${pc(c.libera, c.antes.ubic, 0)})` : ''}</span></td>
+              <td><Apilada v={c.despues.ubicAbc} /></td>
+              <td className="num">{pc(c.antes.uniAbc.A, c.antes.uni)} <span className="muted">→</span> <b>{pc(c.despues.uniAbc.A, c.despues.uni)}</b></td>
+              <td className="num">{flecha(c.antes.uni, c.despues.uni)}</td>
+              <td className="num">{c.mueve.uni ? <>−{fmt(c.mueve.uni)} <span className="muted">· {fmt(c.mueve.skus)} SKU</span></> : '—'}</td>
+              <td className="num">{r.partPorCd[c.cd] ? <>{ppc(partDe(c.cd).hoy)} <span className="muted">→</span> <b>{ppc(partDe(c.cd).despues)}</b></> : '—'}</td>
+            </tr>))}</tbody>
+        </table>
+      </div>
+      <p className="note">En el {osr}: «Movimiento» = lo que entra / lo que sale por recall. La participación supone que toda la venta de los SKU que entran pasa a pickearse desde el {osr} (picking tarea del {fFecha(P.desde)} al {fFecha(P.hasta)}, sin VE). Venta diaria para la cobertura: picking de los últimos {fmt(r.conf.diasVenta)} días con venta.</p>
+      <details>
+        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>SKU en orden de ingreso ({fmt(Math.min(300, M.candidatos))} de {fmt(M.candidatos)})</summary>
+        <div className="tbl" style={{ maxHeight: 420, marginTop: 6 }}><table>
+          <thead><tr><th>SKU</th><th>Descripción</th><th>Clase</th><th className="num">Venta/día</th><th className="num">Ya en {osr}</th><th className="num">Fuera</th><th className="num">Lleva</th><th>Desde</th><th className="num">Totes</th><th>Estado</th></tr></thead>
+          <tbody>{r.skus.map((x) => (
+            <tr key={x.sku}><td className="mono">{x.sku}</td><td className="wrap">{x.desc}<div className="note" style={{ margin: 0 }}>{x.depto}</div></td><td><span className={'pill ' + tonoMatriz(x.matriz)}>{x.matriz}</span></td>
+              <td className="num">{fmt(x.ventaDia, 1)}</td><td className="num">{x.yaOsr ? fmt(x.yaOsr) : '—'}</td><td className="num">{fmt(x.fuera)}</td><td className="num"><b>{fmt(x.lleva)}</b></td>
+              <td className="note">{Object.entries(x.cds).map(([cd, u]) => `${cd} ${fmt(u)}`).join(' · ')}</td><td className="num">{fmt(x.totes, 2)}</td>
+              <td>{x.cabe ? <span className="ok">Entra</span> : <span className="bad">No cabe</span>}</td></tr>))}</tbody>
+        </table></div>
+      </details>
+      </>}
+    </div>
+  );
+}
+
 export default function Optimizacion({ irA, fecha }) {
   const [d, err, rec] = useCarga(() => api.get('/api/optimizacion' + qs({ fecha })), [fecha]);
   const [ver, setVer] = useState('traer');
@@ -497,6 +762,7 @@ export default function Optimizacion({ irA, fecha }) {
         </div>
         <p className="note">La clase de una ubicación es la mejor clase de los SKU que guarda. "Ubic. solo CZ" = ubicaciones ocupadas únicamente por SKU sin venta en 2 meses: espacio recuperable vía slow moving.</p>
       </div>}
+      {sub === 'clases' && <SimTodoYOsr fecha={fecha} />}
 
       {sub === 'reasignacion' && <div className="sec">
         <div className="row spread" style={{ marginBottom: 6 }}>

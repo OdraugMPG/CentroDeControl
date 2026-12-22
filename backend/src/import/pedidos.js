@@ -5,7 +5,8 @@ import { tx, q } from '../db.js';
 import { asegurarEtapas } from '../lib/catalogos.js';
 import { leerTablas, txt, num, fechaHora, soloFecha } from './excel.js';
 
-const fmtCorte = t => new Date(t).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
+const MAX_BRECHA_MIN = 90;   // más de esto entre dos extracciones: las salidas sin hora conocida no se asignan a una hora
+const fmtCorte =t => new Date(t).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
 
 const COLS = ['task_key', 'task_id', 'area', 'operacion', 'qty', 'f_mod', 'orden', 'nro_ola', 'jaula', 'flujo', 'fecha_compromiso',
   'tipo_ola', 'cd', 'tipo_od', 'region', 'tipo_transaccion', 'especial', 'retira', 'item', 'descripcion', 'usuario', 'transporte',
@@ -51,17 +52,17 @@ export function calcularMovimientos(prev, curr, prevCorte, currCorte) {
       const sale = qp - qc;
       if (sale <= 0) continue;
       const ref = p.filas.find(f => f.area === area);
-      let destino = 'SALIDA', t = currCorte, usuario = ref.usuario;
+      let destino = 'SALIDA', t = currCorte, usuario = ref.usuario, conHora = false;
       if (c) {
         const subio = [...c.areas].find(([a, q]) => a !== area && q > (p.areas.get(a) || 0));
         if (subio) {
           destino = subio[0];
           const fn = c.filas.filter(f => f.area === destino && f.f_mod).sort((a, b) => b.f_mod - a.f_mod)[0];
-          if (fn) { t = clamp(fn.f_mod.getTime()); usuario = fn.usuario || usuario; }
+          if (fn) { t = clamp(fn.f_mod.getTime()); usuario = fn.usuario || usuario; conHora = true; }
         }
       }
       out.push({ fecha_hora: new Date(t), area_origen: area, area_destino: destino, operacion: ref.operacion,
-        qty: sale, usuario, task_key: key });
+        qty: sale, usuario, task_key: key, conHora });
     }
   }
   return out;
@@ -82,8 +83,13 @@ export async function insertarLotes(c, tabla, cols, filas, extra = {}) {
 export async function importarPedidos(buffer, archivo, { usuario = null, desplazamientoMs = 0 } = {}) {
   const tablas = await leerTablas(buffer, archivo, ['AREA', 'QTY']);
   if (!tablas.length) throw Object.assign(new Error('No encontré las columnas AREA y QTY en el archivo.'), { status: 400 });
-  const filas = tablas[0].filas.map(r => normalizarFila(r, desplazamientoMs)).filter(f => f.area && f.qty);
-  if (!filas.length) throw Object.assign(new Error('El archivo no tiene tareas con AREA y QTY.'), { status: 400 });
+  return guardarPedidos(tablas[0].filas, archivo, { usuario, desplazamientoMs });
+}
+
+/** Guarda una extracción a partir de sus filas crudas (columnas como en el Excel: AREA, QTY, F_MOD…), venga del archivo o de SQL. */
+export async function guardarPedidos(crudas, archivo, { usuario = null, desplazamientoMs = 0 } = {}) {
+  const filas = crudas.map(r => normalizarFila(r, desplazamientoMs)).filter(f => f.area && f.qty);
+  if (!filas.length) throw Object.assign(new Error('La extracción no tiene tareas con AREA y QTY.'), { status: 400 });
   const tiempos = filas.filter(f => f.f_mod).map(f => f.f_mod.getTime());
   const corte = tiempos.length ? Math.max(...tiempos) : Date.now();
 
@@ -93,16 +99,22 @@ export async function importarPedidos(buffer, archivo, { usuario = null, desplaz
 
   return tx(async c => {
     await asegurarEtapas(filas.map(f => f.area), c);
-    let movimientos = [];
+    let movimientos = [], sinHora = 0;
     if (ultima) {
       const prev = (await c.query('SELECT task_key, area, qty, operacion, usuario, f_mod FROM pedido_tareas WHERE carga_id = $1', [ultima.id])).rows;
       movimientos = calcularMovimientos(prev, filas, new Date(ultima.corte).getTime(), corte);
+      // con mucho tiempo entre extracciones, lo que salió sin una hora conocida se acumularía en la hora del corte e inflaría
+      // el control por hora: se deja fuera y queda como «sin hora» en el resumen de la carga
+      if (corte - new Date(ultima.corte).getTime() > MAX_BRECHA_MIN * 60000) {
+        sinHora = movimientos.filter(m => !m.conHora).reduce((s, m) => s + m.qty, 0);
+        movimientos = movimientos.filter(m => m.conHora);
+      }
     }
     const unidades = filas.reduce((s, f) => s + f.qty, 0);
     const salidas = movimientos.reduce((s, m) => s + m.qty, 0);
     const { rows: [carga] } = await c.query(
       `INSERT INTO cargas (tipo, archivo, filas, corte, cargado_por, resumen) VALUES ('pedidos',$1,$2,$3,$4,$5) RETURNING *`,
-      [archivo, filas.length, new Date(corte), usuario, { unidades, movimientos: movimientos.length, unidadesMovidas: salidas, primera: !ultima }]);
+      [archivo, filas.length, new Date(corte), usuario, { unidades, movimientos: movimientos.length, unidadesMovidas: salidas, primera: !ultima, ...(sinHora ? { sinHora, brechaMin: Math.round((corte - new Date(ultima.corte).getTime()) / 60000) } : {}) }]);
     await insertarLotes(c, 'pedido_tareas', COLS, filas, { carga_id: carga.id });
     await insertarLotes(c, 'movimientos_etapa', ['fecha_hora', 'area_origen', 'area_destino', 'operacion', 'qty', 'usuario', 'task_key'],
       movimientos, { carga_id: carga.id });
