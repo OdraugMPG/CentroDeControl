@@ -8,7 +8,7 @@ import { DIAS, N } from '../../lib/fmt.js';
 const PARAMS = {
   metaRecepcionHora: ['Meta de recepción', 'unidades por hora'], andenes: ['Andenes', 'cantidad'],
   umbralZona: ['Umbral de ocupación de zona', 'proporción, 0,85 = 85%'], umbralDesvio: ['Umbral de cumplimiento horario', 'bajo este valor se exige causa'],
-  minAntiguo: ['Tarea de pedidos sin movimiento', 'minutos'], minPatio: ['Espera máxima en patio', 'minutos'], minAnden: ['Descarga máxima en andén', 'minutos'],
+  minAntiguo: ['Tarea de pedidos sin movimiento', 'minutos'], cartonAvisoMin: ['Alarma de cartones: aviso (amarillo) desde', 'minutos detenido en una etapa'], cartonAlertaMin: ['Alarma de cartones: alerta (rojo, banner y sonido) desde', 'minutos detenido en una etapa'], minPatio: ['Espera máxima en patio', 'minutos'], minAnden: ['Descarga máxima en andén', 'minutos'],
   minUbicar: ['LPN sin ubicar', 'minutos'], minConfirmacion: ['Plazo para confirmar una entrega de turno', 'minutos'], minAntesCierre: ['Cierre anticipado del turno', 'minutos antes del término'],
   invDiasAntes: ['Inventario: anticipación de la operación', 'días hábiles (lun. a sáb.) antes de Control de Existencia'],
   eriSano: ['ERI sano (verde) desde', 'proporción, 0,98 = 98%'], eriCritico: ['ERI crítico (rojo) bajo', 'proporción, 0,95 = 95%'],

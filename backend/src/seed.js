@@ -41,6 +41,8 @@ export const PARAMETROS = {
   umbralZona: 0.85,          // ocupación sobre la que se alerta
   umbralDesvio: 0.85,        // cumplimiento horario bajo el que se exige causa
   minAntiguo: 120,           // minutos de una tarea de pedidos sin movimiento
+  cartonAvisoMin: 90,        // alarma de cartones detenidos en una etapa (Flujo de pedidos): amarillo desde estos minutos
+  cartonAlertaMin: 120,      // rojo, banner y sonido desde estos minutos
   minPatio: 45,              // minutos de espera en patio
   minAnden: 60,              // minutos de descarga
   minUbicar: 90,             // minutos de un LPN sin ubicar

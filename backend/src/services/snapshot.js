@@ -18,7 +18,7 @@ export async function snapshot() {
 
   const cargaP = (await q(`SELECT * FROM cargas WHERE tipo = 'pedidos' ORDER BY corte DESC LIMIT 1`)).rows[0] || null;
   const pedidos = cargaP ? (await q(`SELECT area, operacion, qty, (EXTRACT(EPOCH FROM f_mod) * 1000)::bigint AS t, orden, nro_ola, jaula, flujo,
-      fecha_compromiso, tipo_ola, cd, tipo_od, region, tipo_transaccion, especial, retira, item, descripcion, usuario, transporte, comuna
+      fecha_compromiso, tipo_ola, cd, tipo_od, region, tipo_transaccion, especial, retira, item, descripcion, usuario, transporte, comuna, carton
       FROM pedido_tareas WHERE carga_id = $1`, [cargaP.id])).rows : [];
 
   const citas = await citasDelDia(fechaBase);

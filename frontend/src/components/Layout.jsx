@@ -6,6 +6,7 @@ import { hhmm, fechaHora } from '../lib/fmt.js';
 import { MODULOS, vistaDe, vistasDe, primeraRuta, abreVista } from '../lib/permisos.js';
 import { TEMAS, leerTema, aplicarTema } from '../lib/tema.js';
 import { Login, CambiarClave } from './Acceso.jsx';
+import AlarmaCartones from './AlarmaCartones.jsx';
 
 // Claro / oscuro / automático: se recuerda en este navegador
 function SelectorTema() {
@@ -114,8 +115,9 @@ export default function Layout() {
           {sub.map(([to, l]) => <NavLink key={to} to={to} end>{l}</NavLink>)}
         </nav>
       </header>
+      <AlarmaCartones />
       <main className="wrap">
-        {error && <p className="msg err" role="alert">No se pudo actualizar ({error}). Se muestran los últimos datos recibidos y se reintentará en el próximo ciclo.</p>}
+        {error &&<p className="msg err" role="alert">No se pudo actualizar ({error}). Se muestran los últimos datos recibidos y se reintentará en el próximo ciclo.</p>}
         {clave ? <CambiarClave onListo={() => setClave(false)} />
           : permitido ? <Outlet />
           : destino && destino !== pathname ? <Navigate to={destino} replace />

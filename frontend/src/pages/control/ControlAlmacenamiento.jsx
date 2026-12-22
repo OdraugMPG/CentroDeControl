@@ -17,6 +17,12 @@ const horasTxt = (h) => (h === null || h === undefined ? '—' : h < 1 ? `${Math
 const fh = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '—');
 // celda de texto largo: baja de línea en vez de ensanchar la tabla
 const W = (v) => (v ? <span style={{ whiteSpace: 'normal', display: 'inline-block', minWidth: 120 }}>{v}</span> : '—');
+// orden de las opciones de los filtros: numérico, por mes o alfabético (igual que Análisis detallado)
+const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+const ordenar = (vals) => {
+  const n = (v) => (/^\d+(\.\d+)?$/.test(v) ? Number(v) : MESES.indexOf(String(v).toUpperCase()) >= 0 ? MESES.indexOf(String(v).toUpperCase()) + 1 : null);
+  return vals.every((v) => n(v) !== null) ? vals.slice().sort((a, b) => n(a) - n(b)) : vals.slice().sort((a, b) => a.localeCompare(b));
+};
 const hoy = () => new Date().toLocaleDateString('sv-SE');
 const menos = (f, n) => { const d = new Date(`${f}T12:00:00`); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
 
@@ -35,7 +41,11 @@ const PILL_ASN = { cerrado: 'ok', abierto: '', vencido: 'mid', diferencia: 'bad'
 
 export default function ControlAlmacenamiento({ pestañas, accion }) {
   const [rango, setRango] = useState(() => ({ desde: menos(hoy(), 13), hasta: hoy() }));
-  const qs = new URLSearchParams(rango).toString();
+  // filtros iguales a Análisis detallado (selección múltiple)
+  const [filtros, setFiltros] = useState({});
+  const fSel = Object.fromEntries(Object.entries(filtros).filter(([, s]) => s.size).map(([kk, s]) => [kk, [...s]]));
+  const fj = JSON.stringify(fSel);
+  const qs = new URLSearchParams({ ...rango, ...(fj !== '{}' ? { f: fj } : {}) }).toString();
   const d = useCarga(() => api.get(`/almacenamiento/control?${qs}`), [qs]);
   const [sel, setSel] = useState(null);
   const [buscar, setBuscar] = useState('');
@@ -57,7 +67,8 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
   if (!r) return <>{head()}<Cargando error={d.error} /></>;
   if (!r.cargado) return <>{head()}<p className="empty">Aún no hay una foto de lo pendiente por almacenar.</p></>;
 
-  const k = r.kpi, f = r.foto.clases, totF = f.flujo.u + f.atraso.u + f.detenido.u;
+  const k = r.kpi, f = r.foto.clases, totF = f.flujo.u + f.atraso.u + f.detenido.u + f.acta.u + f.liquidacion.u;
+  const cerr = { u: f.acta.u + f.liquidacion.u, costo: f.acta.costo + f.liquidacion.costo };
   const nv = NIVEL[k.nivel] || ['', '—', 'Sin datos'];
   const nombreTipo = (t) => r.tipos[t]?.nombre || t;
   return (
@@ -75,12 +86,39 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
                 onClick={() => setRango({ desde: menos(hoy(), n), hasta: hoy() })}>{l}</button>)}
             </div></div>
         </div>
+        <form className="field ctl-buscar" style={{ width: 'auto' }} onSubmit={(e) => { e.preventDefault(); setSel(buscar.trim().toUpperCase() || null); }}>
+          <span>Historia de un ASN, iLPN o pallet</span>
+          <div className="row" style={{ gap: 6 }}>
+            <input type="text" value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="ASN, iLPN o PINT" aria-label="ASN, iLPN o PINT" />
+            <button type="submit" className="btn">Buscar</button>
+          </div>
+        </form>
         <dl className="ctl-plazos">
           <dt>Plazo para almacenar</dt>
           <dd>{Object.values(r.tipos).map((t) => <span key={t.nombre}>{t.nombre} <b>{t.plazo} h</b></span>)}</dd>
           <dt>Meta</dt><dd><span><b>{pc(r.meta.verde)}</b> almacenado en plazo</span></dd>
         </dl>
+        <div className="ctl-filtros" aria-label="Filtros">
+          {r.dims.map(([kk, l]) => {
+            const ops = r.opciones[kk] || [];
+            return <Segmentador key={kk} label={l} valores={ordenar(ops.map((o) => o.v))} sel={filtros[kk] || new Set()}
+              etiqueta={(v) => (v === r.vacio ? 'Sin dato' : v)} conDatos={new Set(ops.filter((o) => o.unidades > 0).map((o) => o.v))}
+              onChange={(s) => setFiltros({ ...filtros, [kk]: s })} />;
+          })}
+          {Object.keys(fSel).length > 0 && <button type="button" className="ghost" onClick={() => setFiltros({})}>Limpiar filtros ({Object.keys(fSel).length})</button>}
+          {Object.keys(fSel).some((kk) => !r.enRecibido.includes(kk)) && (
+            <p className="hint" style={{ margin: 0, flexBasis: '100%' }}>Zona, Responsable, Año, Mes y Día filtran todo. Los demás filtros solo se aplican a lo pendiente
+              (foto actual, fuera de plazo, stock detenido y sus alertas): lo ya almacenado no trae esos datos.</p>)}
+        </div>
       </div>
+      {sel && (
+        <div ref={ficha} style={{ scrollMarginTop: 12 }}>
+          <Card title={`Historia de ${sel}`} actions={<button type="button" className="ghost" onClick={() => { setSel(null); setBuscar(''); }}>Cerrar</button>}
+            hint="Todo su recorrido en Active (SEG_ALM_ACTIVE), sin límite de período: recepción, paletizado, pick-drop, almacenamiento, divisiones, salidas, merma y dónde está según la foto de pendientes.">
+            <Historia clave={sel} ir={ver} nombreTipo={nombreTipo} />
+          </Card>
+        </div>
+      )}
 
       {/* Nivel 1: dirección */}
       <section className={`card ctl-sem ${nv[0]}`} aria-label="Estado general">
@@ -90,7 +128,7 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
           Del {dmy(r.rango.desde)} al {dmy(r.rango.hasta)} se recibieron <b>{N(k.recibido.u)} u.</b> en {N(k.recibido.ilpn)} iLPN.
           {' '}Hoy hay <b>{N(f.atraso.u)} u. fuera de plazo</b> ({$M(f.atraso.costo)}) y <b>{N(k.conDif.ilpn)} iLPN con diferencia</b> ({N(k.conDif.u)} u.).
           {' '}{N(k.asnVencidos)} de {N(k.asns)} ASN siguen abiertos fuera de plazo o con diferencia.
-          {' '}El stock detenido (zonas {r.zonasDetenido.join(', ')} y extracciones) suma {N(f.detenido.u)} u. ({$M(f.detenido.costo)}) y se muestra aparte.
+          {' '}Se muestran aparte el stock detenido ({N(f.detenido.u)} u., {$M(f.detenido.costo)}) y las extracciones ya cerradas, pendientes de acta de cobro o en liquidación ({N(cerr.u)} u., {$M(cerr.costo)}).
         </p>
       </section>
       <Kpis items={[
@@ -111,7 +149,9 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
         <Card className="s4" title="Lo pendiente ahora" hint="Foto actual de lo pendiente por almacenar, separada según si es flujo normal, atraso o stock que no es flujo de recepción.">
           <ul className="ctl-pend">
             {[['flujo', 'Flujo en plazo', '--blue', 'Recibido hace poco, dentro de plazo.'], ['atraso', 'Fuera de plazo', '--red', 'Ya debió almacenarse: es lo que hay que mover.'],
-              ['detenido', 'Stock detenido', '--slate', `Zonas ${r.zonasDetenido.join(', ')} y origen EXTRACCIÓN: se gestiona como inventario.`]].map(([c, l, col, a]) => {
+              ['detenido', 'Stock detenido', '--slate', `Zonas ${r.zonasDetenido.join(', ')} y extracciones en otras zonas: se gestiona como inventario.`],
+              ['acta', 'Cerrado · pendiente de acta de cobro', '--violet', `Extracciones en ${r.zonasActa.join(', ')}.`],
+              ['liquidacion', 'Cerrado · liquidación', '--yellow', `Extracciones en ${r.zonaLiquidacion}.`]].map(([c, l, col, a]) => {
               const p = totF ? f[c].u / totF : 0;
               return (
                 <li key={c}>
@@ -143,24 +183,21 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
           <TablaOrden filas={r.foto.atrasoPorResp} inicial={['u', -1]} max={10} clave={(x) => x.k} cols={[
             ['k', 'Responsable', false, W], ['ilpn', 'iLPN', true, N], ['u', 'Unidades', true, N], ['costo', 'Costo', true, $M], ['horas_max', 'Más antiguo', true, horasTxt], ['zonas', 'Zonas', false, W]]} />
         </Card>
-        <Card className="s6" title="Stock detenido por zona" hint="No es flujo de recepción: merma, perdidos, RCI, TRT, 0INA y extracciones. Se gestiona como inventario.">
+        <Card className="s6" title="Stock detenido por zona" hint="No es flujo de recepción: merma, perdidos, RCI, TRT, 0INA y extracciones que no están cerradas. Se gestiona como inventario.">
           <TablaOrden filas={r.foto.detenidoPorZona} inicial={['u', -1]} max={10} clave={(x) => x.k} cols={[
             ['k', 'Zona'], ['ilpn', 'iLPN', true, N], ['u', 'Unidades', true, N], ['costo', 'Costo', true, $M], ['mas30', 'Más de 30 días', true, N], ['horas_max', 'Más antiguo', true, horasTxt]]} />
+        </Card>
+      </div>
+      <div className="grid">
+        <Card className="s12" title="Extracciones cerradas: actas de cobro y liquidación" hint={`Stock de origen EXTRACCIÓN que ya no es pendiente operativo: en ${r.zonasActa.join(', ')} queda pendiente del acta de cobro; en ${r.zonaLiquidacion} va a liquidación.`}>
+          {r.foto.cerradoPorZona.length ? <TablaOrden filas={r.foto.cerradoPorZona} inicial={['u', -1]} max={12} clave={(x) => x.k} cols={[
+            ['k', 'Zona'], ['situacion', 'Situación', false, (v) => <span className={`pill ${v === 'Liquidación' ? 'mid' : ''}`}>{v}</span>], ['ilpn', 'iLPN', true, N], ['u', 'Unidades', true, N],
+            ['costo', 'Costo', true, $M], ['mas30', 'Más de 30 días', true, N], ['horas_max', 'Más antiguo', true, horasTxt]]} /> : <p className="empty">No hay extracciones cerradas con estos filtros.</p>}
         </Card>
       </div>
 
       {/* Nivel 3: cierre por ASN e iLPN */}
       <Asns r={r} ver={ver} nombreTipo={nombreTipo} />
-      <div ref={ficha} style={{ scrollMarginTop: 12 }}>
-        <Card title="Historia de un ASN, iLPN o pallet" hint="Todo su recorrido en Active (SEG_ALM_ACTIVE), sin límite de período: recepción, paletizado, pick-drop, almacenamiento, divisiones, salidas, merma y dónde está según la foto de pendientes.">
-          <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); setSel(buscar.trim().toUpperCase() || null); }}>
-            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="ASN, iLPN o PINT" aria-label="ASN, iLPN o PINT" style={{ maxWidth: 240 }} />
-            <button type="submit" className="btn">Buscar</button>
-            {sel && <button type="button" className="ghost" onClick={() => { setSel(null); setBuscar(''); }}>Cerrar</button>}
-          </form>
-          {sel && <Historia clave={sel} ir={ver} nombreTipo={nombreTipo} />}
-        </Card>
-      </div>
     </>
   );
 }
@@ -223,7 +260,7 @@ function Asns({ r, ver, nombreTipo }) {
 }
 
 // Historia de un ASN, iLPN o pallet: resumen, sus iLPN (con origen, hijos y pallet) y la línea de tiempo con las esperas entre pasos
-const ETAPA_COLOR = { 'Recepción': '--blue', 'Creación': '--blue', 'Extracción': '--slate', 'Paletizado': '--teal', 'Pick-drop': '--yellow', 'Almacenado': '--green',
+const ETAPA_COLOR = { 'Recepción': '--blue', 'Creación': '--blue', 'Extracción': '--slate', 'Paletizado': '--teal', 'Pick-drop': '--yellow', 'Movimiento': '--teal', 'Almacenado': '--green',
   'División': '--violet', 'Salida': '--slate', 'Merma': '--red', 'Pendiente': '--red', 'Conteo': '--muted', 'Ajuste': '--muted', 'Otro': '--muted' };
 const esperaTxt = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${(Math.round(h * 10) / 10).toString().replace('.', ',')} h` : `${(h / 24).toFixed(1).replace('.', ',')} días`);
 const hMs = (s) => new Date(String(s).replace(' ', 'T')).getTime();
@@ -260,6 +297,7 @@ function Historia({ clave, ir, nombreTipo }) {
             <div><dt>{x.tipo === 'pallet' ? 'Pallet' : 'iLPN'}</dt><dd>{x.buscar}</dd></div>
             {ppal.sku && <div><dt>SKU</dt><dd>{ppal.sku}{ppal.descripcion ? ` · ${ppal.descripcion}` : ''}</dd></div>}
             {ppal.u !== null && <div><dt>Unidades</dt><dd>{N(ppal.u)}</dd></div>}
+            {!ppal.recibido && ppal.creado && <div><dt>Creado</dt><dd>{fh(ppal.creado)}</dd></div>}
             {ppal.recibido && <div><dt>Recibido</dt><dd>{fh(ppal.recibido)} · {nombreTipo(ppal.tipo)} (plazo {ppal.plazo} h)</dd></div>}
             {ppal.origen && <div><dt>Origen</dt><dd>{ppal.origen}</dd></div>}
             {ppal.asn && <div><dt>ASN</dt><dd>{ilpnLink(ppal.asn)}</dd></div>}
@@ -269,7 +307,10 @@ function Historia({ clave, ir, nombreTipo }) {
             {ppal.pallet && <div><dt>Pallet</dt><dd>{ilpnLink(ppal.pallet)}</dd></div>}
             {ppal.responsable && <div><dt>Responsable</dt><dd>{ppal.responsable}</dd></div>}
           </dl>
-          {ppal.usosPrevios > 0 && <p className="hint" style={{ margin: 0 }}>Este código de iLPN tuvo {ppal.usosPrevios} uso{ppal.usosPrevios > 1 ? 's' : ''} anterior{ppal.usosPrevios > 1 ? 'es' : ''} en Active; se muestra solo el actual.</p>}
+          {ppal.usosPrevios > 0 && <p className="hint" style={{ margin: 0 }}>Este código de iLPN tuvo {ppal.usosPrevios} uso{ppal.usosPrevios > 1 ? 's' : ''} anterior{ppal.usosPrevios > 1 ? 'es' : ''} en Active (otro SKU u otro ASN): se muestra solo el actual.</p>}
+          {ppal.sinRecepcion && <p className="hint" style={{ margin: 0 }}>{ppal.creado && x.activeHasta && ppal.creado > x.activeHasta
+            ? <>La recepción de este iLPN aún no llega en los archivos de Active (cargados hasta {fh(x.activeHasta)}); la antigüedad se mide desde su creación.</>
+            : <>No tiene recepción en Active para este uso del código; la antigüedad se mide desde su creación (FECHA_CREAC).</>}</p>}
         </div>
       )}
       {x.ilpns.length > 1 && (

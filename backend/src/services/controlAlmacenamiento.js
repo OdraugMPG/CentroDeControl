@@ -11,6 +11,7 @@
 import { q } from '../db.js';
 import { libro } from '../gestion/services/tareas.js';
 import { mapaEmpresas } from './usuariosEmpresa.js';
+import { DIMS as DIMS_PEND } from './pendiente.js';
 
 export const TIPOS = {
   recepcion: { nombre: 'Recepción', plazo: 24 }, traspaso: { nombre: 'Traspaso', plazo: 24 },
@@ -19,6 +20,10 @@ export const TIPOS = {
 const TIPO_TRX = { Recepcion: 'recepcion', Recibo_Nacional_Col: 'recepcion', Recepcion_Traspaso: 'traspaso', Recepcion_Importado: 'importado', Devolucion: 'devolucion' };
 const TIPO_ORIGEN = { PROVEEDOR: 'recepcion', ORIGEN_CD: 'traspaso', RETORNO: 'devolucion', DEVOLUCIONES: 'devolucion' };
 export const ZONAS_DETENIDO = ['MER', 'PER', 'RCI', 'TRT', '0INA'];
+// extracciones (origen EXTRACCIÓN) ya cerradas: en estas zonas quedan pendientes del acta de cobro; en TRI van a liquidación
+export const ZONAS_ACTA = ['PER', 'PIA', 'EXT', 'INI', 'PJI', 'IAA', 'HOS', 'FIC', 'RCI', 'EM1'];
+export const ZONA_LIQUIDACION = 'TRI';
+const claseExtraccion = (x) => (x.origen !== 'EXTRACCIÓN' ? null : ZONAS_ACTA.includes(x.zona) ? 'acta' : x.zona === ZONA_LIQUIDACION ? 'liquidacion' : null);
 const ORIGEN_DETENIDO = 'EXTRACCIÓN';
 export const META = { verde: 0.95, amarillo: 0.85 };   // % de lo recibido almacenado dentro de plazo
 const FINAL = new Set(['ALM_USER', 'Almacenamiento_OSR', 'ALM_SYSTEM']);
@@ -54,6 +59,7 @@ const fechaOk = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
 const hoy = () => new Date().toLocaleDateString('sv-SE');
 const menosDias = (f, n) => { const d = new Date(`${f}T12:00:00`); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
 const pctil = (a, p) => { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
+const normU = (u) => (u ? String(u).replace(/-/g, '').toUpperCase() : null);
 const prefijo = (u) => (u ? String(u).replace(/-/g, '').toUpperCase().slice(0, 3) : null);
 
 async function calcular(desde, hasta) {
@@ -62,7 +68,7 @@ async function calcular(desde, hasta) {
     (SELECT to_char(max(f_mod), '${F}') FROM recepcion_almacenado) AS alm_hasta FROM actividad_alm`);
   // 1) lo recibido en el rango: una fila por iLPN
   const { rows: R } = await q(`SELECT contenedor AS ilpn, (array_agg(trx ORDER BY fecha_act))[1] AS trx, sum(cantidad)::float8 AS u,
-      to_char(min(fecha_act), '${F}') AS t, (array_agg(usuario ORDER BY fecha_act))[1] AS usuario, max(sku) AS sku, count(DISTINCT sku)::int AS skus
+      to_char(min(fecha_act), '${F}') AS t, (array_agg(usuario ORDER BY fecha_act))[1] AS usuario, (array_agg(ubic_obj ORDER BY fecha_act))[1] AS ubic_rec, max(sku) AS sku, count(DISTINCT sku)::int AS skus
     FROM actividad_alm WHERE tipo_trx = 'Receive' AND contenedor IS NOT NULL AND fecha_act >= $1::date AND fecha_act < $2::date + 1 GROUP BY 1`, [desde, hasta]);
   // 2) sus movimientos posteriores y los de sus iLPN hijos (hasta 4 generaciones)
   const sel = `a.contenedor, a.cont_nuevo, a.tipo_trx, a.trx, a.cantidad::float8 AS c, to_char(a.fecha_act, '${F}') AS f, a.usuario, a.ubic_obj`;
@@ -87,7 +93,8 @@ async function calcular(desde, hasta) {
   const [{ rows: P }, { rows: AL }] = await Promise.all([
     carga ? q(`SELECT ilpn, sum(qty)::int AS u, max(zona) AS zona, max(ubicacion) AS ubicacion, max(origen) AS origen, max(asn) AS asn, max(responsable) AS responsable,
         coalesce(sum(costo_lpn), 0)::float8 AS costo, to_char(min(coalesce(fecha_creac, fecha_mod)), '${F}') AS creado, max(sku) AS sku, max(descripcion) AS descripcion,
-        max(desc_depto) AS depto, max(cd) AS cd FROM alm_pendiente WHERE carga_id = $1 AND ilpn IS NOT NULL GROUP BY 1`, [carga.id]) : { rows: [] },
+        max(desc_depto) AS depto, max(desc_depto) AS desc_depto, max(cd) AS cd, max(anio) AS anio, max(mes) AS mes, max(dia) AS dia,
+        max(empresa_usuario) AS empresa_usuario, max(level) AS level, max(temporada) AS temporada, max(cd_desde) AS cd_desde FROM alm_pendiente WHERE carga_id = $1 AND ilpn IS NOT NULL GROUP BY 1`, [carga.id]) : { rows: [] },
     ids.length ? q(`SELECT a.lpn, max(a.asn) AS asn, to_char(min(a.f_mod), '${F}') AS f, sum(a.qty)::int AS u, max(a.ubicacion) AS ubic, max(a.usuario) AS usuario
         FROM recepcion_almacenado a JOIN unnest($1::text[]) r(id) ON a.lpn = r.id GROUP BY 1`, [ids]) : { rows: [] },
   ]);
@@ -103,9 +110,12 @@ async function calcular(desde, hasta) {
   const actMax = hDe(cob.hasta) || 0, almMax = hDe(cob.alm_hasta) || 0;
   const evid = Math.min(Math.max(actMax, almMax), corte);   // hasta dónde llegan los datos de almacenamiento
   // responsable por zona (el más frecuente en la foto), para las alertas de iLPN que ya no están en la foto
-  const respZona = {};
-  { const c = {}; for (const x of P) if (x.zona && x.responsable) { const k = `${x.zona}|${x.responsable}`; c[k] = (c[k] || 0) + 1; }
-    const mejor = {}; for (const [k, n] of Object.entries(c)) { const [z, r] = k.split('|'); if (!mejor[z] || n > mejor[z]) { mejor[z] = n; respZona[z] = r; } } }
+  // y por ubicación (el responsable se asigna por ubicación): para lo ya almacenado se usa la ubicación intermedia donde esperó
+  const masFrecuente = (clave) => { const c = new Map(); for (const x of P) { const k = clave(x); if (k && x.responsable) { const m = c.get(k) || c.set(k, {}).get(k); m[x.responsable] = (m[x.responsable] || 0) + 1; } }
+    return Object.fromEntries([...c].map(([k, m]) => [k, Object.entries(m).sort((a, b) => b[1] - a[1])[0][0]])); };
+  const respZona = masFrecuente((x) => x.zona);
+  const respUbic = masFrecuente((x) => normU(x.ubicacion));
+  const respDe = (u) => (u ? respUbic[normU(u)] || respZona[prefijo(u)] || null : null);
 
   // estado de un iLPN: pendiente, almacenado (con su hora), salida directa, solo pick-drop o sin rastro; si se dividió, el peor de sus hijos
   const estadoDe = (id, prof, visto) => {
@@ -113,9 +123,13 @@ async function calcular(desde, hasta) {
     visto.add(id);
     const ms = mov.get(id) || [];
     const ult = ms[ms.length - 1] || null;
-    if (pend.has(id)) return { e: 'pendiente', id, ult, p: pend.get(id) };
     const fins = ms.filter((m) => FINAL.has(m.trx));
     const a = alm.get(id);
+    // Active reutiliza códigos de iLPN: si en la foto se creó más de 1 h después de su almacenamiento final, es otro uso del código
+    const pp = pend.get(id);
+    const finUlt = [fins[fins.length - 1]?.f, a?.f].filter(Boolean).sort().pop();
+    const otroUso = pp && finUlt && pp.creado && hDe(pp.creado) - hDe(finUlt) > 3600e3;
+    if (pp && !otroUso) return { e: 'pendiente', id, ult, p: pp };
     if (fins.length || a) {
       const fin = fins[fins.length - 1];
       const t = [fin?.f, a?.f].filter(Boolean).sort().pop();
@@ -171,24 +185,30 @@ async function calcular(desde, hasta) {
     const p = s.p || pend.get(r.ilpn) || null;
     const ultimo = s.ult || ms[ms.length - 1] || null;
     const zona = p?.zona || prefijo(s.ubic || ultimo?.ubic_obj);
+    const pdk = [...(s.id !== r.ilpn ? mov.get(s.id) || [] : []), ...ms].filter((m) => m.trx === 'ALM_PICKDROP').map((m) => m.ubic_obj).find(Boolean);
     const asn = p?.asn || alm.get(r.ilpn)?.asn || (s.id !== r.ilpn ? (pend.get(s.id)?.asn || alm.get(s.id)?.asn) : null) || null;
     return {
       ilpn: r.ilpn, tipo, plazo, u: r.u, sku: r.sku, skus: r.skus, t_rec: r.t, dia: r.t.slice(0, 10), usuario_rec: r.usuario,
       e, horas: r1(horas), t_cierre: s.e === 'almacenado' || s.e === 'salida' ? s.t : null, asn,
       zona, ubic: p?.ubicacion || s.ubic || ultimo?.ubic_obj || null, ult_trx: ultimo?.trx || null, ult_f: ultimo?.f || null, ult_usuario: s.usuario || ultimo?.usuario || null,
-      responsable: p?.responsable || (zona && respZona[zona]) || null, costo: p?.costo || null, u_alm: uAlm, falta: falta === null ? null : r1(falta),
+      responsable: p?.responsable || respDe(pdk) || respDe(r.ubic_rec) || (zona && respZona[zona]) || null, costo: p?.costo || null, u_alm: uAlm, falta: falta === null ? null : r1(falta),
       hijos: s.hijos || 0, via: s.id !== r.ilpn ? s.id : null,
+      // para los filtros: la zona donde esperó (pendiente o pick-drop) y año, mes y día de la recepción
+      zona_f: p?.zona || prefijo(pdk) || prefijo(r.ubic_rec) || zona || null,
+      anio: r.t.slice(0, 4), mes: String(Number(r.t.slice(5, 7))), dia: String(Number(r.t.slice(8, 10))),
     };
   });
 
   // 5) foto actual de lo pendiente: flujo en plazo, atraso y detenido
   const foto = P.map((x) => {
-    const rp = recDe.get(x.ilpn) || recPend.get(x.ilpn);
+    const rp0 = recDe.get(x.ilpn) || recPend.get(x.ilpn);
+    // la recepción de un uso anterior del código no cuenta: la antigüedad se mide desde FECHA_CREAC
+    const rp = rp0 && (!x.creado || hDe(rp0.t) >= hDe(x.creado) - 24 * 3600e3) ? rp0 : null;
     const tipo = (rp && TIPO_TRX[rp.trx]) || TIPO_ORIGEN[x.origen] || 'recepcion';
     const desdeT = hDe(rp?.t) || hDe(x.creado);
     const horas = desdeT ? Math.max(0, (corte - desdeT) / 3600e3) : null;
     const detenido = ZONAS_DETENIDO.includes(x.zona) || x.origen === ORIGEN_DETENIDO;
-    const clase = detenido ? 'detenido' : horas !== null && horas > TIPOS[tipo].plazo ? 'atraso' : 'flujo';
+    const clase = claseExtraccion(x) || (detenido ? 'detenido' : horas !== null && horas > TIPOS[tipo].plazo ? 'atraso' : 'flujo');
     return { ...x, tipo, plazo: TIPOS[tipo].plazo, desde: rp?.t || x.creado, horas: r1(horas), clase };
   });
 
@@ -214,13 +234,38 @@ async function obtener(p = {}) {
   return prom;
 }
 
+// Filtros iguales a Análisis detallado (lista de valores por dimensión; vacío = todos). Sobre la foto de pendientes aplican todos;
+// sobre lo recibido solo los que se conocen de cada iLPN: zona donde esperó, responsable (de esa ubicación) y año, mes y día de la recepción.
+const VACIO = '(vacío)';
+const EN_RECIBIDO = { zona: 'zona_f', responsable: 'responsable', anio: 'anio', mes: 'mes', dia: 'dia' };
+const val = (x, k) => (x[k] === null || x[k] === undefined || x[k] === '' ? VACIO : String(x[k]));
+function limpiarFiltros(f0) {
+  const f = {};
+  for (const [k] of DIMS_PEND) { const v = f0?.[k]; if (Array.isArray(v) && v.length) f[k] = new Set(v.map(String)); }
+  return f;
+}
+const pasaFoto = (x, f, sin = null) => Object.entries(f).every(([k, s]) => k === sin || s.has(val(x, k)));
+const pasaRec = (x, f) => Object.entries(f).every(([k, s]) => !EN_RECIBIDO[k] || s.has(val(x, EN_RECIBIDO[k])));
+export function aplicarFiltros(B, f0) {
+  const f = limpiarFiltros(f0);
+  return { f, filas: B.filas.filter((x) => pasaRec(x, f)), foto: B.foto.filter((x) => pasaFoto(x, f)) };
+}
+function opcionesFiltros(B, f) {
+  return Object.fromEntries(DIMS_PEND.map(([k]) => {
+    const m = new Map();
+    for (const x of B.foto) { const v = val(x, k); m.set(v, (m.get(v) || 0) + (pasaFoto(x, f, k) ? x.u : 0)); }
+    if (EN_RECIBIDO[k]) for (const x of B.filas) { const v = val(x, EN_RECIBIDO[k]); if (!m.has(v)) m.set(v, 0); }
+    return [k, [...m].map(([v, unidades]) => ({ v, unidades }))];
+  }));
+}
+
 const nuevo = () => ({ ilpn: 0, u: 0 });
 const sumar = (o, x) => { o.ilpn++; o.u += x.u || 0; return o; };
 
 /** Resumen para la vista: KPI, tendencia diaria, por tipo, foto actual, alertas y cierre por ASN */
 export async function controlAlmacenamiento(p = {}, { todas = false } = {}) {
   const B = await obtener(p);
-  const { filas, foto } = B;
+  const { f, filas, foto } = aplicarFiltros(B, p.f);
   // KPI de lo recibido: cumplimiento en unidades sobre lo que ya debía estar almacenado
   const porE = Object.fromEntries(ESTADOS.map(([k]) => [k, nuevo()]));
   for (const x of filas) sumar(porE[x.e], x);
@@ -249,7 +294,7 @@ export async function controlAlmacenamiento(p = {}, { todas = false } = {}) {
   }).filter((x) => x.ilpn);
 
   // foto actual
-  const clases = { flujo: { ilpn: 0, u: 0, costo: 0 }, atraso: { ilpn: 0, u: 0, costo: 0 }, detenido: { ilpn: 0, u: 0, costo: 0 } };
+  const clases = { flujo: { ilpn: 0, u: 0, costo: 0 }, atraso: { ilpn: 0, u: 0, costo: 0 }, detenido: { ilpn: 0, u: 0, costo: 0 }, acta: { ilpn: 0, u: 0, costo: 0 }, liquidacion: { ilpn: 0, u: 0, costo: 0 } };
   for (const x of foto) { const c = clases[x.clase]; c.ilpn++; c.u += x.u; c.costo += x.costo; }
   const agrupar = (l, clave, extra = () => ({})) => {
     const m = new Map();
@@ -265,6 +310,7 @@ export async function controlAlmacenamiento(p = {}, { todas = false } = {}) {
   };
   const atraso = foto.filter((x) => x.clase === 'atraso');
   const detenido = foto.filter((x) => x.clase === 'detenido');
+  const cerrado = foto.filter((x) => x.clase === 'acta' || x.clase === 'liquidacion');
 
   // alertas: lo pendiente fuera de plazo (foto actual) y los iLPN recibidos sin cierre correcto
   const alertas = [
@@ -303,13 +349,15 @@ export async function controlAlmacenamiento(p = {}, { todas = false } = {}) {
   const cumpl = base ? porE.alm_ok.u / base : null;
   const nivel = cumpl === null ? null : cumpl >= META.verde && !porE.sin_rastro.ilpn && !porE.diferencia.ilpn ? 'ok' : cumpl >= META.amarillo ? 'mid' : 'bad';
   return {
-    cargado: !!B.carga, carga: B.carga, cobertura: B.cob, rango: { desde: B.desde, hasta: B.hasta }, calculado: B.calculado,
-    tipos: TIPOS, estados: ESTADOS.map(([k, n, g, a]) => ({ k, n, g, a })), estadosAsn: ESTADOS_ASN.map(([k, n, a]) => ({ k, n, a })), meta: META, zonasDetenido: ZONAS_DETENIDO,
+    cargado: !!B.carga, carga: B.carga, dims: DIMS_PEND, vacio: VACIO, enRecibido: Object.keys(EN_RECIBIDO), opciones: opcionesFiltros(B, f),
+    filtros: Object.fromEntries(Object.entries(f).map(([k, s]) => [k, [...s]])), cobertura: B.cob, rango: { desde: B.desde, hasta: B.hasta }, calculado: B.calculado,
+    tipos: TIPOS, estados: ESTADOS.map(([k, n, g, a]) => ({ k, n, g, a })), estadosAsn: ESTADOS_ASN.map(([k, n, a]) => ({ k, n, a })), meta: META, zonasDetenido: ZONAS_DETENIDO, zonasActa: ZONAS_ACTA, zonaLiquidacion: ZONA_LIQUIDACION,
     kpi: { recibido, cumpl, nivel, base: { u: base, ilpn: baseI }, porE, p50: r1(pctil(tiempos, 0.5)), p90: r1(pctil(tiempos, 0.9)),
       conDif: ['diferencia', 'sin_rastro', 'sin_final'].reduce((o, k) => ({ ilpn: o.ilpn + porE[k].ilpn, u: o.u + porE[k].u }), nuevo()),
       asnVencidos: asnEst.vencido + asnEst.diferencia, asns: porAsn.length, sinAsn },
     porDia, porTipo,
-    foto: { clases, atrasoPorResp: agrupar(atraso, (x) => x.responsable), atrasoPorZona: agrupar(atraso, (x) => x.zona), detenidoPorZona: agrupar(detenido, (x) => x.zona) },
+    foto: { clases, atrasoPorResp: agrupar(atraso, (x) => x.responsable), atrasoPorZona: agrupar(atraso, (x) => x.zona), detenidoPorZona: agrupar(detenido, (x) => x.zona),
+      cerradoPorZona: agrupar(cerrado, (x) => x.zona, (x) => ({ situacion: x.clase === 'liquidacion' ? 'Liquidación' : 'Acta de cobro' })) },
     alertas: todas ? alertas : alertas.slice(0, 3000), totalAlertas: alertas.length,
     alertasPorTipo: ESTADOS.filter(([, , g]) => g).map(([k, n, g]) => ({ k, n, g, ilpn: alertas.filter((a) => a.e === k).length, u: alertas.filter((a) => a.e === k).reduce((s, a) => s + a.u, 0) })),
     porAsn: porAsn.sort((a, b) => ESTADOS_ASN.findIndex(([k]) => k === a.estado) - ESTADOS_ASN.findIndex(([k]) => k === b.estado) || (b.horas || 0) - (a.horas || 0)),
@@ -347,12 +395,13 @@ export async function archivoControl(p = {}) {
   const asn = [['ASN', 'Estado', 'Tipo de recepción', 'iLPN', 'Recibido', 'Almacenado', 'Pendiente', 'Diferencia', '% almacenado', 'Primera recepción', 'Último almacenamiento', 'Horas'],
     ...d.porAsn.map((x) => [x.asn, ESTADOS_ASN.find(([k]) => k === x.estado)[1], NT(x.tipo), x.ilpn, x.u, x.u_alm, x.u_pend, x.u_dif, x.pct === null ? '' : Math.round(x.pct * 1000) / 10, x.primera, x.ultimo || '', x.horas])];
   const ilpn = [['iLPN', 'Estado', 'Tipo de recepción', 'Plazo (h)', 'ASN', 'SKU', 'Unidades', 'Recibido', 'Usuario recepción', 'Cierre', 'Horas', 'Zona', 'Ubicación', 'Último movimiento', 'Fecha último movimiento', 'Usuario', 'Responsable', 'Almacenadas', 'Faltan', 'iLPN hijos', 'Estado según el hijo'],
-    ...B.filas.map((x) => [x.ilpn, EST[x.e].n, NT(x.tipo), x.plazo, x.asn || '', x.sku || '', x.u, x.t_rec, x.usuario_rec || '', x.t_cierre || '', x.horas, x.zona || '', x.ubic || '', x.ult_trx || '', x.ult_f || '', x.ult_usuario || '', x.responsable || '', x.u_alm ?? '', x.falta ?? '', x.hijos || '', x.via || ''])];
+    ...aplicarFiltros(B, p.f).filas.map((x) => [x.ilpn, EST[x.e].n, NT(x.tipo), x.plazo, x.asn || '', x.sku || '', x.u, x.t_rec, x.usuario_rec || '', x.t_cierre || '', x.horas, x.zona || '', x.ubic || '', x.ult_trx || '', x.ult_f || '', x.ult_usuario || '', x.responsable || '', x.u_alm ?? '', x.falta ?? '', x.hijos || '', x.via || ''])];
   const grupo = (l, t) => [[t, 'iLPN', 'Unidades', 'Costo', 'Más antiguo (h)', 'Más de 30 días (u.)', 'Zonas'], ...l.map((x) => [x.k, x.ilpn, x.u, x.costo, x.horas_max, x.mas30, x.zonas])];
   return {
     buffer: libro([['Alertas', al, [9, 30, 14, 14, 13, 12, 9, 18, 8, 8, 8, 14, 22, 12, 50]], ['Cierre por ASN', asn, [16, 22, 13, 7, 10, 10, 10, 10, 10, 18, 18, 8]],
       ['iLPN recibidos', ilpn, [14, 30, 13, 8, 14, 12, 9, 18, 14, 18, 8, 7, 14, 22, 18, 14, 22, 10, 8, 8, 14]],
-      ['Atraso por responsable', grupo(d.foto.atrasoPorResp, 'Responsable'), [26, 8, 10, 14, 12, 12, 30]], ['Stock detenido', grupo(d.foto.detenidoPorZona, 'Zona'), [12, 8, 10, 14, 12, 12, 30]]]),
+      ['Atraso por responsable', grupo(d.foto.atrasoPorResp, 'Responsable'), [26, 8, 10, 14, 12, 12, 30]], ['Stock detenido', grupo(d.foto.detenidoPorZona, 'Zona'), [12, 8, 10, 14, 12, 12, 30]],
+      ['Actas y liquidación', [['Zona', 'Situación', 'iLPN', 'Unidades', 'Costo', 'Más antiguo (h)', 'Más de 30 días (u.)'], ...d.foto.cerradoPorZona.map((x) => [x.k, x.situacion, x.ilpn, x.u, x.costo, x.horas_max, x.mas30])], [12, 16, 8, 10, 14, 12, 12]]]),
     nombre: `Control_por_almacenar_${d.rango.desde}_${d.rango.hasta}.xlsx`,
   };
 }
@@ -395,6 +444,7 @@ export async function historiaControl(texto) {
   if (!t) return { vacio: true };
   const { rows: [carga] } = await q(`SELECT id, corte FROM cargas WHERE tipo = 'pendiente' ORDER BY id DESC LIMIT 1`);
   const corte = carga ? new Date(carga.corte).getTime() : Date.now();
+  const { rows: [{ h: actHasta }] } = await q(`SELECT to_char(max(fecha_act), '${F}') AS h FROM actividad_alm`);
   // 1) qué se buscó: ASN (en la foto o en lo almacenado), pallet PINT o iLPN
   let tipo = 'ilpn', asn = null;
   const base = new Set();
@@ -435,7 +485,8 @@ export async function historiaControl(texto) {
   const [{ rows: MP }, { rows: P }, { rows: AL }, { rows: ME }, emp] = await Promise.all([
     pints.length ? q(`SELECT ${sel} FROM actividad_alm WHERE contenedor = ANY($1) ORDER BY fecha_act LIMIT 5000`, [pints]) : { rows: [] },
     carga ? q(`SELECT ilpn, sku, descripcion, qty, zona, ubicacion, origen, asn, responsable, process, otros->>'DESDE' AS desde, otros->>'CREATED_BY' AS creado_por,
-        to_char(COALESCE(fecha_creac, fecha_mod), '${F}') AS creado, costo_lpn::float8 AS costo FROM alm_pendiente WHERE carga_id = $1 AND ilpn = ANY($2)`, [carga.id, ilpns]) : { rows: [] },
+        to_char(COALESCE(fecha_creac, fecha_mod), '${F}') AS creado, to_char(fecha_mod, '${F}') AS modif, otros->>'UPDATED_BY' AS actualizado_por,
+        costo_lpn::float8 AS costo FROM alm_pendiente WHERE carga_id = $1 AND ilpn = ANY($2)`, [carga.id, ilpns]) : { rows: [] },
     q(`SELECT lpn, asn, sku, qty, ubicacion, operacion, usuario, to_char(f_mod, '${F}') AS f FROM recepcion_almacenado WHERE lpn = ANY($1) ORDER BY f_mod`, [ilpns]),
     q(`SELECT lpn, sku, motivo, zona, area, cantidad::float8 AS cantidad, generador, empresa, num_acta, to_char(fecha, '${F}') AS f FROM merma WHERE lpn = ANY($1) ORDER BY fecha`, [ilpns]).catch(() => ({ rows: [] })),
     mapaEmpresas(),
@@ -447,8 +498,9 @@ export async function historiaControl(texto) {
   // el almacenamiento de ese ASN, la creación en la foto de pendientes o el último movimiento); los usos anteriores solo se cuentan
   const usosPrevios = new Map(), uHijo = new Map();
   const inicioDe = new Map();
+  const anclaAlm = (id) => (almDe.get(id) || []).filter((x) => !asn || String(x.asn || '').toUpperCase() === asn).map((x) => x.f).pop();
   const ancla = (id) => {
-    const a = (almDe.get(id) || []).filter((x) => !asn || String(x.asn || '').toUpperCase() === asn).map((x) => x.f).pop();
+    const a = anclaAlm(id);
     const p = (pend.get(id) || [])[0];
     const ms = mov.get(id) || [];
     return a || (p ? new Date(corte).toLocaleString('sv-SE').slice(0, 19) : ms.length ? ms[ms.length - 1].f : null);
@@ -459,9 +511,14 @@ export async function historiaControl(texto) {
     // inicio de esta vida: la primera recepción del último bloque de recepciones (varias filas por SKU), o la división desde el padre
     let ini = null;
     if (recs.length) { const ult = hDe(recs[recs.length - 1].f); ini = recs.filter((m) => ult - hDe(m.f) < 6 * 3600e3)[0].f; }
+    // pendiente en la foto sin una recepción de este uso (la recepción es de un uso anterior o aún no llega a Active): parte en FECHA_CREAC
+    const pc0 = (pend.get(id) || [])[0];
+    if (pc0?.creado && (!anclaAlm(id) || anclaAlm(id) < pc0.creado) && (!ini || hDe(ini) < hDe(pc0.creado) - 24 * 3600e3)) ini = pc0.creado;
     const padre = padreDe.get(id);
     if (!ini && padre) { const sp = (mov.get(padre) || []).filter((m) => HIJO.has(m.trx) && m.cont_nuevo === id); if (sp.length) ini = sp[0].f; }
-    if (ini) { inicioDe.set(id, ini); usosPrevios.set(id, ms.filter((m) => m.tipo_trx === 'Receive' && hDe(m.f) < hDe(ini) - 6 * 3600e3).length); mov.set(id, ms.filter((m) => m.f >= ini)); if (pallet.get(id)?.f < ini) pallet.delete(id); }
+    if (ini) { inicioDe.set(id, ini); usosPrevios.set(id, ms.filter((m) => m.tipo_trx === 'Receive' && hDe(m.f) < hDe(ini) - 6 * 3600e3).length); mov.set(id, ms.filter((m) => m.f >= ini)); if (pallet.get(id)?.f < ini) pallet.delete(id);
+      // lo almacenado de SQL de un uso anterior del código tampoco cuenta
+      if (almDe.has(id)) almDe.set(id, almDe.get(id).filter((x) => x.f >= ini)); }
   }
   for (const [id, ms] of mov) for (const m of ms) if (HIJO.has(m.trx) && m.cont_nuevo && m.cont_nuevo !== id) uHijo.set(m.cont_nuevo, (uHijo.get(m.cont_nuevo) || 0) + (m.c || 0));
 
@@ -481,7 +538,7 @@ export async function historiaControl(texto) {
     }
     const finAct = ms.some((m) => FINAL.has(m.trx)) || (pa && MP.some((m) => m.f >= pa.f && FINAL.has(m.trx)));
     for (const a of almDe.get(id) || []) if (!finAct) ev(id, a.f, 'Almacenado', `Almacenado en ${a.ubicacion || '—'}${a.operacion ? ` (${a.operacion})` : ''} ${a.qty} u.`, a.usuario, 'Almacenado SQL', { ubic: a.ubicacion });
-    for (const x of ME.filter((x) => String(x.lpn).toUpperCase() === id)) ev(id, x.f, 'Merma', `Registro de merma: ${x.motivo || '—'} · ${x.cantidad ?? '—'} u.${x.num_acta ? ` · acta ${x.num_acta}` : ''}${x.zona ? ` · ${x.zona}` : ''}`, x.generador, 'Base de merma');
+    for (const x of ME.filter((x) => String(x.lpn).toUpperCase() === id && (!inicioDe.get(id) || x.f >= inicioDe.get(id)))) ev(id, x.f, 'Merma', `Registro de merma: ${x.motivo || '—'} · ${x.cantidad ?? '—'} u.${x.num_acta ? ` · acta ${x.num_acta}` : ''}${x.zona ? ` · ${x.zona}` : ''}`, x.generador, 'Base de merma');
     // estado actual
     const recPropia = ms.find((m) => m.tipo_trx === 'Receive');
     // un iLPN hijo hereda la recepción de su padre (para medir el plazo)
@@ -496,8 +553,13 @@ export async function historiaControl(texto) {
     if (p) {
       const h = desdeT ? (corte - desdeT) / 3600e3 : null;
       const det = ZONAS_DETENIDO.includes(p.zona) || p.origen === ORIGEN_DETENIDO;
-      estado = `Pendiente en ${p.zona || '—'} ${p.ubicacion || ''}`.trim() + (det ? ' · stock detenido' : h !== null && h > plazo ? ' · fuera de plazo' : ' · en plazo');
-      clase = det || (h !== null && h > plazo) ? 'mid' : '';
+      const ce = claseExtraccion(p);
+      estado = ce === 'acta' ? `Cerrado · pendiente de acta de cobro (${p.zona})` : ce === 'liquidacion' ? `Cerrado · liquidación (${p.zona})`
+        : `Pendiente en ${p.zona || '—'} ${p.ubicacion || ''}`.trim() + (det ? ' · stock detenido' : h !== null && h > plazo ? ' · fuera de plazo' : ' · en plazo');
+      clase = ce ? '' : det || (h !== null && h > plazo) ? 'mid' : '';
+      // último cambio que registra la foto (FECHA_MOD, UPDATED_BY, PROCESS): explica movimientos aún no cargados de Active
+      if (p.modif && p.creado && hDe(p.modif) - hDe(p.creado) > 60e3 && !ms.some((m) => m.f >= p.modif))
+        ev(id, p.modif, 'Movimiento', `Último cambio en la foto${tipoExtraccion(p.process) ? ` (${tipoExtraccion(p.process)})` : ''}: queda en ${p.zona || '—'} ${p.ubicacion || ''}`.trim(), p.actualizado_por, 'Foto de pendientes', { ubic: p.ubicacion });
       ev(id, new Date(corte).toLocaleString('sv-SE').slice(0, 19), 'Pendiente', `Sigue en la foto de pendientes: ${p.zona || '—'} ${p.ubicacion || ''} · ${p.qty} u.`.trim(), p.responsable ? `Responsable: ${p.responsable}` : null, 'Foto de pendientes', { ahora: true });
     } else if (finF) { const h = desdeT ? (hDe(finF) - desdeT) / 3600e3 : null; estado = `Almacenado${h !== null ? (h > plazo ? ' fuera de plazo' : ' en plazo') : ''}`; clase = h !== null && h > plazo ? 'mid' : 'ok'; }
     else if (hijos.length) { estado = `Dividido en ${hijos.length} iLPN`; clase = ''; }
@@ -511,14 +573,14 @@ export async function historiaControl(texto) {
       sku: rec?.sku || p?.sku || ms.find((m) => m.sku)?.sku || null, descripcion: p?.descripcion || null,
       u: recPropia ? ms.filter((m) => m.tipo_trx === 'Receive').reduce((s, m) => s + (m.c || 0), 0) : p?.qty ?? (uHijo.get(id) || null),
       usosPrevios: usosPrevios.get(id) || 0,
-      recibido: rec?.f || null, tipo: rec ? tipoR : null, plazo: rec ? plazo : null, origen: p?.origen || null, asn: p?.asn || fa?.asn || null,
+      creado: p?.creado || null, sinRecepcion: !!p && !rec, recibido: rec?.f || null, tipo: rec ? tipoR : null, plazo: rec ? plazo : null, origen: p?.origen || null, asn: p?.asn || fa?.asn || null,
       almacenado: finF, horas, estado, clase, movs: ms.length, responsable: p?.responsable || null,
     };
   });
   eventos.sort((a, b) => a.f.localeCompare(b.f) || (a.ahora ? 1 : 0) - (b.ahora ? 1 : 0));
   const delAsn = resumen.filter((x) => base.has(x.ilpn));
   return {
-    buscar: t, tipo, asn, corte: carga?.corte || null, tipos: TIPOS,
+    buscar: t, tipo, asn, corte: carga?.corte || null, tipos: TIPOS, activeHasta: actHasta,
     totales: tipo === 'asn' ? { ilpn: delAsn.length, u: delAsn.reduce((s, x) => s + (x.u || 0), 0),
       almacenados: delAsn.filter((x) => /^Almacenado/.test(x.estado)).length, pendientes: delAsn.filter((x) => /^Pendiente/.test(x.estado)).length,
       otros: delAsn.filter((x) => !/^(Almacenado|Pendiente)/.test(x.estado)).length } : null,

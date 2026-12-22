@@ -81,7 +81,12 @@ r.get('/almacenamiento/pendiente', ah(async (req, res) => {
 }));
 // Control de cierre de lo recibido (iLPN y ASN), alertas y foto actual: rango por fecha de recepción (desde, hasta)
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
-const rangoControl = (qq) => ({ desde: FECHA_RE.test(qq.desde || '') ? qq.desde : null, hasta: FECHA_RE.test(qq.hasta || '') ? qq.hasta : null });
+// f: filtros en JSON, iguales a Análisis detallado ({ zona: [...], responsable: [...] })
+const rangoControl = (qq) => {
+  let f = {};
+  try { f = qq.f ? JSON.parse(String(qq.f)) : {}; } catch { throw bad('Filtros inválidos.'); }
+  return { desde: FECHA_RE.test(qq.desde || '') ? qq.desde : null, hasta: FECHA_RE.test(qq.hasta || '') ? qq.hasta : null, f: f && typeof f === 'object' ? f : {} };
+};
 r.get('/almacenamiento/control', ah(async (req, res) => { res.json(await controlAlmacenamiento(rangoControl(req.query))); }));
 r.get('/almacenamiento/control/detalle', ah(async (req, res) => { res.json(await detalleControl({ ...rangoControl(req.query), q: texto(req.query.q, 60) })); }));
 r.get('/almacenamiento/control/historia', ah(async (req, res) => { res.json(await historiaControl(texto(req.query.q, 60))); }));

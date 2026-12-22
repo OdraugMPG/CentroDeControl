@@ -10,7 +10,7 @@ const fmtCorte =t => new Date(t).toLocaleString('es-CL', { dateStyle: 'short', t
 
 const COLS = ['task_key', 'task_id', 'area', 'operacion', 'qty', 'f_mod', 'orden', 'nro_ola', 'jaula', 'flujo', 'fecha_compromiso',
   'tipo_ola', 'cd', 'tipo_od', 'region', 'tipo_transaccion', 'especial', 'retira', 'item', 'descripcion', 'usuario', 'transporte',
-  'comuna', 'pasillo', 'ubicacion'];
+  'comuna', 'pasillo', 'ubicacion', 'carton'];
 
 export function normalizarFila(r, despMs = 0) {
   let fmod = fechaHora(r.F_MOD);
@@ -27,7 +27,7 @@ export function normalizarFila(r, despMs = 0) {
     fecha_compromiso: fc, tipo_ola: txt(r.TIPO_OLA), cd: txt(r.CD), tipo_od: txt(r.TIPO_OD), region,
     tipo_transaccion: txt(r.TIPO_TRANSACCION), especial: txt(r.ESPECIAL), retira: txt(r.RETIRA), item,
     descripcion: txt(r.DESCRIPCION), usuario: txt(r.USUARIO), transporte: txt(r.TRANSPORTE), comuna: txt(r.COMUNA),
-    pasillo: txt(r.PASILLO), ubicacion: txt(r.UBICACION)
+    pasillo: txt(r.PASILLO), ubicacion: txt(r.UBICACION), carton: txt(r.CARTON)
   };
 }
 
