@@ -7,12 +7,44 @@ import { Kpis, Card, Cargando, PageHead, SelectorTurno, useTurnoSel } from '../.
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, hh, hhmm, css, dmy, pctClass, pctColor, FASES } from '../../lib/fmt.js';
 
+const PEND = '01_Picking_Pendiente';
+const FASES_AREA = ['Picking', 'Consolidación', 'Empaque'];
+
+// Balance del turno: picking (pendiente al inicio + liberado − picking realizado = pendiente al cierre) y proceso del área
+// (en proceso al inicio + picking + aparecidas ya avanzadas − entregado = en proceso al cierre)
+function Balance({ b }) {
+  const L = ({ s, l, v, d, fuerte }) => <div className={`bal-l ${fuerte ? 'fuerte' : ''}`}><span className="bal-s">{s}</span><span className="bal-t">{l}{d && <small>{d}</small>}</span><b>{N(v)}</b></div>;
+  return (
+    <Card title="Balance del turno" hint={`Desde la lectura de las ${hhmm(b.desde)} hasta la de las ${hhmm(b.hasta)} (${b.lecturas} lecturas). La vista de pedidos deja de mostrar un cartón al empacarse o paletizarse, por eso lo entregado se mide como lo que sale del área (Picking, Consolidación y Empaque) y no en Palid.`}>
+      <div className="bal">
+        <div className="bal-c">
+          <h4>Picking</h4>
+          <L s="" l="Pendiente de picking al inicio" v={b.pendIni} />
+          <L s="+" l="Liberado en el turno" d="olas nuevas" v={b.liberado} />
+          <L s="−" l="Picking realizado" v={b.picking} fuerte />
+          <L s="=" l="Pendiente de picking al cierre" v={b.pendFin} />
+        </div>
+        <div className="bal-c">
+          <h4>Proceso y entrega</h4>
+          <L s="" l="En proceso al inicio" d="ya pickeado, en buffer, panal o empaque" v={b.procIni} />
+          <L s="+" l="Picking realizado" v={b.picking} />
+          {b.nuevasEnProceso > 0 && <L s="+" l="Aparecen ya avanzadas" d="tareas que la vista muestra por primera vez después del picking" v={b.nuevasEnProceso} />}
+          <L s="−" l="Entregado (sale del área)" d={`${N(b.salioDeVista)} al empacarse o paletizarse · ${N(b.aDespacho)} pasan a Despacho`} v={b.entregado} fuerte />
+          <L s="=" l="En proceso al cierre" v={b.procFin} />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export default function ControlHora() {
   const { meta, puede, avisar, refrescar } = useApp();
   const { fecha, turno, set } = useTurnoSel({ permitirDia: true });
   const [sel, setSel] = useState(null);
   const [hora, setHora] = useState(null);
-  const { data: C, error, recargar } = useCarga(() => fecha ? api.get('/control?' + qs({ fecha, turno })) : null, [fecha, turno]);
+  const { data: C0, error, recargar } = useCarga(() => fecha ? api.get('/control?' + qs({ fecha, turno })) : null, [fecha, turno]);
+  // lo que sale de Picking pendiente es el picking realizado: la fila se muestra con ese nombre («quedan» = pendiente de pickear)
+  const C = C0?.rows ? { ...C0, rows: C0.rows.map(x => x.area === PEND ? { ...x, nombre: 'Picking realizado' } : x) } : C0;
   const area = C?.rows?.length ? (C.rows.find(r => r.area === sel) ? sel : C.rows.filter(r => r.pct !== null).sort((a, b) => a.pct - b.pct)[0]?.area || C.rows[0].area) : null;
   const ops = useCarga(() => area ? api.get('/control/operaciones?' + qs({ fecha, turno, area, hora })) : [], [fecha, turno, area, hora]);
   if (!meta) return <Cargando />;
@@ -40,12 +72,13 @@ export default function ControlHora() {
       <Kpis items={[
         ['Horas transcurridas', <>{Math.min(C.transcurridas, C.inst.horas.length)} <small>de {C.inst.horas.length}</small></>],
         ['Cumplimiento acumulado', pctf(C.pct), pctColor(C.pct, umbral)],
-        [`Salida de ${desp?.nombre || ''}`, <>{N(desp?.u)} <small>un.</small></>],
+        C.balance ? ['Entregado (sale del área)', <>{N(C.balance.entregado)} <small>un.</small></>] : [`Salida de ${desp?.nombre || ''}`, <>{N(desp?.u)} <small>un.</small></>],
         [`Etapas bajo ${pctf(umbral)} en la última hora`, C.ultT ? <>{bajo.length} <small>de {C.rows.length}</small></> : '—', bajo.length ? 'warn' : ''],
         ['Menor cumplimiento', con.length ? <>{con.at(-1).nombre} <small>{pctf(con.at(-1).pct)}</small></> : '—', con.length && con.at(-1).pct < umbral ? 'warn' : ''],
         ['Mayor cumplimiento', con.length ? <>{con[0].nombre} <small>{pctf(con[0].pct)}</small></> : '—']]} />
-      <Card title={`Unidades procesadas por etapa y hora, ${turno === 'dia' ? 'día operativo' : 'turno ' + turno} del ${dmy(fecha)}`}
-        hint={`Cada celda muestra las unidades que salieron de la etapa en esa hora y su cumplimiento contra la meta.${puedeEditar ? ' La meta por hora de este turno se edita en la segunda columna.' : ''} Toca una etapa o una celda para ver el detalle.`}>
+      {C.balance && <Balance b={C.balance} />}
+      <Card title={`Unidades procesadas y pendientes por etapa y hora, ${turno === 'dia' ? 'día operativo' : 'turno ' + turno} del ${dmy(fecha)}`}
+        hint={<>En cada celda: <b>unidades que salieron de la etapa</b> en esa hora (procesadas), su <b>cumplimiento</b> contra la meta y <b>cuántas quedaron</b> en la etapa al cierre de la hora (última lectura de esa hora). Bajo la meta con «quedan» en negrita: había trabajo y faltó capacidad; sin negrita: llegó poco trabajo desde la etapa anterior.{puedeEditar ? ' La meta por hora de este turno se edita en la segunda columna.' : ''} Toca una etapa o una celda para ver el detalle.</>}>
         <div className="tscroll"><table className="ctl">
           <thead><tr><th className="st">Etapa</th>{turno !== 'dia' && <th>Meta/h</th>}{C.inst.horas.map(h => <th key={h}>{hh(h)}</th>)}<th>Total</th><th>Meta acum.</th><th>Cumpl.</th></tr></thead>
           <tbody>{C.rows.map(x => (
@@ -58,10 +91,25 @@ export default function ControlHora() {
               {x.cells.map(c => <td key={c.t}>{c.estado === 'fut'
                 ? <div className="hc fut"><small>—</small></div>
                 : <button type="button" className={`hc ${pctClass(c.pct, umbral)} ${c.estado === 'cur' ? 'cur' : ''} ${x.area === area && c.t === hora ? 'sel' : ''}`}
-                    title={`${x.nombre} ${hh(c.t)}: ${N(c.u)} un. de ${N(c.meta)}${c.estado === 'cur' ? ' (meta proporcional, hora en curso)' : ''}`}
-                    onClick={() => { setSel(x.area); setHora(c.t); }}><b>{N(c.u)}</b><small>{pctf(c.pct)}</small></button>}</td>)}
+                    title={`${x.nombre} ${hh(c.t)}: salieron ${N(c.u)} un. de una meta de ${N(c.meta)}${c.estado === 'cur' ? ' (meta proporcional, hora en curso)' : ''}` +
+                      (c.pend === null || c.pend === undefined ? '' : `. Quedaron ${N(c.pend)} un. en la etapa (foto de las ${hhmm(c.fotoT)})` +
+                        (c.pct !== null && c.pct < umbral ? (c.metaHora && c.pend >= c.metaHora ? ': había trabajo, faltó capacidad.' : ': llegó poco trabajo desde la etapa anterior.') : '.'))}
+                    onClick={() => { setSel(x.area); setHora(c.t); }}><b>{N(c.u)}</b><small>{pctf(c.pct)}</small>
+                    {c.pend !== null && c.pend !== undefined && <em className={`hc-pend ${c.pct !== null && c.pct < umbral && c.metaHora && c.pend >= c.metaHora ? 'cap' : ''}`}>quedan {N(c.pend)}</em>}</button>}</td>)}
               <td className="tt">{N(x.u)}</td><td className="tt muted">{N(x.mAc)}</td><td className={`tt ${pctColor(x.pct, umbral)}`}>{pctf(x.pct)}</td>
-            </tr>))}</tbody>
+            </tr>))}
+            {C.balance && (() => {
+              // entregado por hora (sale del área) y lo que quedaba en proceso en el área al cierre de cada hora
+              const proc = h => C.rows.filter(x => x.area !== PEND && FASES_AREA.includes(x.fase)).reduce((s, x) => { const c = x.cells.find(k => k.t === h); return c?.pend == null ? s : s + c.pend; }, null);
+              return <tr className="fila-ent">
+                <td className="st"><span className="ent-nom" title="Unidades que salen del área de Picking, Consolidación y Empaque: dejan la vista al empacarse o paletizarse, o pasan a Despacho">Entregado (sale del área)</span></td>
+                {turno !== 'dia' && <td />}
+                {C.balance.entregaPorHora.map(e => <td key={e.t}>{e.u === null ? <div className="hc fut"><small>—</small></div>
+                  : <div className="hc ent" title={`Entregado ${hh(e.t)}: ${N(e.u)} un.${proc(e.t) !== null ? `. Quedaban ${N(proc(e.t))} un. en proceso en el área al cierre de la hora` : ''}`}>
+                    <b>{N(e.u)}</b><small>&nbsp;</small>{proc(e.t) !== null && <em className="hc-pend">en proceso {N(proc(e.t))}</em>}</div>}</td>)}
+                <td className="tt">{N(C.balance.entregado)}</td><td /><td />
+              </tr>;
+            })()}</tbody>
           <tfoot><tr><td className="st">Total</td>{turno !== 'dia' && <td />}{C.inst.horas.map(h => <td key={h} className="tt">{h > C.cur ? '' : N(C.rows.reduce((s, x) => s + x.cells.find(c => c.t === h).u, 0))}</td>)}
             <td className="tt">{N(C.u)}</td><td className="tt muted">{N(C.mAc)}</td><td className="tt">{pctf(C.pct)}</td></tr></tfoot>
         </table></div>

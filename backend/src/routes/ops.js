@@ -53,7 +53,7 @@ r.get('/ops/snapshot', ah(async (req, res) => { res.set('Cache-Control', 'no-sto
 
 r.get('/control', ah(async (req, res) => {
   const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
-  res.json(await controlPorHora(f, t));
+  res.json(await controlPorHora(f, t, undefined, { pendiente: true }));
 }));
 r.get('/control/operaciones', ah(async (req, res) => {
   const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });

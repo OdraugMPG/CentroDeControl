@@ -13,6 +13,12 @@ import { BotonSonido } from '../../components/AlarmaCartones.jsx';
 // círculo del semáforo de cartones detenidos (verde, amarillo, rojo)
 const Sem = ({ n }) => <i className={`sem-dot ${n}`} aria-label={{ verde: 'Sin cartones detenidos', amarillo: 'Aviso', rojo: 'Alerta' }[n]} role="img" />;
 
+// las luces que correspondan: rojo y amarillo juntos cuando hay de ambos, cada una con su cantidad
+const Luces = ({ rojo, amarillo }) => <>
+  {rojo > 0 && <span className="sem-luz"><Sem n="rojo" />{rojo}</span>}
+  {amarillo > 0 && <span className="sem-luz"><Sem n="amarillo" />{amarillo}</span>}
+</>;
+
 export default function Pedidos() {
   const { snap, meta, filtros, setFiltros } = useApp();
   const [sp] = useSearchParams();
@@ -35,6 +41,10 @@ export default function Pedidos() {
   const irDetalle = d => { setDrill(d); setLimite(50); setTimeout(() => detalle.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
   // cartones detenidos (con los filtros aplicados): semáforo por operación, marca por celda y filtro del detalle
   const D = cartonesDetenidos({ ...snap, pedidos: f }, p, meta.etapas);
+  // texto de ayuda del semáforo (solo los niveles que hay) y duraciones sin «0 min»
+  const dur = m => (m % 60 === 0 && m >= 60 ? `${m / 60} h` : fmtAge(m));
+  const textoSem = (rojo, amarillo, max) => [rojo && `${rojo} ${rojo === 1 ? 'cartón' : 'cartones'} con más de ${dur(D.rojoMin)}`,
+    amarillo && `${amarillo} con más de ${dur(D.avisoMin)}`].filter(Boolean).join(' y ') + `; el más antiguo lleva ${dur(max)}`;
   const claveDe = r => `${r.carton || `Orden ${r.orden || '—'}`}|${r.area}`;
   const cell = {}; f.forEach(r => { const k = (r.operacion || BLANCO) + '|' + r.area; cell[k] = (cell[k] || 0) + r.qty; });
   const cmax = Math.max(1, ...Object.values(cell));
@@ -64,15 +74,16 @@ export default function Pedidos() {
           onSelect={k => irDetalle(drill && drill.area === k && !drill.op ? null : { area: k })} />
       </Card>
       <Card title="Operación por etapa" actions={<BotonSonido />}
-        hint={<>Misma vista que la tabla dinámica. Toca una celda para ver las tareas. Alerta: <Sem n="rojo" />cartones detenidos más de {fmtAge(D.rojoMin)} en su etapa, <Sem n="amarillo" />más de {fmtAge(D.avisoMin)}, <Sem n="verde" />ninguno (solo Picking, Consolidación y Empaque, sin contar Picking pendiente); toca la alerta para ver esos cartones.</>}>
-        <div className="tscroll"><table className="heat">
-          <thead><tr><th>Operación</th><th>Alerta</th>{areas.map(a => <th key={a} className="h num" title={a}>{nombre(a)}</th>)}<th className="num">Total</th></tr></thead>
+        hint={<>Misma vista que la tabla dinámica. Toca una celda para ver las tareas. Alerta: <Sem n="rojo" />cartones detenidos más de {dur(D.rojoMin)} en su etapa, <Sem n="amarillo" />más de {dur(D.avisoMin)}, <Sem n="verde" />ninguno (solo Picking, Consolidación y Empaque, sin contar Picking pendiente); toca la alerta para ver esos cartones.</>}>
+        <div className="tscroll"><table className="heat heat-op" style={{ minWidth: 300 + areas.length * 78 }}>
+          <colgroup><col className="c-op" /><col className="c-al" />{areas.map(a => <col key={a} />)}<col className="c-tot" /></colgroup>
+          <thead><tr><th>Operación</th><th>Alerta</th>{areas.map(a => <th key={a} title={a}>{nombre(a)}</th>)}<th>Total</th></tr></thead>
           <tbody>{ops.map(o => {
             const rt = sum(areas, a => cell[o + '|' + a] || 0); if (!rt) return null;
             const al = D.porOp[o];
-            return <tr key={o}><td>{o}</td><td className="alerta-op">{al ? (
-              <button type="button" className="sem-btn" title={`${al.rojo} cartones con más de ${fmtAge(D.rojoMin)} y ${al.amarillo} con más de ${fmtAge(D.avisoMin)}; el más antiguo lleva ${fmtAge(al.max)}`}
-                onClick={() => irDetalle({ detenidos: true, op: o })}><Sem n={al.rojo ? 'rojo' : 'amarillo'} />{al.rojo || al.amarillo}</button>)
+            return <tr key={o}><td title={o}>{o}</td><td className="alerta-op">{al ? (
+              <button type="button" className="sem-btn" title={textoSem(al.rojo, al.amarillo, al.max)}
+                onClick={() => irDetalle({ detenidos: true, op: o })}><Luces rojo={al.rojo} amarillo={al.amarillo} /></button>)
               : <span className="sem-btn" title="Sin cartones detenidos"><Sem n="verde" /></span>}</td>{areas.map(a => {
               const v = cell[o + '|' + a] || 0, pr = v / cmax, ce = D.porCelda[o + '|' + a];
               return <td key={a} className={ce ? (ce.rojo ? 'det rojo' : 'det') : undefined} title={ce ? `${ce.rojo + ce.amarillo} cartones detenidos (el más antiguo, ${fmtAge(ce.max)})` : undefined}><button type="button" disabled={!v} className={drill && drill.area === a && drill.op === o ? 'sel' : ''}
@@ -80,7 +91,9 @@ export default function Pedidos() {
                 onClick={() => irDetalle(drill && drill.area === a && drill.op === o ? null : { area: a, op: o })}>{v || '·'}</button></td>;
             })}<td className="tot">{N(rt)}</td></tr>;
           })}</tbody>
-          <tfoot><tr><td>Total</td><td className="alerta-op">{D.rojos.length ? <span className="sem-btn"><Sem n="rojo" />{D.rojos.length}</span> : D.amarillos.length ? <span className="sem-btn"><Sem n="amarillo" />{D.amarillos.length}</span> : <span className="sem-btn"><Sem n="verde" /></span>}</td>{areas.map(a => <td key={a}>{N(sum(f.filter(r => r.area === a), r => r.qty))}</td>)}<td>{N(P.tot)}</td></tr></tfoot>
+          <tfoot><tr><td>Total</td><td className="alerta-op">{D.cartones.length
+            ? <span className="sem-btn" title={textoSem(D.rojos.length, D.amarillos.length, D.cartones[0].min)}><Luces rojo={D.rojos.length} amarillo={D.amarillos.length} /></span>
+            : <span className="sem-btn"><Sem n="verde" /></span>}</td>{areas.map(a => <td key={a}>{N(sum(f.filter(r => r.area === a), r => r.qty))}</td>)}<td>{N(P.tot)}</td></tr></tfoot>
         </table></div>
       </Card>
       <section className="card" ref={detalle}>

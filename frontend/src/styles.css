@@ -791,3 +791,35 @@ button.sem-btn:hover{background:var(--empty)}
 .alerta-op .sem-dot.rojo{animation:sem-parpadeo 1s steps(1,end) infinite;box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 30%,transparent)}
 @keyframes sem-parpadeo{0%{opacity:1}50%{opacity:.15}}
 @media (prefers-reduced-motion:reduce){.alerta-op .sem-dot.rojo{animation:none}}
+.sem-luz{display:inline-flex;align-items:center}
+.sem-luz+.sem-luz{margin-left:10px}
+/* Flujo de pedidos · operación por etapa: columnas de etapa del mismo ancho, encabezados y cifras centrados */
+.heat-op{table-layout:fixed;width:100%}
+.heat-op col.c-op{width:150px}.heat-op col.c-al{width:118px}.heat-op col.c-tot{width:78px}
+.heat-op thead th{text-align:center;vertical-align:bottom;white-space:normal;line-height:1.2;font-size:12.5px;padding:6px 4px}
+.heat-op thead th:first-child{text-align:left;padding-left:0}
+.heat-op td{text-align:center}
+.heat-op td:first-child{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heat-op td button{min-width:0;text-align:center;padding:7px 4px}
+.heat-op td.alerta-op{text-align:center;padding:4px 2px}
+.heat-op .tot,.heat-op tfoot td{text-align:center}
+.heat-op tfoot td:first-child{text-align:left}
+/* Control por hora: pendiente al cierre de la hora (tercera línea de la celda) */
+.hc:has(.hc-pend){height:56px}
+.hc .hc-pend{font-style:normal;font-size:10.5px;color:var(--muted);margin-top:2px;white-space:nowrap}
+.hc .hc-pend.cap{font-weight:700;color:var(--ink)}
+/* Control por hora · Balance del turno */
+.bal{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 32px}
+.bal-c h4{margin:0 0 6px;font:600 14px var(--display)}
+.bal-l{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:5px 0;border-bottom:1px dashed var(--line)}
+.bal-l:last-child{border-bottom:0;border-top:2px solid var(--ink);margin-top:2px}
+.bal-s{color:var(--muted);font-weight:700;text-align:center}
+.bal-t{min-width:0;overflow-wrap:anywhere}
+.bal-t small{display:block;color:var(--muted);font-size:12px}
+.bal-l b{font-variant-numeric:tabular-nums;font-size:15px}
+.bal-l.fuerte b,.bal-l.fuerte .bal-t{color:var(--blue);font-weight:700}
+/* fila «Entregado (sale del área)» */
+.fila-ent td{border-top:2px solid var(--ink)}
+.ent-nom{display:inline-block;font-weight:700;padding:6px 0}
+.hc.ent{background:color-mix(in srgb,var(--blue) 14%,transparent);cursor:default}
+.hc:has(.hc-pend).ent{height:56px}

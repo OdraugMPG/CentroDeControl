@@ -67,7 +67,7 @@ export default function AlarmaCartones() {
     <div className="alarma-banner" role="alert">
       <span className="alarma-ico" aria-hidden="true">⚠</span>
       <div className="alarma-txt">
-        <b>{D.rojos.length} {D.rojos.length === 1 ? 'cartón detenido' : 'cartones detenidos'} más de {fmtAge(D.rojoMin)} en una etapa</b>
+        <b>{D.rojos.length} {D.rojos.length === 1 ? 'cartón detenido' : 'cartones detenidos'} más de {D.rojoMin % 60 === 0 ? `${D.rojoMin / 60} h` : fmtAge(D.rojoMin)} en una etapa</b>
         <span>{ops.slice(0, 4).map(([o, x]) => `${o.trim()} (${x.rojo})`).join(' · ')}{ops.length > 4 ? ` · +${ops.length - 4} operaciones` : ''}
           {max && <> · el más antiguo: {max.id}, {fmtAge(max.min)} en {nombreEtapa(max.area)}</>}</span>
       </div>
