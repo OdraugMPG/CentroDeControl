@@ -59,7 +59,10 @@ export async function ctlPendientes({ fresco = false } = {}) {
     const a = alm.get(x.asn), p = pen.get(x.asn);
     const uA = a?.u || 0, uP = p?.u || 0;
     const sit = uA >= x.u && x.u > 0 && !uP ? 'almacenado' : uA > 0 ? 'parcial' : uP > 0 ? 'por_almacenar' : 'sin_recepcion';
-    return { ...x, almU: uA, almLpn: a?.lpn || 0, almUlt: a?.ult || null, penU: uP, penIlpn: p?.ilpn || 0, penZonas: p?.zonas || null, sit };
+    // por almacenar = lo que falta del ASN (unidades − almacenado); de eso, parte está en la foto de pendientes y el resto no aparece en Active
+    const faltaU = Math.max(0, x.u - uA);
+    return { ...x, almU: uA, almLpn: a?.lpn || 0, almUlt: a?.ult || null, penU: uP, penIlpn: p?.ilpn || 0, penZonas: p?.zonas || null,
+      faltaU, enPendU: Math.min(uP, faltaU), sinRastroU: Math.max(0, faltaU - uP), sit };
   }).sort((a, b) => (b.horas ?? 0) - (a.horas ?? 0));
 
   const agrupar = (clave) => {
@@ -74,8 +77,8 @@ export async function ctlPendientes({ fresco = false } = {}) {
   // un CTL agrupa varios ASN: fecha más antigua, unidades, situación de sus ASN
   const porCtl = new Map();
   for (const x of filas) {
-    const o = porCtl.get(x.ctl) || porCtl.set(x.ctl, { ctl: x.ctl, tipo: x.tipo, bodega: x.bodega, locales: new Set(), usuarios: new Set(), asn: 0, u: 0, almU: 0, penU: 0, fecha: x.fecha, horas: x.horas, sit: {} }).get(x.ctl);
-    o.asn++; o.u += x.u; o.almU += Math.min(x.almU, x.u); o.penU += x.penU; o.locales.add(x.localOrigen); o.usuarios.add(x.usuario); o.sit[x.sit] = (o.sit[x.sit] || 0) + 1;
+    const o = porCtl.get(x.ctl) || porCtl.set(x.ctl, { ctl: x.ctl, tipo: x.tipo, bodega: x.bodega, locales: new Set(), usuarios: new Set(), asn: 0, u: 0, almU: 0, penU: 0, faltaU: 0, enPendU: 0, sinRastroU: 0, fecha: x.fecha, horas: x.horas, sit: {} }).get(x.ctl);
+    o.asn++; o.u += x.u; o.almU += Math.min(x.almU, x.u); o.penU += x.penU; o.faltaU += x.faltaU; o.enPendU += x.enPendU; o.sinRastroU += x.sinRastroU; o.locales.add(x.localOrigen); o.usuarios.add(x.usuario); o.sit[x.sit] = (o.sit[x.sit] || 0) + 1;
     if (x.fecha && (!o.fecha || x.fecha < o.fecha)) { o.fecha = x.fecha; o.horas = x.horas; }
   }
   const tot = { asn: filas.length, ctl: porCtl.size, u: filas.reduce((s, x) => s + x.u, 0), horasMax: filas[0]?.horas ?? null,

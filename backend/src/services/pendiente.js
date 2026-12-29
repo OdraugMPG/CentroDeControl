@@ -110,3 +110,31 @@ export async function analisisPendiente(filtros = {}) {
     tot, porTramo: tramos, porZona, porOrigen, porCd, porCdDesde, porDepto, porTemporada, porLevel, porEmpresa, porStatus, porOsr, porTurno: turnos, antiguos
   };
 }
+
+/** Excel de «iLPN más antiguos sin almacenar»: todos los iLPN que cumplen los filtros (no solo los 200 de la vista), del más antiguo al más nuevo. */
+export async function archivoPendiente(filtros = {}) {
+  const { libro } = await import('../gestion/services/tareas.js');
+  const { rows: [carga] } = await q(`SELECT id, archivo, corte FROM cargas WHERE tipo = 'pendiente' ORDER BY id DESC LIMIT 1`);
+  if (!carga) throw Object.assign(new Error('Aún no hay una foto de lo pendiente por almacenar.'), { status: 404 });
+  const f = Object.fromEntries(Object.entries(filtros).filter(([k, v]) => COLS.has(k) && Array.isArray(v) && v.length).map(([k, v]) => [k, v.map(String)]));
+  const p = [carga.id], w = ['carga_id = $1'];
+  for (const [k, v] of Object.entries(f)) { p.push(v); w.push(`COALESCE(${k}, '${VACIO}') = ANY($${p.length}::text[])`); }
+  p.push(carga.corte);
+  const { rows } = await q(`SELECT ilpn, sku, descripcion, qty, zona, ubicacion, origen, cd_desde, cd, desc_depto, temporada, level, empresa_usuario, status,
+      responsable, supervisor, asn, costo_lpn, COALESCE(fecha_creac, fecha_mod) AS desde,
+      EXTRACT(EPOCH FROM ($${p.length}::timestamptz - COALESCE(fecha_creac, fecha_mod))) / 3600 AS edad
+    FROM alm_pendiente WHERE ${w.join(' AND ')} ORDER BY COALESCE(fecha_creac, fecha_mod) NULLS LAST, ilpn`, p);
+  const fh = (d) => (d ? new Date(d).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }) : '');
+  const r1 = (v) => (v === null || v === undefined ? '' : Math.round(Number(v) * 10) / 10);
+  const det = [['iLPN', 'SKU', 'Descripción', 'Unidades', 'Zona', 'Ubicación', 'Origen', 'CD desde', 'CD', 'Depto', 'Temporada', 'Level', 'Empresa usuario', 'Status',
+    'Responsable', 'Supervisor', 'ASN', 'Costo', 'Creado', 'Antigüedad (h)', 'Antigüedad (días)'],
+  ...rows.map((x) => [x.ilpn, x.sku, x.descripcion, x.qty, x.zona, x.ubicacion, x.origen, x.cd_desde || '', x.cd || '', x.desc_depto, x.temporada, x.level, x.empresa_usuario || '', x.status,
+    x.responsable || '', x.supervisor || '', x.asn || '', x.costo_lpn === null ? '' : Math.round(Number(x.costo_lpn)), fh(x.desde), r1(x.edad), r1(x.edad / 24)])];
+  const nom = Object.fromEntries(DIMS);
+  const fil = [[`iLPN sin almacenar · foto ${carga.archivo} (${fh(carga.corte)})`], [], ['Filtro', 'Valores'],
+    ...(Object.keys(f).length ? Object.entries(f).map(([k, v]) => [nom[k] || k, v.map((x) => (x === VACIO ? 'Sin dato' : x)).join(', ')]) : [['(sin filtros)', 'Todo lo pendiente']]),
+    [], ['iLPN (filas)', rows.length], ['Unidades', rows.reduce((s, x) => s + (x.qty || 0), 0)]];
+  const hoy = new Date(); const ymd = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+  return { buffer: libro([['iLPN sin almacenar', det, [14, 12, 36, 9, 8, 16, 13, 11, 11, 26, 10, 9, 16, 8, 20, 20, 13, 11, 16, 12, 12]], ['Filtros aplicados', fil, [26, 60]]]),
+    nombre: `iLPN_sin_almacenar_${ymd}.xlsx` };
+}

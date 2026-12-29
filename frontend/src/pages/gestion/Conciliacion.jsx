@@ -7,12 +7,13 @@ export default function Conciliacion({ fecha }) {
   const [k] = useCarga(() => api.get('/api/kpi' + qs({ fecha })), [fecha]);
   return (
     <>
-      <div className="top"><div><h1>Conciliación</h1><div className="sub">Al cierre de cada turno carga el mismo archivo de stock. La plataforma lo compara con la Base del inicio y marca cada tarea según dónde quedó el stock; nadie digita el avance.</div></div></div>
+      <div className="top"><div><h1>Conciliación</h1><div className="sub">Al cierre de cada turno la plataforma lee el stock desde SQL, lo compara con la Base del inicio del turno 1 y marca cada tarea según dónde quedó el stock; nadie digita el avance.</div></div></div>
       <div className="sec">
         <h2>Stock al cierre del turno</h2>
+        <p className="note" style={{ marginTop: 0 }}><b>Automático:</b> al terminar T1, T2 y T3 (horarios de Gestión diaria) se lee el stock desde SQL y se concilia solo; el resultado aparece abajo en «Cargas de cierre». Se enciende o apaga en Administración → Actualizaciones automáticas («Cierre de turno»). Si un turno ya tiene conciliación (por ejemplo, subida a mano), no se repite.</p>
         <div className="row" style={{ alignItems: 'center' }}>
-          <IrACarga id="stock" fecha={fecha} etiqueta="Cargar stock de cierre (en Datos)" />
-          <span className="note">En Datos, Cargas elige la jornada y "Stock al cierre del turno T1 / T2 / T3".</span>
+          <IrACarga id="stock" fecha={fecha} etiqueta="Cargar stock de cierre a mano (en Datos)" />
+          <span className="note">Solo si hace falta: en Datos, Cargas elige la jornada y "Stock al cierre del turno T1 / T2 / T3".</span>
         </div>
         <table style={{ marginTop: 14 }}>
           <thead><tr><th>Proceso</th><th>Regla de cruce con el stock</th></tr></thead>

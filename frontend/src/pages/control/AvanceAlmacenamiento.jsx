@@ -7,6 +7,7 @@ import { api, qs } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead, SelectorTurno, useTurnoSel } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, hh, hhmm, css, dmy, pctClass, pctColor } from '../../lib/fmt.js';
+import AvancePendiente from './AvancePendiente.jsx';
 
 // «DZI, ALM, DZD y 0INA»
 const enLista = (l = []) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} y ${l.at(-1)}` : l.join(''));
@@ -37,7 +38,7 @@ function Balance({ b }) {
   );
 }
 
-export default function AvanceAlmacenamiento() {
+function AvanceAlmacenado({ pestañas }) {
   const { meta, puede, avisar } = useApp();
   const { fecha, turno, set } = useTurnoSel({ permitirDia: true });
   const [sel, setSel] = useState(null);
@@ -159,10 +160,24 @@ export default function AvanceAlmacenamiento() {
   return (
     <>
       <PageHead title="Avance por hora">
+        {pestañas}
         <button type="button" className="btn" onClick={() => recargar()} disabled={cargando}>{cargando ? 'Actualizando…' : 'Actualizar'}</button>
       </PageHead>
       <SelectorTurno fecha={fecha} turno={turno} permitirDia onChange={(f, t) => { set(f, t); setHora(null); }} />
       {cuerpo()}
     </>
   );
+}
+
+// Avance por hora con dos vistas: Almacenado (lo que se almacena cada hora) y Por almacenar (cómo varía lo pendiente); se recuerda la elegida
+const VISTAS_AVANCE = [['alm', 'Almacenado'], ['pend', 'Por almacenar']];
+export default function AvanceAlmacenamiento() {
+  const [v, setV] = useState(() => { try { return localStorage.getItem('avanceHora:vista') === 'pend' ? 'pend' : 'alm'; } catch { return 'alm'; } });
+  const elegir = (k) => { setV(k); try { localStorage.setItem('avanceHora:vista', k); } catch { /* sin almacenamiento */ } };
+  const pestañas = (
+    <div className="seg" role="tablist" aria-label="Vistas de avance por hora">
+      {VISTAS_AVANCE.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={v === k} onClick={() => elegir(k)}>{l}</button>)}
+    </div>
+  );
+  return v === 'pend' ? <AvancePendiente pestañas={pestañas} /> : <AvanceAlmacenado pestañas={pestañas} />;
 }

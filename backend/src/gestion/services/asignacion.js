@@ -2,7 +2,7 @@
 // consolidación por turno con su reparto, inventario del plan y slow moving en cola.
 import { q, tx } from '../db.js';
 import { leerParametros } from './parametros.js';
-import { filasDeCarga, cargaInicio } from './stock.js';
+import { filasDeCarga, cargaBaseTurno } from './stock.js';
 import { planificarDia, turnosDelDia } from '../engine/plan.js';
 import { planInventarioCe, responsablesTurno, resolverCds, avanceDesdeResultado } from '../../services/inventarioTurnos.js';
 import { tareasConsolidacion, repartirConsolidacion, claveBloque } from '../engine/consolidacion.js';
@@ -23,7 +23,7 @@ export async function generarAsignacion(fecha, { forzar = false } = {}) {
   const t0 = Date.now();
   const log = [];
   const L = (tipo, ctx, texto) => log.push({ hora: new Date().toISOString(), tipo, ctx, texto });
-  const carga = await cargaInicio(fecha);
+  const carga = await cargaBaseTurno(fecha);   // Base del inicio del turno 1 (no la última lectura del día)
   if (!carga) throw Object.assign(new Error(`No hay Base del inicio de la jornada para el ${fmtFecha(fecha)}. Cárgala en "Asignación del día".`), { status: 400 });
   const conAvance = await avanceRegistrado(fecha);
   if (conAvance > 0 && !forzar) {

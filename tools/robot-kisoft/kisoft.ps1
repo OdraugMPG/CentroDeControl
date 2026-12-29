@@ -109,7 +109,8 @@ function Reload($w, $d, $nombre, [switch]$Abajo) {
 }
 
 function Exportar($w, $d, $nombre, $carpeta, $prefijo, [switch]$Abajo) {
-  $tres = @($d.FindAll($TS::Descendants, (Cond $A::AutomationIdProperty 'PART_ToggleButton')) | Where-Object { $_.Current.BoundingRectangle.Height -gt 0 } | Sort-Object { $_.Current.BoundingRectangle.Y })
+  # solo los «…» visibles: KiSoft deja otros ocultos que conservan su posición (en Load units hay 9 y solo 2 se ven)
+  $tres = @($d.FindAll($TS::Descendants, (Cond $A::AutomationIdProperty 'PART_ToggleButton')) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Height -gt 0 -and $_.Current.BoundingRectangle.Width -lt 100000 } | Sort-Object { $_.Current.BoundingRectangle.Y }, { $_.Current.BoundingRectangle.X })
   if (-not $tres.Count) { Falla "No encontré el botón «…» en «$nombre»." }
   $b = if ($Abajo) { $tres[-1] } else { $tres[0] }
   $tp = $b.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
@@ -137,7 +138,7 @@ function Exportar($w, $d, $nombre, $carpeta, $prefijo, [switch]$Abajo) {
   if (-not $ok) { Falla "KiSoft no guardó «$destino»." }
   # espera a que el tamaño deje de cambiar (KiSoft deja el archivo abierto, pero termina de escribir en segundos)
   $prev = -1; for ($i = 0; $i -lt 60; $i++) { $len = (Get-Item -LiteralPath $destino).Length; if ($len -gt 0 -and $len -eq $prev) { break }; $prev = $len; Start-Sleep -Seconds 1 }
-  Log "  ✔ $nombre → $destino ($([math]::Round($prev / 1KB)) KB)"
+  Log "  ✔ $nombre → $destino ($([math]::Max(1, [math]::Round((Get-Item -LiteralPath $destino).Length / 1KB))) KB)"
   SinVentanas $w "después de guardar «$nombre»"
 }
 

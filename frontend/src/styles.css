@@ -899,3 +899,14 @@ tfoot tr.fila-total td{border-top:2px solid var(--ink);font-weight:700;border-bo
 .rb-rango .field{width:auto;margin:0}
 .rb-auto{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
 .rb-log{max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.45;margin:8px 0 0;white-space:pre-wrap}
+/* Robots: credencial propia e historial de ejecuciones */
+.rb-cred{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin-bottom:10px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.rb-cred-form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;flex-basis:100%}
+.rb-cred-form .field{width:auto;margin:0}
+.rb-cred-form input{width:240px}
+.rb-usos{margin-top:10px}
+.rb-usos summary{cursor:pointer;font-weight:600}
+.rb-usos table{font-size:12.5px;margin-top:6px}
+.ctl-falta{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.15}
+.ctl-falta small{font-size:11px;color:var(--muted);white-space:nowrap}
+.av-zona{border-left:4px solid var(--c);padding:2px 8px;font-weight:600}

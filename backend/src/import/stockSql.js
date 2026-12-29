@@ -9,7 +9,7 @@ import { q, pool } from '../db.js';
 import { q as qg } from '../gestion/db.js';
 import { enColaSql } from './pedidosSql.js';
 import { baseDesdeMatriz } from '../gestion/engine/base.js';
-import { guardarCarga } from '../gestion/services/stock.js';
+import { guardarCarga, inicioTurno1 } from '../gestion/services/stock.js';
 import { leerParametros } from '../gestion/services/parametros.js';
 
 const env = (k) => (process.env[k] || '').trim();
@@ -49,24 +49,30 @@ const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.
 async function podar(fecha, nuevaId) {
   const { rowCount } = await qg(`DELETE FROM cargas c WHERE c.tipo = 'INICIO' AND c.fecha = $1 AND c.archivo LIKE $2 AND c.id <> $3
       AND c.id <> (SELECT min(id) FROM cargas WHERE tipo = 'INICIO' AND fecha = $1)
+      AND c.id <> COALESCE((SELECT id FROM cargas WHERE tipo = 'INICIO' AND fecha = $1 AND creado_en <= $4 ORDER BY creado_en DESC LIMIT 1), -1)
       AND NOT EXISTS (SELECT 1 FROM asignaciones a WHERE a.carga_id = c.id)
       AND NOT EXISTS (SELECT 1 FROM abc_xyz x WHERE x.carga_id = c.id)
-      AND NOT EXISTS (SELECT 1 FROM conciliaciones k WHERE k.carga_id = c.id)`, [fecha, `${PREFIJO}%`, nuevaId]);
+      AND NOT EXISTS (SELECT 1 FROM conciliaciones k WHERE k.carga_id = c.id)`, [fecha, `${PREFIJO}%`, nuevaId, await inicioTurno1(fecha)]);
   return rowCount;
+}
+
+/** Lee la vista y la procesa como la Base de stock (sin guardarla). etiqueta = texto que se agrega al nombre (p. ej. «cierre T1»). */
+export async function leerBaseSql(etiqueta = '') {
+  const t0 = Date.now();
+  const crudas = await enColaSql(leerVista);
+  if (!crudas.length) throw new Error(`La vista ${VISTA} no trajo filas.`);
+  // matriz igual a la hoja del Excel: encabezados y filas (CD y PISO vienen con espacios de relleno: leerBase los recorta)
+  const matriz = [COLUMNAS, ...crudas.map((r) => COLUMNAS.map((k) => r[k] ?? ''))];
+  crudas.length = 0;
+  const archivo = `${PREFIJO}${etiqueta ? ' ' + etiqueta : ''} (${new Date().toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })})`;
+  const p = await leerParametros();
+  return { base: baseDesdeMatriz(matriz, 'SQL', archivo, { cdOsr: String(p.cdOsr || 'OSR').toUpperCase() }), archivo, segLectura: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
 /** Lee la vista y la guarda como Base de stock de inicio del día. */
 export async function cargarStockSql({ usuario = null } = {}) {
   const t0 = Date.now();
-  const crudas = await enColaSql(leerVista);
-  if (!crudas.length) throw new Error(`La vista ${VISTA} no trajo filas.`);
-  const segLectura = Math.round((Date.now() - t0) / 100) / 10;
-  // matriz igual a la hoja del Excel: encabezados y filas (CD y PISO vienen con espacios de relleno: leerBase los recorta)
-  const matriz = [COLUMNAS, ...crudas.map((r) => COLUMNAS.map((k) => r[k] ?? ''))];
-  crudas.length = 0;
-  const archivo = `${PREFIJO} (${new Date().toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })})`;
-  const p = await leerParametros();
-  const base = baseDesdeMatriz(matriz, 'SQL', archivo, { cdOsr: String(p.cdOsr || 'OSR').toUpperCase() });
+  const { base, archivo, segLectura } = await leerBaseSql();
   const fecha = hoy();
   const { carga } = await guardarCarga({ base, archivo, fecha, tipo: 'INICIO' });
   const borradas = await podar(fecha, carga.id).catch((e) => { console.error('Base de stock SQL (poda):', e.message); return 0; });

@@ -56,6 +56,12 @@ export async function guardarPendiente(crudas, archivo, usuario = null) {
       const lote = filas.slice(i, i + LOTE);
       await c.query(sql, [carga.id, ...cols.map(k => lote.map(f => k === 'otros' ? JSON.stringify(f.otros) : f[k]))]);
     }
+    // historial: resumen de esta lectura por zona × origen × responsable × CD desde (Avance por hora · Por almacenar)
+    await c.query(`INSERT INTO pendiente_hist (carga_id, corte, zona, origen, responsable, cd_desde, u, ilpns, u24)
+      SELECT $1, $2::timestamptz, COALESCE(NULLIF(zona, ''), '(vacío)'), COALESCE(NULLIF(origen, ''), '(vacío)'), COALESCE(NULLIF(responsable, ''), '(vacío)'),
+        COALESCE(NULLIF(cd_desde, ''), '(vacío)'), SUM(qty)::int, COUNT(DISTINCT ilpn)::int,
+        COALESCE(SUM(qty) FILTER (WHERE $2::timestamptz - COALESCE(fecha_creac, fecha_mod) >= interval '24 hours'), 0)::int
+      FROM alm_pendiente WHERE carga_id = $1 GROUP BY 3, 4, 5, 6`, [carga.id, carga.corte]);
     return carga;
   });
 }

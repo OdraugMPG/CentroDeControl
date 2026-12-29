@@ -30,8 +30,12 @@ const num = (v) => { const m = String(v ?? '').match(/\d+/); return m ? Number(m
 const NO_USAR = /BLOQ|INACT|DESHAB|ELIMIN|NO DISP|DANAD|DAÑAD|CERRAD|FUERA/i;
 
 /** Espacio del CD destino: maestro de ubicaciones (con los estados elegidos) o, si el CD no está en el maestro, el cronograma. */
+// altura física de cada CD: en SHELVING 3 los racks llegan al 4.º nivel (el maestro trae hasta el 8, que no existen físicamente)
+export const NIVEL_MAX = { 'SHELVING 3': 4 };
+const dentroDeAltura = (dest, lvl) => !NIVEL_MAX[dest] || lvl === null || lvl === undefined || Number.isNaN(lvl) || lvl <= NIVEL_MAX[dest];
+
 async function ubicacionesDestino(dest, estados) {
-  const todas = await ubicacionesMaestro(dest, null);
+  const todas = (await ubicacionesMaestro(dest, null)).filter((r) => dentroDeAltura(dest, num(r.lvl)));
   if (todas.length) {
     const ok = estados ? new Set(estados) : null;
     const rows = todas.filter((r) => !ok || ok.has(r.estado || '(sin estado)')).map((r) => {
@@ -43,10 +47,11 @@ async function ubicacionesDestino(dest, estados) {
   }
   const { rows } = await qp(`SELECT ubicacion, max(piso) AS piso, max(zona) AS zona, max(pasillo) AS pasillo FROM inv_programa
     WHERE upper(cd_op) = $1 GROUP BY ubicacion`, [dest]);
-  return { fuente: rows.length ? 'cronograma' : null, total: rows.length, rows: rows.map((r) => {
+  const filas = rows.map((r) => {
     const mt = /^([A-Z]+)(\d{2})(\d{3})(\d{2})(\d{2})?/.exec(r.ubicacion);
     return { ...r, piso: r.piso || '', bahia: mt ? +mt[3] : null, lvl: mt ? +mt[4] : null, posn: mt && mt[5] ? +mt[5] : 1 };
-  }) };
+  }).filter((r) => dentroDeAltura(dest, r.lvl));
+  return { fuente: filas.length ? 'cronograma' : null, total: filas.length, rows: filas };
 }
 
 /** Capacidad observada: máximo de unidades que tuvo cada ubicación del CD en las Bases cargadas (y la mediana). */

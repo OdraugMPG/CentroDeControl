@@ -22,7 +22,7 @@ import { importarAlmacenado } from '../import/almacenado.js';
 import { importarAgenda } from '../import/agenda.js';
 import { agenda, variacionAgenda, cumplimientoAgenda, versionesAgenda } from '../services/agenda.js';
 import { analisisAlmacenado } from '../services/almacenado.js';
-import { analisisPendiente } from '../services/pendiente.js';
+import { analisisPendiente, archivoPendiente } from '../services/pendiente.js';
 import { trackingAlmacenar, fichaTracking, archivoTracking } from '../services/trackingAlmacenar.js';
 import { controlAlmacenamiento, detalleControl, archivoControl, historiaControl } from '../services/controlAlmacenamiento.js';
 import { importarMerma, estadoMerma, configurarMerma, actualizarMerma } from '../import/merma.js';
@@ -30,7 +30,9 @@ import { dashboardGerencial } from '../services/dashboardGerencial.js';
 import { estadoActualizaciones, configurarActualizacion, actualizarAhora, actualizarTodas, estadoTodas } from '../services/actualizaciones.js';
 import { ctlPendientes } from '../services/ctl.js';
 import { avanceAlmacenamiento, avanceOperaciones, guardarMetaAlm } from '../services/avanceAlmacenamiento.js';
-import { estadoRobots, ejecutarRobot, detenerRobot, configurarRobot } from '../services/robots.js';
+import { avancePendiente, archivoAvancePendiente } from '../services/avancePendiente.js';
+import { estadoRobots, ejecutarRobot, detenerRobot, configurarRobot, esRobot } from '../services/robots.js';
+import { guardarCredencial, borrarCredencial } from '../services/credencialesRobot.js';
 import { plantilla } from '../import/plantillas.js';
 import { modelo } from '../import/modelos.js';
 import { ah, bad, fecha, turno, texto, usuarioDe } from './util.js';
@@ -83,6 +85,14 @@ r.get('/almacenamiento/pendiente', ah(async (req, res) => {
   try { f = req.query.f ? JSON.parse(String(req.query.f)) : {}; } catch { throw bad('Filtros inválidos.'); }
   res.json(await analisisPendiente(f && typeof f === 'object' ? f : {}));
 }));
+// Excel de los iLPN sin almacenar con los mismos filtros (todos los que cumplen, del más antiguo al más nuevo)
+r.get('/almacenamiento/pendiente/excel', ah(async (req, res) => {
+  let f = {};
+  try { f = req.query.f ? JSON.parse(String(req.query.f)) : {}; } catch { throw bad('Filtros inválidos.'); }
+  const { buffer, nombre } = await archivoPendiente(f && typeof f === 'object' ? f : {});
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
+}));
 // Control de cierre de lo recibido (iLPN y ASN), alertas y foto actual: rango por fecha de recepción (desde, hasta)
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
 // f: filtros en JSON, iguales a Análisis detallado ({ zona: [...], responsable: [...] })
@@ -124,6 +134,17 @@ r.get('/almacenamiento/avance-hora', ah(async (req, res) => {
   const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
   res.json(await avanceAlmacenamiento(f, t));
 }));
+// Avance por hora · Por almacenar (f = filtros en JSON: { zona, origen, responsable, cdDesde })
+const filtrosPend = (qq) => { try { const f = qq.f ? JSON.parse(String(qq.f)) : {}; return f && typeof f === 'object' ? f : {}; } catch { throw bad('Filtros inválidos.'); } };
+r.get('/almacenamiento/avance-pendiente', ah(async (req, res) => {
+  const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
+  res.json(await avancePendiente(f, t, filtrosPend(req.query)));
+}));
+r.get('/almacenamiento/avance-pendiente/excel', ah(async (req, res) => {
+  const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
+  const { buffer, nombre } = await archivoAvancePendiente(f, t, filtrosPend(req.query));
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
+}));
 r.get('/almacenamiento/avance-hora/operaciones', ah(async (req, res) => {
   const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
   const cd = texto(req.query.cd, 60); if (!cd) throw bad('Falta cd');
@@ -138,10 +159,14 @@ r.get('/ctl', ah(async (req, res) => { res.json(await ctlPendientes({ fresco: re
 // ---------- Actualizaciones automáticas (Administración) ----------
 r.get('/actualizaciones', ah(async (req, res) => { res.json(await estadoActualizaciones()); }));
 // Administración · Robots (robot de Active): estado, ejecutar, detener y horario automático
-r.get('/robots', ah(async (req, res) => { res.json(await estadoRobots()); }));
-r.post('/robots/:k/ejecutar', ah(async (req, res) => { res.json(ejecutarRobot(req.params.k, { modo: req.body?.modo, desde: req.body?.desde, hasta: req.body?.hasta }, usuarioDe(req))); }));
+const quienDe = (req) => (req.usuario ? { id: req.usuario.id, nombre: req.usuario.nombre } : null);
+r.get('/robots', ah(async (req, res) => { res.json(await estadoRobots(quienDe(req))); }));
+r.post('/robots/:k/ejecutar', ah(async (req, res) => { res.json(await ejecutarRobot(req.params.k, { modo: req.body?.modo, desde: req.body?.desde, hasta: req.body?.hasta }, quienDe(req))); }));
 r.post('/robots/:k/detener', ah(async (req, res) => { res.json(detenerRobot(req.params.k, usuarioDe(req))); }));
-r.post('/robots/:k/config', ah(async (req, res) => { res.json(await configurarRobot(req.params.k, req.body || {}, usuarioDe(req))); }));
+r.post('/robots/:k/config', ah(async (req, res) => { res.json(await configurarRobot(req.params.k, req.body || {}, quienDe(req))); }));
+// credencial propia (cifrada, de uso exclusivo): se guarda o se borra; la clave nunca se devuelve
+r.put('/robots/:k/credencial', ah(async (req, res) => { if (!esRobot(req.params.k)) throw bad('Robot desconocido.'); res.json(await guardarCredencial(req.usuario?.id, req.params.k, { login: req.body?.login, clave: req.body?.clave })); }));
+r.delete('/robots/:k/credencial', ah(async (req, res) => { if (!esRobot(req.params.k)) throw bad('Robot desconocido.'); res.json(await borrarCredencial(req.usuario?.id, req.params.k)); }));
 // leer todas las bases de una vez (va antes de /actualizaciones/:k)
 r.get('/actualizaciones/todas', ah(async (req, res) => { res.json(estadoTodas()); }));
 r.post('/actualizaciones/todas', ah(async (req, res) => { res.json(await actualizarTodas(usuarioDe(req))); }));

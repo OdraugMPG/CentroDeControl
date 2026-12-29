@@ -11,6 +11,7 @@ import { estadoInventarioSql, configurarInventarioSql, actualizarInventarioSql }
 import { estadoMerma, configurarMerma, actualizarMerma } from '../import/merma.js';
 import { estadoStockSql, configurarStockSql, actualizarStockSql } from '../import/stockSql.js';
 import { estadoKisoftCarpetas, configurarKisoftCarpetas, actualizarKisoftCarpetas } from './kisoftCarpetas.js';
+import { estadoCierreAuto, configurarCierreAuto, cierreAhora } from '../import/cierreAuto.js';
 import { estadoAuto, configurarAuto } from './actividadActive.js';
 
 const err = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -35,6 +36,9 @@ const FUENTES = [
     estado: estadoStockSql, configurar: configurarStockSql, actualizar: (u) => actualizarStockSql(u) },
   { k: 'kisoft', nombre: 'KiSoft (carpetas Warehouse_Capacity)', usa: 'Distribución de totes OSR, Capacidad del OSR y Totes vacíos (Sloting)', min: 5, ver: '/gestion',
     estado: estadoKisoftCarpetas, configurar: configurarKisoftCarpetas, actualizar: () => actualizarKisoftCarpetas() },
+  // al terminar cada turno (horarios de Gestión diaria): no tiene intervalo; «Leer ahora» cierra el último turno terminado sin conciliar
+  { k: 'cierre', nombre: 'Cierre de turno (conciliación)', usa: 'Gestión diaria · Conciliación: stock al cierre de T1, T2 y T3 desde SQL', fijo: true, sinTodas: true, ver: '/gestion/conciliacion',
+    estado: estadoCierreAuto, configurar: (o, u) => configurarCierreAuto({ activo: o.activo }, u), actualizar: (u) => cierreAhora(u) },
   { k: 'merma', nombre: 'Base de merma', usa: 'Tracking de Por almacenar y alertas', min: 15, ver: '/cargas',
     estado: estadoMerma, configurar: (o, u) => configurarMerma({ activo: o.activo, cadaMin: o.cadaMin }, u), actualizar: (u) => actualizarMerma({ forzar: true, usuario: u }) },
   { k: 'active', nombre: 'Seguimiento de actividad (Active)', usa: 'Tracking, alertas tempranas, trazabilidad', fijo: true, ver: '/auditoria/tracking',
@@ -45,7 +49,7 @@ const DE = Object.fromEntries(FUENTES.map((f) => [f.k, f]));
 // estado de una fuente con la misma forma para todas
 function normalizar(f, e) {
   const u = e?.ultimo || null;
-  const origen = f.k === 'kisoft' ? `Carpetas ${e?.carpeta || ''}` : f.k === 'merma' ? (e?.ruta ? `Archivo ${e.ruta}` : 'Archivo (sin ruta configurada)')
+  const origen = f.k === 'cierre' ? 'SQL · al terminar cada turno (T1, T2, T3)' : f.k === 'kisoft' ? `Carpetas ${e?.carpeta || ''}` : f.k === 'merma' ? (e?.ruta ? `Archivo ${e.ruta}` : 'Archivo (sin ruta configurada)')
     : f.k === 'active' ? `Carpeta ${e?.carpeta || '—'}`
     : e?.conexion?.vista ? `SQL ${e.conexion.server || ''} · ${e.conexion.vista}` : 'SQL';
   const lista = f.k === 'merma' ? !!e?.ruta : f.k === 'active' ? true : e?.conexion?.lista !== false;
@@ -99,7 +103,7 @@ export function estadoTodas() { return vistaTodas(); }
 export async function actualizarTodas(usuario) {
   if (todas && !todas.fin) return vistaTodas();
   const est = (await estadoActualizaciones()).fuentes;
-  const lista = FUENTES.filter((f) => f.actualizar);
+  const lista = FUENTES.filter((f) => f.actualizar && !f.sinTodas);   // el cierre de turno no entra en «Actualizar todo»
   todas = { inicio: new Date().toISOString(), usuario, total: lista.length, hechas: 0, actual: null, fin: null, resultados: [] };
   const job = todas;
   (async () => {

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useCarga } from '../../lib/contexto.jsx';
-import { api } from '../../lib/api.js';
+import { api, API_URL } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead, Segmentador } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, css, fechaHora } from '../../lib/fmt.js';
@@ -22,11 +22,19 @@ const COLORES_TRAMO = ['--teal', '--teal', '--green', '--yellow', '--yellow', '-
 const $ = (v) => `$${N(v)}`;
 
 // Tabla de un corte (zona, origen, CD…) con participación, antigüedad y costo
-function Corte({ titulo, filas, tot, className = 's6', vacio, max = 12, hint }) {
-  const conPart = filas.map((x) => ({ ...x, part: tot.unidades ? x.unidades / tot.unidades : 0 }));
+// filtrable: selección múltiple propia de la tarjeta (solo filtra esta tabla) con una fila de total de lo elegido
+function Corte({ titulo, filas, tot, className = 's6', vacio, max = 12, hint, filtrable = false }) {
+  const [sel, setSel] = useState(new Set());
+  const conPart = filas.map((x) => ({ ...x, part: tot.unidades ? x.unidades / tot.unidades : 0 })).filter((x) => !sel.size || sel.has(x.v));
+  const sumar = (k) => conPart.reduce((s, x) => s + (Number(x[k]) || 0), 0);
+  const pie = sel.size > 0 && conPart.length > 0 ? { v: `Total (${conPart.length})`, unidades: sumar('unidades'), part: tot.unidades ? sumar('unidades') / tot.unidades : 0, ilpns: sumar('ilpns'), skus: null,
+    edad_prom: sumar('unidades') ? conPart.reduce((s, x) => s + (x.edad_prom || 0) * x.unidades, 0) / sumar('unidades') : null, edad_max: Math.max(...conPart.map((x) => x.edad_max || 0)), costo: sumar('costo') } : null;
   return (
-    <Card className={className} title={titulo} hint={hint}>
-      <TablaOrden filas={conPart} inicial={['unidades', -1]} max={max} clave={(x) => x.v} cols={[
+    <Card className={className} title={titulo} hint={hint} actions={filtrable && <span className="filtros-compactos">
+      <Segmentador label={`Elegir ${titulo.toLowerCase()}`} valores={filas.map((x) => x.v).sort((a, b) => String(a).localeCompare(String(b), 'es', { numeric: true }))} sel={sel}
+        etiqueta={(v) => (v === vacio ? 'Sin dato' : v)} onChange={setSel} />
+      {sel.size > 0 && <button type="button" className="ghost sm" onClick={() => setSel(new Set())}>Quitar ({sel.size})</button>}</span>}>
+      <TablaOrden filas={conPart} inicial={['unidades', -1]} max={sel.size ? Math.max(max, conPart.length) : max} clave={(x) => x.v} pie={pie} cols={[
         ['v', titulo, false, (v) => (v === vacio ? <span className="muted">Sin dato</span> : v)], ['unidades', 'Unidades', true, N],
         ['part', '%', true, (v) => <Barra v={v} color="--yellow" />], ['ilpns', 'iLPN', true, N], ['skus', 'SKU', true, N],
         ['edad_prom', 'Antig. prom.', true, edadTxt], ['edad_max', 'Más antiguo', true, edadTxt], ['costo', 'Costo', true, $]]} />
@@ -160,12 +168,13 @@ export default function Pendiente({ titulo = 'Por almacenar', extra = null }) {
         <Corte titulo="CD desde" filas={r.porCdDesde} tot={t} vacio={vacio} />
         <Corte titulo="Depto" filas={r.porDepto} tot={t} vacio={vacio} />
         <Corte titulo="Temporada" filas={r.porTemporada} tot={t} vacio={vacio} />
-        <Corte titulo="Level" filas={r.porLevel} tot={t} vacio={vacio} />
+        <Corte titulo="Level" filas={r.porLevel} tot={t} vacio={vacio} filtrable hint="Elige varios Level para ver solo esos y su total (filtra solo esta tabla; el filtro Level de arriba filtra toda la página)." />
         <Corte titulo="Empresa usuario" filas={r.porEmpresa} tot={t} vacio={vacio} />
         <Corte titulo="Status" filas={r.porStatus} tot={t} vacio={vacio} />
         <Corte titulo="Hay en OSR" filas={r.porOsr} tot={t} vacio={vacio} hint="Columna HAY_EN_OSR del archivo: si el SKU ya tiene stock en el OSR." />
       </div>
-      <Card title="iLPN más antiguos sin almacenar" hint={`Los ${N(r.antiguos.length)} más antiguos con los filtros aplicados.`}>
+      <Card title="iLPN más antiguos sin almacenar" hint={`Los ${N(r.antiguos.length)} más antiguos con los filtros aplicados. El Excel trae todos los iLPN que cumplen los filtros.`}
+        actions={<a className="ghost ctl-btn" href={`${API_URL}/almacenamiento/pendiente/excel${fj !== '{}' ? `?f=${encodeURIComponent(fj)}` : ''}`} title="Todos los iLPN sin almacenar con los filtros aplicados, del más antiguo al más nuevo (con responsable, supervisor, ASN y costo)">⭳ Exportar a Excel</a>}>
         <TablaOrden filas={r.antiguos.map((x) => ({ ...x, desde: x.desde ? new Date(x.desde).getTime() : null }))} inicial={['edad', -1]} max={50} clave={(x) => x.ilpn + x.sku} cols={[
           ['ilpn', 'iLPN'], ['sku', 'SKU'], ['descripcion', 'Descripción'], ['qty', 'Unid.', true, N], ['zona', 'Zona'], ['ubicacion', 'Ubicación'],
           ['origen', 'Origen'], ['cd_desde', 'CD desde'], ['cd', 'CD'], ['desc_depto', 'Depto'], ['status', 'Status'],

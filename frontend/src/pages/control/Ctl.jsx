@@ -31,6 +31,14 @@ function agrupar(filas, k) {
   return [...m.values()].map((o) => ({ ...o, ctl: o.ctl.size }));
 }
 
+// Por almacenar = unidades del CTL / ASN − almacenado; debajo, cuánto está en la foto de pendientes y cuánto no aparece en Active
+function PorAlmacenar({ x }) {
+  if (!x.faltaU) return '0';
+  const det = [x.enPendU ? `${N(x.enPendU)} en pendientes${x.penZonas ? ` (${x.penZonas})` : ''}` : '', x.sinRastroU ? `${N(x.sinRastroU)} sin rastro en Active` : ''].filter(Boolean);
+  return <span className="ctl-falta" title={x.sinRastroU ? 'Sin rastro en Active: no está almacenado con este ASN ni en la foto de pendientes. Puede no haberse recibido, haberse almacenado sin el ASN o estar en merma / extracción.' : ''}>
+    <b>{N(x.faltaU)}</b><small>{det.join(' · ')}</small></span>;
+}
+
 export default function Ctl() {
   const [fresco, setFresco] = useState(0);
   const d = useCarga(() => api.get(`/ctl${fresco ? '?fresco=1' : ''}`), [fresco]);
@@ -75,10 +83,10 @@ export default function Ctl() {
         ['Ya almacenados en Active', <>{N(t.sit.almacenado.asn + t.sit.parcial.asn)} <small>ASN · {N(t.sit.almacenado.u + t.sit.parcial.u)} u.</small></>, t.sit.almacenado.asn ? 'warn' : ''],
         ['Recibidos, por almacenar', <>{N(t.sit.por_almacenar.asn)} <small>ASN · {N(t.sit.por_almacenar.u)} u.</small></>],
         ['Sin recepción registrada', <>{N(t.sit.sin_recepcion.asn)} <small>ASN · {N(t.sit.sin_recepcion.u)} u.</small></>]]} />
-      <Card title={`Por CTL (${N(ctls.length)})`} hint="Cada CTL agrupa uno o más ASN. «Almacenado» y «Por almacenar» vienen de Active (almacenado SQL y foto de pendientes), por ASN. Clic en un CTL para ver sus ASN.">
+      <Card title={`Por CTL (${N(ctls.length)})`} hint="Cada CTL agrupa uno o más ASN. «Almacenado» viene de Active (almacenado SQL), por ASN. «Por almacenar» es lo que falta (unidades − almacenado): debajo, cuánto está en la foto de pendientes y cuánto no aparece en Active. Clic en un CTL para ver sus ASN.">
         <TablaOrden filas={ctls} inicial={['horas', -1]} max={20} clave={(c) => c.ctl} alClic={(c) => setCtlSel(ctlSel === c.ctl ? null : c.ctl)} cols={[
           ['ctl', 'CTL', false, (v) => (ctlSel === v ? <b>▸ {v}</b> : v)], ['tipo', 'Tipo'], ['bodega', 'Bodega'], ['locales', 'Local origen'], ['asn', 'ASN', true, N], ['u', 'Unidades', true, N],
-          ['almU', 'Almacenado', true, (v, c) => (v ? <b className={v >= c.u ? 'ok' : ''}>{N(v)}</b> : '0')], ['penU', 'Por almacenar', true, N],
+          ['almU', 'Almacenado', true, (v, c) => (v ? <b className={v >= c.u ? 'ok' : ''}>{N(v)}</b> : '0')], ['faltaU', 'Por almacenar', true, (v, c) => <PorAlmacenar x={c} />],
           ['fecha', 'Fecha CTL', false, fh], ['horas', 'Antigüedad', true, (v) => <span className={v > 72 ? 'warn' : ''}>{horasTxt(v)}</span>],
           ['usuarios', 'Usuario'], ['sit', 'Situación en Active', false, (v) => situ(v)]]} />
       </Card>
@@ -86,7 +94,7 @@ export default function Ctl() {
         <TablaOrden filas={filas} inicial={['horas', -1]} max={30} clave={(x) => x.asn + x.ctl} cols={[
           ['asn', 'ASN'], ['ctl', 'CTL'], ['solicitud', 'Solicitud'], ['tipo', 'Tipo'], ['bodega', 'Bodega'], ['localOrigen', 'Local origen'], ['u', 'Unidades', true, N],
           ['almU', 'Almacenado', true, (v, x) => (v ? <span title={`${N(x.almLpn)} LPN, último ${x.almUlt || '—'}`}>{N(v)}</span> : '0')],
-          ['penU', 'Por almacenar', true, (v, x) => (v ? <span title={x.penZonas ? `Zonas: ${x.penZonas}` : ''}>{N(v)}</span> : '0')],
+          ['faltaU', 'Por almacenar', true, (v, x) => <PorAlmacenar x={x} />],
           ['fecha', 'Fecha CTL', false, fh], ['horas', 'Antigüedad', true, (v) => <span className={v > 72 ? 'warn' : ''}>{horasTxt(v)}</span>], ['usuario', 'Usuario'],
           ['sit', 'Situación', false, (v) => <span className={`pill ${PILL[v]}`} title={nom[v]?.a}>{nom[v]?.n}</span>]]} />
       </Card>

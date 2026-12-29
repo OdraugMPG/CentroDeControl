@@ -45,6 +45,28 @@ export async function filasDeCarga(id) {
   return filas;
 }
 
+/** Inicio del turno 1 de una jornada (horarioT1 de Gestión diaria, «07:00-15:00») como fecha y hora local. */
+export async function inicioTurno1(fecha) {
+  const m = /^(d{1,2}):(d{2})/.exec(String((await leerParametros()).horarioT1 || '07:00'));
+  const d = new Date(`${fecha}T00:00:00`); d.setHours(m ? +m[1] : 7, m ? +m[2] : 0, 0, 0);
+  return d;
+}
+
+/**
+ * Base para la asignación de una jornada: la del inicio del turno 1, para que lo que se mueva durante el turno se vea en la conciliación.
+ * Si ese día se subió un archivo de stock a mano, manda el último archivo; si no, la lectura del SQL más cercana antes del inicio del turno 1
+ * (o la primera del día si no hay ninguna antes).
+ */
+export async function cargaBaseTurno(fecha) {
+  const { rows: man } = await q("SELECT * FROM cargas WHERE tipo = 'INICIO' AND fecha = $1 AND archivo NOT LIKE 'SQL %' ORDER BY id DESC LIMIT 1", [fecha]);
+  if (man.length) return man[0];
+  const t1 = await inicioTurno1(fecha);
+  const { rows: antes } = await q("SELECT * FROM cargas WHERE tipo = 'INICIO' AND fecha = $1 AND creado_en <= $2 ORDER BY creado_en DESC LIMIT 1", [fecha, t1]);
+  if (antes.length) return antes[0];
+  const { rows: pri } = await q("SELECT * FROM cargas WHERE tipo = 'INICIO' AND fecha = $1 ORDER BY creado_en LIMIT 1", [fecha]);
+  return pri[0] || null;
+}
+
 export async function cargaInicio(fecha) {
   const { rows } = await q("SELECT * FROM cargas WHERE tipo = 'INICIO' AND fecha = $1 ORDER BY id DESC LIMIT 1", [fecha]);
   return rows[0] || null;

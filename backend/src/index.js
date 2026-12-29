@@ -22,6 +22,7 @@ import { iniciarPendienteSql } from './import/pendienteSql.js';
 import { iniciarStockSql } from './import/stockSql.js';
 import { iniciarRobots } from './services/robots.js';
 import { iniciarKisoftCarpetas } from './services/kisoftCarpetas.js';
+import { iniciarCierreAuto } from './import/cierreAuto.js';
 import { iniciarAlmacenadoSql } from './import/almacenadoSql.js';
 import { iniciarVentaSql } from './import/ventaSql.js';
 import { iniciarInventarioSql } from './import/inventarioSql.js';
@@ -111,6 +112,7 @@ seed()   // aplica migraciones pendientes y catálogos base
     iniciarInventarioSql(); // Resultado de la toma de inventario desde SQL Server, vista Proyectos.VW_REPORTE_INVENTARIO_HISTORICO
     iniciarStockSql();    // Base de stock desde SQL Server, LOGISTICA_V2.mart.vw_StockActual (si está encendida)
     iniciarKisoftCarpetas(); // KiSoft: carga lo nuevo de C:CENCOSUDWarehouse_Capacity (Top_Articles, OSR_Capacity, Load units)
+    iniciarCierreAuto();  // Gestión diaria: stock al cierre de cada turno desde SQL y conciliación automática
     iniciarRobots();      // robot de Active: una pasada por hora en el horario configurado (Administración · Robots)
     iniciarMerma();       // Base de merma desde la ruta configurada (si está encendida; solo carga si el archivo cambió)
     app.listen(port, () => console.log(servirWeb

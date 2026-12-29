@@ -47,7 +47,7 @@ export const ROLES_BASE = [
 const R = (metodo, ruta, ...permisos) => [metodo, new RegExp(`^/api${ruta}$`), permisos];
 export const REGLAS = [
   // Actualizaciones automáticas (Administración): encender, apagar e intervalo; leer ahora también con Cargas de extracciones
-  R('POST', '/robots/.*', 'ad.robots'),                                          // Robots: ejecutar, detener y horario
+  R('(POST|PUT|DELETE)', '/robots/.*', 'ad.robots'),                                          // Robots: ejecutar, detener y horario
   R('POST', '/actualizaciones/todas', 'ad.actualizaciones', 'da.cargas'),           // botón «Actualizar»: leer todas las bases
   R('POST', '/actualizaciones/[^/]+/actualizar', 'ad.actualizaciones', 'da.cargas'),
   R('POST', '/actualizaciones/[^/]+', 'ad.actualizaciones'),

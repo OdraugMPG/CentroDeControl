@@ -59,10 +59,10 @@ export async function actualizarTarea(id, cambios, quien = 'Supervisor') {
 }
 
 /** Carga de stock al cierre de un turno: compara con la Base de la asignación y actualiza el avance. */
-export async function cierreConStock({ buffer, archivo, fecha, turno }) {
+export async function cierreConStock({ buffer, base = null, archivo, fecha, turno }) {
   const { rows: a } = await q('SELECT * FROM asignaciones WHERE fecha = $1 ORDER BY id DESC LIMIT 1', [fecha]);
   if (!a.length) throw Object.assign(new Error(`No hay asignación del ${fmtFecha(fecha)} para conciliar.`), { status: 400 });
-  const { carga } = await guardarCarga({ buffer, archivo, fecha, tipo: 'CIERRE', turno });
+  const { carga } = await guardarCarga({ buffer, base, archivo, fecha, tipo: 'CIERRE', turno });
   const antes = mapaStock(await filasDeCarga(a[0].carga_id));
   const despues = mapaStock(await filasDeCarga(carga.id));
   const { rows: resv } = await q('SELECT ubicacion FROM ubic_reservadas');
