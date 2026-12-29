@@ -9,21 +9,20 @@ import { normHeader } from './excel.js';
 import { guardarPendiente } from './pendiente.js';
 import { conexion as conexionCct, leerVistaCct } from './pedidosSql.js';
 
-const ANIO_DESDE = 2026;
 const vistaPend = () => (process.env.PEND_SQL_VISTA || '').trim() || 'dbo.Antiguedad';
 export const conexion = () => ({ ...conexionCct(), vista: vistaPend() });
 
-/** Lee la vista y reemplaza la foto de lo pendiente por almacenar. */
+/** Lee la vista completa (sin filtrar por año: los filtros se aplican en la web) y reemplaza la foto de lo pendiente por almacenar. */
 export async function cargarPendienteSql({ usuario = null } = {}) {
   const t0 = Date.now();
-  const { filas: crudas, vista } = await leerVistaCct(vistaPend(), `TRY_CAST([AÑO] AS int) >= ${ANIO_DESDE}`);
-  if (!crudas.length) throw new Error(`La vista ${vista} no trajo iLPN de ${ANIO_DESDE} en adelante.`);
+  const { filas: crudas, vista } = await leerVistaCct(vistaPend());
+  if (!crudas.length) throw new Error(`La vista ${vista} no trajo iLPN.`);
   // columnas con el mismo nombre normalizado que en el Excel (ILPN_ID, QTY, ZONA, AÑO → ANO…)
   const filas = crudas.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [normHeader(k), v])));
   const faltan = ['ILPN_ID', 'QTY'].filter((k) => !(k in filas[0]));
   if (faltan.length) throw new Error(`La vista ${vista} no trae las columnas ${faltan.join(', ')}.`);
   const ahora = new Date().toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
-  const carga = await guardarPendiente(filas, `SQL ${vista} desde ${ANIO_DESDE} (${ahora})`, usuario);
+  const carga = await guardarPendiente(filas, `SQL ${vista} (${ahora})`, usuario);
   return { filas: carga.filas, ilpns: carga.resumen?.ilpns ?? null, unidades: carga.resumen?.unidades ?? null, segundos: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
@@ -64,7 +63,7 @@ export async function estadoPendienteSql() {
   const { lista, falta, server, database, vista, user } = conexion();
   const st = a || { activo: false, cada_min: 60 };
   const proxima = st.activo && lista ? new Date((st.ultima_revision ? new Date(st.ultima_revision).getTime() : Date.now()) + st.cada_min * 60000).toISOString() : null;
-  return { ...st, proxima, anioDesde: ANIO_DESDE, conexion: { lista, falta, server, database, vista, usuario: user || null }, leyendo: ocupado };
+  return { ...st, proxima, conexion: { lista, falta, server, database, vista, usuario: user || null }, leyendo: ocupado };
 }
 export async function configurarPendienteSql({ activo, cadaMin } = {}, usuario) {
   const m = Math.min(1440, Math.max(5, Math.round(Number(cadaMin) || 60)));

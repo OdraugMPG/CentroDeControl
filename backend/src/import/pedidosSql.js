@@ -24,9 +24,22 @@ export function conexion() {
 /** Lee la vista de Flujo de pedidos completa. */
 const leerVista = () => leerVistaCct(conexion().vista);
 
-/** Lee una vista del servidor de reportes (conexión CCT_SQL_*), con un filtro opcional fijo del código (no del usuario).
- *  Las fechas de SQL Server se toman como hora local (useUTC: false), como las del Excel. */
-export async function leerVistaCct(vista, donde = '', base = null) {
+/** Lee una vista del servidor de reportes (conexión CCT_SQL_*), con un filtro opcional fijo del código (no del usuario) y,
+ *  si se indican, solo esas columnas. Las fechas de SQL Server se toman como hora local (useUTC: false), como las del Excel.
+ *  Las lecturas van de a una (cola): al iniciar el servidor todas las automáticas están vencidas y, leídas a la vez,
+ *  juntaban en memoria varias tablas grandes hasta agotar la memoria del proceso. */
+let colaSql = Promise.resolve();
+export function leerVistaCct(vista, donde = '', base = null, columnas = null) {
+  return enColaSql(() => leerVistaCctAhora(vista, donde, base, columnas));
+}
+/** Pone una lectura de SQL Server (de cualquier servidor) en la misma cola, para no leer dos tablas grandes a la vez. */
+export function enColaSql(fn) {
+  const turno = colaSql.then(fn);
+  colaSql = turno.catch(() => {});
+  return turno;
+}
+const COLUMNA_OK = /^[A-Za-z0-9_ ]+$/;
+async function leerVistaCctAhora(vista, donde = '', base = null, columnas = null) {
   const c = { ...conexion(), vista, ...(base ? { database: base } : {}) };   // otra base del mismo servidor (p. ej. Reports)
   if (!c.lista) throw Object.assign(new Error(`Falta configurar en backend/.env: ${c.falta.join(', ')}.`), { status: 400 });
   if (!VISTA_OK.test(vista)) throw Object.assign(new Error(`Nombre de vista inválido: ${vista}.`), { status: 400 });
@@ -40,7 +53,9 @@ export async function leerVistaCct(vista, donde = '', base = null) {
   await cn.connect();
   try {
     const nombre = c.vista.split('.').map((x) => `[${x}]`).join('.');
-    const r = await cn.request().query(`SELECT * FROM ${nombre}${donde ? ` WHERE ${donde}` : ''}`);
+    if (columnas && !columnas.every((x) => COLUMNA_OK.test(x))) throw Object.assign(new Error('Nombre de columna inválido.'), { status: 400 });
+    const sel = columnas?.length ? columnas.map((x) => `[${x}]`).join(', ') : '*';
+    const r = await cn.request().query(`SELECT ${sel} FROM ${nombre}${donde ? ` WHERE ${donde}` : ''}`);
     return { filas: r.recordset, vista: c.vista };
   } finally { await cn.close().catch(() => {}); }
 }

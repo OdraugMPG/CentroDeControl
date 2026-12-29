@@ -14,7 +14,8 @@
 // Solo lee y exporta: no modifica nada en Active. Usa tu sesión, a ritmo de persona.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
 import { chromium } from 'playwright-core';
 
@@ -34,6 +35,95 @@ const hmsFin = (m) => { const x = m - 1; return `${pad(Math.floor(x / 60))}:${pa
 const anotar = (texto) => { try { fs.appendFileSync(path.join(DESTINO, 'robot.log'), `${new Date().toLocaleString('es-CL')} ${texto}\n`); } catch { /* sin registro */ } };
 const log = (...a) => { console.log(new Date().toLocaleTimeString('es-CL'), ...a); anotar(a.join(' ')); };
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- acceso guardado ----------
+// El usuario y la clave de Active se guardan en el PC de quien usa el robot, fuera del proyecto:
+// %LOCALAPPDATA%\robot-active-credenciales.json. La clave va cifrada con Windows (DPAPI): solo la puede leer este mismo
+// usuario de Windows en este mismo equipo, así que copiar el archivo a otro PC no sirve. Se cambia con «robot-clave.bat».
+const ARCH_CRED = path.join(process.env.LOCALAPPDATA || DESTINO, 'robot-active-credenciales.json');
+// lanzado por el Programador de tareas o por el Centro de control: no hay quien escriba nada
+const SIN_PREGUNTAR = process.argv.includes('auto') || process.env.ROBOT_AUTO === '1';
+
+// Usuario y clave de Active en backend/.env (ACTIVE_USUARIO y ACTIVE_CLAVE): mandan sobre el acceso guardado con robot-clave.bat.
+// Si el robot lo lanza el Centro de control ya vienen en el entorno; si se abre con el .bat, se leen del archivo.
+function credencialesEnv() {
+  const v = { ACTIVE_USUARIO: process.env.ACTIVE_USUARIO, ACTIVE_CLAVE: process.env.ACTIVE_CLAVE };
+  if (!v.ACTIVE_USUARIO || !v.ACTIVE_CLAVE) {
+    try {
+      const archivo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'backend', '.env');
+      for (const linea of fs.readFileSync(archivo, 'utf8').split(/\r?\n/)) {
+        const m = linea.match(/^\s*(ACTIVE_USUARIO|ACTIVE_CLAVE)\s*=\s*(.*?)\s*$/);
+        if (m && !v[m[1]]) v[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+      }
+    } catch { /* sin backend/.env */ }
+  }
+  return v.ACTIVE_USUARIO && v.ACTIVE_CLAVE ? { usuario: v.ACTIVE_USUARIO.trim(), clave: v.ACTIVE_CLAVE } : null;
+}
+
+/** Ejecuta PowerShell con la entrada por stdin (así la clave no queda en la línea de comandos) */
+function powershell(script, entrada) {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { input: `${entrada}\n`, encoding: 'utf8', windowsHide: true });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+// el texto viaja en base64 (UTF-8) para no perder tildes ni símbolos de la clave
+const cifrar = (texto) => powershell(
+  '$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine())); ConvertTo-SecureString $t -AsPlainText -Force | ConvertFrom-SecureString',
+  Buffer.from(texto, 'utf8').toString('base64'));
+const descifrar = (cifrado) => {
+  const b64 = powershell(
+    '$s = ConvertTo-SecureString ([Console]::In.ReadLine()); $p = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)); [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p))',
+    cifrado);
+  return b64 ? Buffer.from(b64, 'base64').toString('utf8') : null;
+};
+
+let credCache;
+function leerCredenciales() {
+  if (credCache !== undefined) return credCache;
+  credCache = credencialesEnv();
+  if (credCache) return credCache;
+  try {
+    const c = JSON.parse(fs.readFileSync(ARCH_CRED, 'utf8'));
+    const clave = descifrar(c.clave);
+    if (c.usuario && clave) credCache = { usuario: c.usuario, clave };
+    else log('⚠ no pude leer la clave guardada (¿otro usuario de Windows o equipo?). Guárdala de nuevo con robot-clave.bat');
+  } catch { /* no hay acceso guardado */ }
+  return credCache;
+}
+
+/** Pide un texto sin mostrarlo en pantalla */
+function pedirOculto(texto) {
+  return new Promise((resolver) => {
+    process.stdout.write(texto);
+    const s = process.stdin;
+    s.setRawMode(true); s.resume(); s.setEncoding('utf8');
+    let v = '';
+    const f = (trozo) => {
+      for (const ch of trozo) {
+        if (ch === '\r' || ch === '\n') { s.setRawMode(false); s.pause(); s.off('data', f); process.stdout.write('\n'); return resolver(v); }
+        if (ch === '\u0003') process.exit(1);
+        if (ch === '\b' || ch === '\x7f') v = v.slice(0, -1); else v += ch;
+      }
+    };
+    s.on('data', f);
+  });
+}
+
+/** «robot-clave.bat»: guarda (o reemplaza) el usuario y la clave de Active */
+async function guardarCredenciales() {
+  let actual = null;
+  try { actual = JSON.parse(fs.readFileSync(ARCH_CRED, 'utf8')).usuario; } catch { /* sin acceso guardado */ }
+  console.log(actual ? `\nHay un acceso guardado del usuario «${actual}». Se reemplaza con lo que escribas ahora.\n` : '\nNo hay acceso guardado. Escribe el usuario y la clave de Active.\n');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const usuario = (await rl.question('Usuario de Active: ')).trim();
+  rl.close();
+  const clave = await pedirOculto('Clave de Active (no se ve al escribirla): ');
+  if (!usuario || !clave) { console.log('Faltó el usuario o la clave: no se guardó nada.'); return; }
+  const cifrada = cifrar(clave);
+  if (!cifrada) { console.log('No pude cifrar la clave con Windows: no se guardó nada.'); return; }
+  fs.writeFileSync(ARCH_CRED, JSON.stringify({ usuario, clave: cifrada, guardado: new Date().toISOString() }));
+  console.log(`\n✔ Guardado el acceso de «${usuario}». Cuando cambies la clave en Active, ejecuta robot-clave.bat otra vez.`);
+}
 
 function dias(desde, hasta) {
   const out = [];
@@ -467,7 +557,76 @@ const URL_PANTALLA = process.env.ACTIVE_URL || 'https://parip.sce.manh.com/udc/d
 
 const buscarPantalla = async (ctx) => { for (const x of ctx.pages()) if (PANTALLA.test(await x.textContent('body').catch(() => ''))) return x; return null; };
 
-/** Abre Edge, espera que el usuario inicie sesión y presione Enter, y devuelve la pantalla de Seguimiento */
+// Si el acceso guardado falla una vez (clave cambiada, pantalla distinta), no se vuelve a intentar solo en esta ejecución:
+// repetir una clave mala bloquearía la cuenta de Active.
+let loginFallido = false;
+
+/**
+ * Inicia sesión en Active con el acceso guardado. true si llegó a la pantalla.
+ * Recorrido de PARI: en la página de Manhattan se pulsa «PARI Users» (no se usa su formulario propio de Username/Password) y se abre
+ * el inicio de sesión de Cencosud (en la misma pestaña o en una ventana aparte), con correo o cencosud\usuario y la clave.
+ */
+async function entrarActive(page, cred) {
+  const ve = (l) => l.isVisible().catch(() => false);
+  const hay = () => ve(page.getByText(PANTALLA).first());
+  const botonPari = () => page.getByRole('button', { name: /PARI Users/i }).or(page.getByRole('link', { name: /PARI Users/i })).or(page.getByText(/^\s*PARI Users\s*$/i)).first();
+  // formulario de Cencosud: campo de usuario (correo o cencosud\usuario) y clave en la misma página
+  const formCencosud = (p) => ({
+    usuario: p.locator('#userNameInput:visible, input[name="UserName"]:visible, input[type="email"]:visible, input[placeholder*="example" i]:visible').first(),
+    clave: p.locator('#passwordInput:visible, input[name="Password"]:visible, input[type="password"]:visible').first(),
+    boton: p.locator('#submitButton:visible').or(p.getByRole('button', { name: /^\s*(iniciar sesi[oó]n|sign in)\s*$/i })).first(),
+  });
+  await page.goto(URL_PANTALLA, { timeout: 60000 }).catch(() => {});
+  let f = formCencosud(page);
+  for (let i = 0; i < 45 && !(await hay() || await ve(botonPari()) || await ve(f.usuario)); i++) await espera(1000);
+  if (await hay()) return true;
+  let login = page;
+  if (await ve(botonPari())) {
+    log('Inicio de sesión: «PARI Users»…');
+    const ventana = page.context().waitForEvent('page', { timeout: 10000 }).catch(() => null);
+    await botonPari().click().catch(() => {});
+    const nueva = await ventana;
+    if (nueva) { login = nueva; await nueva.waitForLoadState('domcontentloaded').catch(() => {}); }
+    f = formCencosud(login);
+    for (let i = 0; i < 40 && !(await ve(f.clave)) && !(await hay()); i++) await espera(1000);
+    if (await hay()) return true;
+  }
+  if (!(await ve(f.usuario)) || !(await ve(f.clave))) { log('⚠ No encontré el formulario de inicio de sesión de Cencosud.'); return false; }
+  log('Inicio de sesión: usuario y clave de Cencosud…');
+  await f.usuario.fill(cred.usuario);
+  await f.clave.fill(cred.clave);
+  if (await ve(f.boton)) await f.boton.click().catch(() => {}); else await f.clave.press('Enter').catch(() => {});
+  // si el inicio de sesión fue en una ventana aparte, Active sigue en la pestaña original
+  if (login !== page) for (let i = 0; i < 30 && !login.isClosed(); i++) await espera(1000);
+  // tras el envío: la pantalla puede aparecer sola o quedar en la página de inicio de Active
+  for (let i = 0; i < 40; i++) { if (await hay()) return true; await espera(1000); }
+  await page.goto(URL_PANTALLA, { timeout: 60000 }).catch(() => {});
+  await page.getByText(PANTALLA).first().waitFor({ timeout: 45000 }).catch(() => {});
+  return hay();
+}
+
+/** Foto de la pantalla de inicio de sesión cuando el acceso guardado no funcionó (la clave se ve oculta) */
+async function capturaLogin(page) {
+  const dir = path.join(DESTINO, '_errores');
+  fs.mkdirSync(dir, { recursive: true });
+  const foto = path.join(dir, 'inicio_de_sesion.png');
+  await page.screenshot({ path: foto, timeout: 15000 }).then(() => log(`   captura: ${foto}`)).catch(() => {});
+}
+
+/** Vuelve a iniciar sesión con el acceso guardado cuando Active la cerró a mitad del trabajo */
+async function reingresar(page) {
+  const cred = leerCredenciales();
+  if (!cred || loginFallido) return false;
+  log('Active cerró la sesión: inicio sesión de nuevo con el acceso guardado…');
+  const ok = await entrarActive(page, cred);
+  if (ok) { await esperarListo(page); log('✔ Sesión recuperada'); return true; }
+  loginFallido = true;
+  log('⚠ No pude iniciar sesión con el acceso guardado (¿cambió la clave? ejecuta robot-clave.bat).');
+  await capturaLogin(page);
+  return false;
+}
+
+/** Abre Edge, inicia sesión (con el acceso guardado o, si no hay, esperando a que el usuario la inicie) y devuelve la pantalla de Seguimiento */
 async function abrirActive() {
   // que Windows no «duerma» la ventana por estar tapada o fuera de la pantalla (se suma a las opciones de Playwright)
   const ctx = await chromium.launchPersistentContext(PERFIL, {
@@ -475,10 +634,23 @@ async function abrirActive() {
     args: ['--start-maximized', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
   });
   const page = ctx.pages()[0] || await ctx.newPage();
-  await page.goto(URL_PANTALLA).catch(() => {});
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  await rl.question('\nEn la ventana de Edge: si Active lo pide, inicia sesión.\nCuando veas Active (la pantalla de Seguimiento o la de inicio), vuelve aquí y presiona Enter… ');
-  rl.close();
+  const cred = leerCredenciales();
+  let entro = false;
+  if (cred) {
+    log(`Iniciando sesión en Active con el acceso guardado de «${cred.usuario}»…`);
+    entro = await entrarActive(page, cred);
+    if (entro) log('✔ Sesión iniciada');
+    else { loginFallido = true; log('⚠ El acceso guardado no entró a Active (¿cambió la clave? ejecuta robot-clave.bat).'); await capturaLogin(page); }
+  } else await page.goto(URL_PANTALLA).catch(() => {});
+  if (!entro) {
+    if (SIN_PREGUNTAR || !process.stdin.isTTY) {
+      log('No pude iniciar sesión sola y no hay quien la inicie: el robot se detiene. Revisa el acceso con robot-clave.bat.');
+      await ctx.close(); process.exit(1);
+    }
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    await rl.question('\nEn la ventana de Edge: si Active lo pide, inicia sesión.\nCuando veas Active (la pantalla de Seguimiento o la de inicio), vuelve aquí y presiona Enter… ');
+    rl.close();
+  }
   let p = await buscarPantalla(ctx);
   if (!p) {
     // después del inicio de sesión Active puede quedar en su página de inicio: se abre la pantalla de nuevo
@@ -617,20 +789,22 @@ function resumen(desde, hasta, inicio, estado) {
   log(linea);
 }
 
-async function main() {
-  const [desde, hasta = desde] = process.argv.slice(2);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || hasta < desde) {
-    console.log('Uso: node descargar.mjs AAAA-MM-DD [AAAA-MM-DD]   ej.: node descargar.mjs 2026-11-14 2026-11-28');
-    process.exit(1);
-  }
+/**
+ * Descarga un rango de fechas. Con `tope` ({ fecha, minuto }) no pide los tramos de ese día que aún no terminaron;
+ * con `sesion` ({ ctx, p }) usa el Edge ya abierto y lo deja abierto. Devuelve la pestaña de trabajo.
+ */
+async function ejecutar(desde, hasta, { tope = null, sesion = null } = {}) {
   fs.mkdirSync(DESTINO, { recursive: true });
   anotar(`===== inicio ${desde} a ${hasta} =====`);
-  const { ctx, p: primera } = await abrirActive();
+  const { ctx, p: primera } = sesion || await abrirActive();
   let p = primera;
-  await p.bringToFront();
-  await apartarVentana(p);
-  mantenerDespierto();
+  if (!sesion) {
+    await p.bringToFront();
+    await apartarVentana(p);
+    mantenerDespierto();
+  }
   const inicio = Date.now();   // el tiempo se cuenta desde que empieza a descargar (sin el inicio de sesión)
+  const antes = descargados.length;
   log(`Descargando del ${desde} al ${hasta} en tramos de ${TRAMO_MIN} min → ${DESTINO}`);
   const dirErr = path.join(DESTINO, '_errores');
   let seguidos = 0;
@@ -654,6 +828,7 @@ async function main() {
     seguidos = 0;
   for (const f of lista) {
     for (let a = 0; a < 1440; a += TRAMO_MIN) {
+      if (tope && f === tope.fecha && a + TRAMO_MIN > tope.minuto) break;   // ese tramo aún no termina
       try { await intentar(f, a); seguidos = 0; }
       catch (e) {
         const msg = e.message.split('\n')[0];
@@ -662,7 +837,9 @@ async function main() {
         fs.mkdirSync(dirErr, { recursive: true });
         const foto = path.join(dirErr, `error_${f}_${pad(Math.floor(a / 60))}${pad(a % 60)}.png`);
         await p.screenshot({ path: foto, timeout: 15000 }).then(() => log(`   captura: ${foto}`)).catch((x) => log(`   no se pudo tomar la captura: ${x.message.split('\n')[0]}`));
-        if (await limite(sesionCerrada(p), 10000, false)) {
+        let cerrada = await limite(sesionCerrada(p), 10000, false);
+        if (cerrada && await reingresar(p)) cerrada = false;   // con el acceso guardado se sigue; el tramo se retoma en el repaso
+        if (cerrada) {
           resumen(desde, hasta, inicio, 'detenido: Active cerró la sesión');
           log('Se detiene: Active cerró la sesión. Vuelve a abrir el robot con las mismas fechas e inicia sesión; lo ya descargado se salta.');
           await ctx.close();
@@ -679,9 +856,88 @@ async function main() {
     }
   }
   }
-  resumen(desde, hasta, inicio, 'terminado');
-  log('Terminado. Revisa log_descargas.csv para ver los tramos con error (se pueden relanzar: los descargados se saltan).');
+  if (tope) log(`Pasada lista: ${descargados.length - antes} archivo(s) nuevo(s) en ${duracion(Date.now() - inicio)}.`);
+  else {
+    resumen(desde, hasta, inicio, 'terminado');
+    log('Terminado. Revisa log_descargas.csv para ver los tramos con error (se pueden relanzar: los descargados se saltan).');
+  }
+  if (!sesion) await ctx.close();
+  return p;
+}
+
+// ---------- jornada: una pasada por hora, de lunes a viernes ----------
+const HORA_INI = 7, HORA_FIN = 16;   // pasadas a las 7:05, 8:05 … 16:05 (cada una baja hasta la hora en punto)
+const esLaboral = (d) => d.getDay() >= 1 && d.getDay() <= 5;
+const minDelDia = (d) => d.getHours() * 60 + d.getMinutes();
+const finDeJornada = (d) => !esLaboral(d) || minDelDia(d) >= HORA_FIN * 60 + 30;
+
+/** Deja Edge abierto con la sesión iniciada y, cada hora entre las 7:00 y las 16:00 de lunes a viernes, baja lo que falta del día */
+async function jornada() {
+  fs.mkdirSync(DESTINO, { recursive: true });
+  if (finDeJornada(new Date())) { console.log(`Fuera del horario del robot (lunes a viernes, hasta las ${HORA_FIN}:30). No hago nada.`); return; }
+  anotar('===== inicio de jornada =====');
+  const sesion = await abrirActive();
+  const ctx = sesion.ctx;
+  let p = sesion.p;
+  await p.bringToFront();
+  await apartarVentana(p);
+  mantenerDespierto();
+  log(`Jornada: una pasada por hora entre las ${HORA_INI}:05 y las ${HORA_FIN}:05, de lunes a viernes. Se cierra sola a las ${HORA_FIN}:30.`);
+  let ultima = -1, primera = true;
+  while (!finDeJornada(new Date())) {
+    const ahora = new Date();
+    let h = -1;
+    for (let x = HORA_INI; x <= HORA_FIN; x++) if (minDelDia(ahora) >= x * 60 + 5) h = x;
+    if (h <= ultima) { await espera(30000); continue; }
+    let desde = ymd(ahora);
+    if (primera) { const d = new Date(ahora); do d.setDate(d.getDate() - 1); while (!esLaboral(d)); desde = ymd(d); }   // la primera pasada completa el día laboral anterior
+    log(`— Pasada de las ${pad(h)}:05: baja hasta las ${pad(h)}:00 —`);
+    try {
+      if (!primera) {
+        if (await limite(sesionCerrada(p), 10000, false)) await reingresar(p);
+        p = await recuperar(ctx, p);
+      }
+      p = await ejecutar(desde, ymd(ahora), { tope: { fecha: ymd(ahora), minuto: h * 60 }, sesion: { ctx, p } });
+    } catch (e) { log(`⚠ La pasada de las ${pad(h)}:05 terminó con error: ${e.message.split('\n')[0]}. Se reintenta en la próxima hora.`); }
+    ultima = h; primera = false;
+  }
+  log('Jornada terminada. Cierro Edge.');
   await ctx.close();
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+async function main() {
+  const [a1, a2] = process.argv.slice(2).filter((x) => x !== 'auto');
+  if (a1 === 'clave') return guardarCredenciales();
+  if (a1 === 'jornada') return jornada();
+  // una pasada (la lanza el Centro de control): baja hoy hasta la hora en punto. Con «anterior» (primera pasada automática del día)
+  // completa además el día laboral anterior.
+  if (a1 === 'pasada') {
+    const ahora = new Date();
+    let desde = ymd(ahora);
+    if (a2 === 'anterior') { const d = new Date(ahora); do d.setDate(d.getDate() - 1); while (!esLaboral(d)); desde = ymd(d); }
+    fs.mkdirSync(DESTINO, { recursive: true });
+    log(`— Pasada de las ${pad(ahora.getHours())}:${pad(ahora.getMinutes())}: baja ${desde === ymd(ahora) ? 'hoy' : `desde el ${desde} hasta hoy`} hasta las ${pad(ahora.getHours())}:00 —`);
+    await ejecutar(desde, ymd(ahora), { tope: { fecha: ymd(ahora), minuto: ahora.getHours() * 60 } });
+    return;
+  }
+  if (a1 === 'probar') {   // solo prueba el inicio de sesión: abre Active, entra y cierra (no descarga nada)
+    const cred = leerCredenciales();
+    if (!cred) { log('No hay usuario y clave (ni en backend/.env ni guardados con robot-clave.bat).'); process.exit(1); }
+    const ctx = await chromium.launchPersistentContext(PERFIL, { channel: 'msedge', headless: false, viewport: null, args: ['--start-maximized'] });
+    const page = ctx.pages()[0] || await ctx.newPage();
+    log(`Probando el inicio de sesión de «${cred.usuario}»…`);
+    const ok = await entrarActive(page, cred);
+    if (ok) log('✔ Entró a Active y abrió «Seguimiento de la actividad del almacén».');
+    else { log('⚠ No pudo entrar a Active.'); await capturaLogin(page); }
+    await ctx.close();
+    process.exit(ok ? 0 : 1);
+  }
+  const desde = a1, hasta = a2 || a1;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || hasta < desde) {
+    console.log('Uso: node descargar.mjs AAAA-MM-DD [AAAA-MM-DD]   ej.: node descargar.mjs 2026-11-14 2026-11-28\n     node descargar.mjs jornada   (una pasada por hora, lunes a viernes de 7:00 a 16:00)\n     node descargar.mjs clave     (guardar o cambiar el usuario y la clave de Active)');
+    process.exit(1);
+  }
+  await ejecutar(desde, hasta);
+}
+
+main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

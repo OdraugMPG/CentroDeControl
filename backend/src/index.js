@@ -19,6 +19,9 @@ import { iniciarAutoCarga } from './services/actividadActive.js';
 import { iniciarOlasSql } from './import/olasSql.js';
 import { iniciarPedidosSql } from './import/pedidosSql.js';
 import { iniciarPendienteSql } from './import/pendienteSql.js';
+import { iniciarStockSql } from './import/stockSql.js';
+import { iniciarRobots } from './services/robots.js';
+import { iniciarKisoftCarpetas } from './services/kisoftCarpetas.js';
 import { iniciarAlmacenadoSql } from './import/almacenadoSql.js';
 import { iniciarVentaSql } from './import/ventaSql.js';
 import { iniciarInventarioSql } from './import/inventarioSql.js';
@@ -106,6 +109,9 @@ seed()   // aplica migraciones pendientes y catálogos base
     iniciarVentaSql();    // Picking por CD desde SQL Server, tabla Reports.dbo.REPORTE_PKT_PICKING (si está encendida)
     iniciarTraspasosSql(); // Traspasos a tiendas desde SQL Server, tabla 100.dbo.TRASPASOS_100
     iniciarInventarioSql(); // Resultado de la toma de inventario desde SQL Server, vista Proyectos.VW_REPORTE_INVENTARIO_HISTORICO
+    iniciarStockSql();    // Base de stock desde SQL Server, LOGISTICA_V2.mart.vw_StockActual (si está encendida)
+    iniciarKisoftCarpetas(); // KiSoft: carga lo nuevo de C:CENCOSUDWarehouse_Capacity (Top_Articles, OSR_Capacity, Load units)
+    iniciarRobots();      // robot de Active: una pasada por hora en el horario configurado (Administración · Robots)
     iniciarMerma();       // Base de merma desde la ruta configurada (si está encendida; solo carga si el archivo cambió)
     app.listen(port, () => console.log(servirWeb
       ? `Centro de control publicado en http://localhost:${port} (y en la red: http://<IP de este equipo>:${port}, zona ${process.env.TZ})`

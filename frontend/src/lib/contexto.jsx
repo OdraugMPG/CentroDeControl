@@ -6,21 +6,12 @@ import { puede as puedeU } from './permisos.js';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
-const REFRESCO_MS = 5 * 60 * 1000;
 
 export function AppProvider({ children }) {
   const [meta, setMeta] = useState(null);
   const [snap, setSnap] = useState(null);
   const [error, setError] = useState(null);
   const [cargando, setCargando] = useState(false);
-  const [proxima, setProxima] = useState(Date.now() + REFRESCO_MS);
-  // Actualización automática: pausada por defecto; cada usuario la puede reanudar (se recuerda en el navegador)
-  const [pausa, setPausaE] = useState(() => { try { return localStorage.getItem('cc:autoRefresco') !== 'on'; } catch { return true; } });
-  const setPausa = useCallback((v) => {
-    setPausaE(v);
-    try { localStorage.setItem('cc:autoRefresco', v ? 'off' : 'on'); } catch { /* sin almacenamiento */ }
-    if (!v) setProxima(Date.now() + REFRESCO_MS);
-  }, []);
   // undefined = comprobando la sesión; null = sin sesión; objeto = usuario conectado
   const [cuenta, setCuenta] = useState(undefined);
   const [toast, setToast] = useState(null);
@@ -59,21 +50,16 @@ export function AppProvider({ children }) {
       setMeta(m); setSnap(s); setError(null); setVersion(v => v + 1);
     } catch (e) { setError(e.message); }
     setCargando(false);
-    setProxima(Date.now() + REFRESCO_MS);
   }, []);
 
+  // las bases se leen solas en el servidor (cada 30 min); la pantalla se recarga con el botón «Actualizar»
   useEffect(() => { if (activa) refrescar(); }, [activa, refrescar]);
-  useEffect(() => {
-    if (!activa || pausa) return;
-    const id = setInterval(() => { if (Date.now() >= proxima && !document.hidden && !cargando) refrescar(); }, 1000);
-    return () => clearInterval(id);
-  }, [activa, pausa, proxima, cargando, refrescar]);
 
   const usuario = activa ? cuenta : null;
   const puede = useCallback((...p) => puedeU(usuario, ...p), [usuario]);
 
   return (
-    <Ctx.Provider value={{ meta, snap, error, cargando, proxima, pausa, setPausa, refrescar, cuenta, usuario, puede, cargarCuenta, salir, avisar, version, filtros, setFiltros }}>
+    <Ctx.Provider value={{ meta, snap, error, cargando, refrescar, cuenta, usuario, puede, cargarCuenta, salir, avisar, version, filtros, setFiltros }}>
       {children}
       {toast && <div className={`toast ${toast.tipo === 'err' ? 'err' : ''}`} role="status">{toast.texto}</div>}
     </Ctx.Provider>

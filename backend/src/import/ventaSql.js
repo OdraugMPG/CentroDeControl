@@ -12,10 +12,14 @@ import { conexion as conexionCct, leerVistaCct } from './pedidosSql.js';
 const basePick = () => (process.env.PICK_SQL_DB || '').trim() || 'Reports';
 const vistaPick = () => (process.env.PICK_SQL_VISTA || '').trim() || 'dbo.REPORTE_PKT_PICKING';
 export const conexion = () => ({ ...conexionCct(), database: basePick(), vista: vistaPick() });
+// La tabla ahora guarda un mes completo (más de un millón de filas, 50 columnas): se leen solo los últimos días de salida
+// (los anteriores ya están cargados y protegidos) y solo las columnas que usa la carga. PICK_SQL_DIAS cambia los días (4 por defecto).
+const diasPick = () => Math.min(31, Math.max(1, Number(process.env.PICK_SQL_DIAS) || 4));
+const COLS_PICK = ['SKU', 'DESCRIPCION', 'QTY_PICKING', 'QTY', 'DPTO', 'CD_PICKING', 'FACILITY', 'TIPO_PICKING', 'DESC_ESTADO', 'ESTADO', 'SOLICITUD', 'FECHA_SALIDA', 'FECHA_PICKING'];
 
 export async function cargarVentaSql() {
   const t0 = Date.now();
-  const { filas, vista } = await leerVistaCct(vistaPick(), '', basePick());
+  const { filas, vista } = await leerVistaCct(vistaPick(), `[FECHA_SALIDA] >= DATEADD(day, -${diasPick()}, CAST(GETDATE() AS date))`, basePick(), COLS_PICK);
   if (!filas.length) throw new Error(`La tabla ${vista} no trajo filas.`);
   const ahora = new Date().toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
   const r = await cargarVentaCdFilas(filas, `SQL ${basePick()}.${vista} (${ahora})`, { proteger: true });

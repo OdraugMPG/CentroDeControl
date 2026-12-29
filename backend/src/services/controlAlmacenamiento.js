@@ -259,6 +259,9 @@ function opcionesFiltros(B, f) {
   }));
 }
 
+// Total por almacenar: lo de la foto actual en estas zonas (0INA se puede incluir o no en la vista)
+export const ZONAS_POR_ALMACENAR = ['DZI', 'ALM', 'DZD', '0INA'];
+
 const nuevo = () => ({ ilpn: 0, u: 0 });
 const sumar = (o, x) => { o.ilpn++; o.u += x.u || 0; return o; };
 
@@ -311,6 +314,8 @@ export async function controlAlmacenamiento(p = {}, { todas = false } = {}) {
   const atraso = foto.filter((x) => x.clase === 'atraso');
   const detenido = foto.filter((x) => x.clase === 'detenido');
   const cerrado = foto.filter((x) => x.clase === 'acta' || x.clase === 'liquidacion');
+  const porAlmacenar = Object.fromEntries(ZONAS_POR_ALMACENAR.map((z) => [z, { ilpn: 0, u: 0, costo: 0, atraso: 0 }]));
+  for (const x of foto) { const o = porAlmacenar[x.zona]; if (!o) continue; o.ilpn++; o.u += x.u || 0; o.costo += x.costo || 0; if (x.clase === 'atraso') o.atraso += x.u || 0; }
 
   // alertas: lo pendiente fuera de plazo (foto actual) y los iLPN recibidos sin cierre correcto
   const alertas = [
@@ -351,7 +356,7 @@ export async function controlAlmacenamiento(p = {}, { todas = false } = {}) {
   return {
     cargado: !!B.carga, carga: B.carga, dims: DIMS_PEND, vacio: VACIO, enRecibido: Object.keys(EN_RECIBIDO), opciones: opcionesFiltros(B, f),
     filtros: Object.fromEntries(Object.entries(f).map(([k, s]) => [k, [...s]])), cobertura: B.cob, rango: { desde: B.desde, hasta: B.hasta }, calculado: B.calculado,
-    tipos: TIPOS, estados: ESTADOS.map(([k, n, g, a]) => ({ k, n, g, a })), estadosAsn: ESTADOS_ASN.map(([k, n, a]) => ({ k, n, a })), meta: META, zonasDetenido: ZONAS_DETENIDO, zonasActa: ZONAS_ACTA, zonaLiquidacion: ZONA_LIQUIDACION,
+    tipos: TIPOS, estados: ESTADOS.map(([k, n, g, a]) => ({ k, n, g, a })), estadosAsn: ESTADOS_ASN.map(([k, n, a]) => ({ k, n, a })), meta: META, zonasDetenido: ZONAS_DETENIDO, zonasPorAlmacenar: ZONAS_POR_ALMACENAR, porAlmacenar, zonasActa: ZONAS_ACTA, zonaLiquidacion: ZONA_LIQUIDACION,
     kpi: { recibido, cumpl, nivel, base: { u: base, ilpn: baseI }, porE, p50: r1(pctil(tiempos, 0.5)), p90: r1(pctil(tiempos, 0.9)),
       conDif: ['diferencia', 'sin_rastro', 'sin_final'].reduce((o, k) => ({ ilpn: o.ilpn + porE[k].ilpn, u: o.u + porE[k].u }), nuevo()),
       asnVencidos: asnEst.vencido + asnEst.diferencia, asns: porAsn.length, sinAsn },

@@ -88,13 +88,28 @@ export function sugerir(x, pol, prm) {
 /** Política inicial de un tipo nuevo, según cuántos de sus SKU tienen Y en el archivo (el usuario la corrige después). */
 const politicaInicial = (n, y) => (n < 20 ? 'EVALUAR' : y / n >= 0.9 ? 'SIEMPRE' : y / n < 0.1 ? 'NUNCA' : 'EVALUAR');
 
-export async function actualizarMaestro({ cargaId = null, fecha, skus, origen = 'stock' }) {
-  if (!skus?.length) return { actualizados: 0 };
+export async function actualizarMaestro({ cargaId = null, fecha, skus: entrada, origen = 'stock' }) {
+  // un SKU entra una sola vez por carga (sin espacios; si viniera repetido manda la primera fila), así el maestro no recibe dos valores
+  const unicos = new Map();
+  for (const x of entrada || []) { const s = String(x.sku ?? '').trim(); if (s && !unicos.has(s)) unicos.set(s, { ...x, sku: s }); }
+  const skus = [...unicos.values()];
+  if (!skus.length) return { actualizados: 0 };
   const f = iso(fecha);
   const { rows: ex } = await q('SELECT sku, log_archivo FROM log_osr_maestro');
   const previo = new Map(ex.map((r) => [r.sku, r.log_archivo || '']));
-  const hist = [];
-  for (const x of skus) if (previo.has(x.sku) && previo.get(x.sku) !== (x.log || '')) hist.push([x.sku, f, cargaId, previo.get(x.sku), x.log || '', origen]);
+  // Historial: un solo cambio neto por SKU y día. Si el mismo día se suben varias cargas (AM, AM1, AM2…), la fila del día se actualiza
+  // con el último valor; si vuelve al valor con que empezó el día, no hubo cambio y se borra.
+  const { rows: hoy } = await q('SELECT id, sku, antes FROM log_osr_historial WHERE fecha = $1 ORDER BY id', [f]);
+  const delDia = new Map();
+  for (const r of hoy) if (!delDia.has(r.sku)) delDia.set(r.sku, r);
+  const hist = [], corregir = [], borrar = [], tocados = [];
+  for (const x of skus) {
+    if (!previo.has(x.sku)) continue;
+    const ant = previo.get(x.sku), nv = x.log || '', d = delDia.get(x.sku);
+    if (d) {
+      if (nv === (d.antes || '')) { borrar.push(d.id); tocados.push(x.sku); } else if (nv !== ant) { corregir.push([d.id, nv]); tocados.push(x.sku); }
+    } else if (ant !== nv) { hist.push([x.sku, f, cargaId, ant, nv, origen]); tocados.push(x.sku); }
+  }
   // políticas de los tipos nuevos
   const { rows: pol } = await q('SELECT tipo FROM log_osr_politica');
   const conPol = new Set(pol.map((r) => r.tipo));
@@ -107,8 +122,6 @@ export async function actualizarMaestro({ cargaId = null, fecha, skus, origen = 
       SELECT s, d, t, dp, sd, fa, cu, fu, lg, so, im, tt, $13::date, $13::date, $14::int FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::numeric[], $9::text[], $10::numeric[], $11::text[], $12::int[]) AS u(s, d, t, dp, sd, fa, cu, fu, lg, so, im, tt)
       ON CONFLICT (sku) DO UPDATE SET descripcion = EXCLUDED.descripcion, tipo = EXCLUDED.tipo, depto = EXCLUDED.depto, subdepto = EXCLUDED.subdepto, familia = EXCLUDED.familia,
         cubicado = EXCLUDED.cubicado, full_max = EXCLUDED.full_max, stock_osr = EXCLUDED.stock_osr, image_url = COALESCE(NULLIF(EXCLUDED.image_url, ''), m.image_url), totes_osr = EXCLUDED.totes_osr,
-        log_anterior = CASE WHEN m.log_archivo IS DISTINCT FROM EXCLUDED.log_archivo THEN m.log_archivo ELSE m.log_anterior END,
-        cambio_fecha = CASE WHEN m.log_archivo IS DISTINCT FROM EXCLUDED.log_archivo THEN EXCLUDED.ultima_fecha ELSE m.cambio_fecha END,
         log_archivo = EXCLUDED.log_archivo, ultima_fecha = EXCLUDED.ultima_fecha, carga_id = EXCLUDED.carga_id`;
     for (let i = 0; i < skus.length; i += 5000) {
       const l = skus.slice(i, i + 5000);
@@ -120,8 +133,20 @@ export async function actualizarMaestro({ cargaId = null, fecha, skus, origen = 
       await c.query('INSERT INTO log_osr_historial (sku, fecha, carga_id, antes, despues, origen) SELECT * FROM unnest($1::text[], $2::date[], $3::int[], $4::text[], $5::text[], $6::text[])',
         [0, 1, 2, 3, 4, 5].map((j) => l.map((h) => h[j])));
     }
+    if (corregir.length) await c.query('UPDATE log_osr_historial h SET despues = u.v, carga_id = $3::int, origen = $4 FROM unnest($1::bigint[], $2::text[]) AS u(id, v) WHERE h.id = u.id',
+      [corregir.map((x) => x[0]), corregir.map((x) => x[1]), cargaId, origen]);
+    if (borrar.length) await c.query('DELETE FROM log_osr_historial WHERE id = ANY($1::bigint[])', [borrar]);
+    // valor anterior y fecha del cambio en el maestro: los del último cambio que queda en el historial (o vacíos si ya no hay)
+    for (let i = 0; i < tocados.length; i += 5000) {
+      const l = tocados.slice(i, i + 5000);
+      await c.query(`UPDATE log_osr_maestro m SET log_anterior = x.antes, cambio_fecha = x.fecha
+        FROM (SELECT DISTINCT ON (h.sku) h.sku, h.antes, h.fecha FROM log_osr_historial h JOIN unnest($1::text[]) AS u(s) ON u.s = h.sku ORDER BY h.sku, h.fecha DESC, h.id DESC) x
+        WHERE m.sku = x.sku`, [l]);
+      await c.query(`UPDATE log_osr_maestro m SET log_anterior = NULL, cambio_fecha = NULL FROM unnest($1::text[]) AS u(s)
+        WHERE m.sku = u.s AND m.cambio_fecha = $2::date AND NOT EXISTS (SELECT 1 FROM log_osr_historial h WHERE h.sku = m.sku)`, [l, f]);
+    }
   });
-  return { actualizados: skus.length, cambios: hist.length, tiposNuevos: nuevas.length };
+  return { actualizados: skus.length, cambios: hist.length + corregir.length, revertidos: borrar.length, tiposNuevos: nuevas.length };
 }
 
 /** Actualiza el maestro desde un archivo de stock sin crear una carga (para sembrar la base o corregir con otro archivo). */

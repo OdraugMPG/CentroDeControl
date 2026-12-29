@@ -14,6 +14,8 @@ import Cierre from './pages/control/Cierre.jsx';
 import Mapa from './pages/control/Mapa.jsx';
 import SimuladorOlas from './pages/control/SimuladorOlas.jsx';
 import Traspasos from './pages/control/Traspasos.jsx';
+import Ctl from './pages/control/Ctl.jsx';
+import AvanceAlmacenamiento from './pages/control/AvanceAlmacenamiento.jsx';
 import SimuladorEmpaque from './pages/control/SimuladorEmpaque.jsx';
 import Agendamiento from './pages/control/Agendamiento.jsx';
 import Auditoria from './pages/auditoria/Auditoria.jsx';
@@ -37,6 +39,8 @@ import Configuracion from './pages/config/Configuracion.jsx';
 import Gestion from './pages/gestion/Gestion.jsx';
 import Usuarios from './pages/admin/Usuarios.jsx';
 import Roles from './pages/admin/Roles.jsx';
+import Actualizaciones from './pages/admin/Actualizaciones.jsx';
+import Robots from './pages/admin/Robots.jsx';
 
 aplicarTema(leerTema());
 
@@ -55,6 +59,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="mapa" element={<Mapa />} />
             <Route path="olas" element={<SimuladorOlas />} />
             <Route path="traspasos" element={<Traspasos />} />
+            <Route path="ctl" element={<Ctl />} />
+            <Route path="avance-almacenamiento" element={<AvanceAlmacenamiento />} />
             <Route path="empaque" element={<SimuladorEmpaque />} />
             <Route path="agendamiento" element={<Agendamiento />} />
             <Route path="auditoria" element={<Auditoria />} />
@@ -80,6 +86,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="configuracion" element={<Configuracion />} />
             <Route path="admin/usuarios" element={<Usuarios />} />
             <Route path="admin/roles" element={<Roles />} />
+            <Route path="admin/actualizaciones" element={<Actualizaciones />} />
+            <Route path="admin/robots" element={<Robots />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

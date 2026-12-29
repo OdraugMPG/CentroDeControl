@@ -102,12 +102,12 @@ export default function Pedidos() {
           {drill && <button type="button" className="ghost" onClick={() => setDrill(null)}>Quitar selección</button>}
         </div>
         {dRows.length ? <div className="tscroll"><table>
-          <thead><tr><th>Cartón</th><th>Orden</th><th>Etapa</th><th>Operación</th><th>Ítem</th><th>Descripción</th><th className="num">Cant.</th><th className="num">Antigüedad</th><th>Flujo</th><th>Compromiso</th><th>Región</th><th>Jaula</th><th>Usuario</th></tr></thead>
+          <thead><tr><th>Cartón</th><th>Orden</th><th>Batch</th><th>Etapa</th><th>Operación</th><th>Ítem</th><th>Descripción</th><th className="num">Cant.</th><th className="num">Antigüedad</th><th>Flujo</th><th>Compromiso</th><th>Región</th><th>Jaula</th><th>Usuario</th></tr></thead>
           <tbody>{dRows.slice(0, limite).map((r, i) => { const m = minsDesde(r.t, snap.corte); return (
-            <tr key={i}><td>{(() => { const c = D.claves.get(claveDe(r)); return c ? <span className="sem-btn" title={`Detenido ${fmtAge(c.min)} en esta etapa`}><Sem n={c.nivel} />{r.carton || '—'}</span> : r.carton || <span className="muted">—</span>; })()}</td><td>{r.orden}</td><td>{nombre(r.area)}</td><td>{r.operacion}</td><td>{r.item}</td><td>{r.descripcion}</td><td className="num">{r.qty}</td>
+            <tr key={i}><td>{(() => { const c = D.claves.get(claveDe(r)); return c ? <span className="sem-btn" title={`Detenido ${fmtAge(c.min)} en esta etapa`}><Sem n={c.nivel} />{r.carton || '—'}</span> : r.carton || <span className="muted">—</span>; })()}</td><td>{r.orden}</td><td>{r.batch || <span className="muted">—</span>}</td><td>{nombre(r.area)}</td><td>{r.operacion}</td><td>{r.item}</td><td>{r.descripcion}</td><td className="num">{r.qty}</td>
               <td className={`num ${m > p.minAntiguo ? 'old' : ''}`} title={hhmm(r.t)}>{fmtAge(m)}</td><td>{r.flujo}</td>
               <td className={r.fecha_compromiso && r.fecha_compromiso <= hoy ? 'old' : ''}>{r.fecha_compromiso}</td><td>{REGIONES[r.region] || r.region}</td><td>{r.jaula}</td><td>{r.usuario}</td></tr>); })}</tbody>
-          {dRows.length > limite && <tfoot><tr><td colSpan={13} className="muted">Mostrando {limite} de {dRows.length} tareas. <button type="button" className="ghost" onClick={() => setLimite(limite + 50)}>Mostrar 50 más</button></td></tr></tfoot>}
+          {dRows.length > limite && <tfoot><tr><td colSpan={14} className="muted">Mostrando {limite} de {dRows.length} tareas. <button type="button" className="ghost" onClick={() => setLimite(limite + 50)}>Mostrar 50 más</button></td></tr></tfoot>}
         </table></div> : <p className="empty">No hay tareas con estos filtros. Prueba quitando alguno.</p>}
       </section>
     </>

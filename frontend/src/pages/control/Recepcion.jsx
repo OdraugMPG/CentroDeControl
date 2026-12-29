@@ -16,7 +16,8 @@ const ms = (v) => (v ? new Date(v).getTime() : null);
 
 // Tabla ordenable por cualquier columna: cols = [clave, título, numérica, formato]
 // alClic (opcional): la fila se puede abrir con clic o Enter (p. ej. para ver el detalle en una ventana)
-export function TablaOrden({ filas, cols, inicial, max, clave, alClic }) {
+// pie (opcional): fila de totales { columna: valor }, con el mismo formato de la columna; la primera columna dice «Total»
+export function TablaOrden({ filas, cols, inicial, max, clave, alClic, pie }) {
   const [orden, setOrden] = useState(inicial);
   const [todas, setTodas] = useState(false);
   const [k, dir] = orden;
@@ -37,6 +38,8 @@ export function TablaOrden({ filas, cols, inicial, max, clave, alClic }) {
               {t}{k === c ? (dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>))}</tr></thead>
         <tbody>{ver.map((f, i) => <tr key={clave ? clave(f) : i} {...(alClic ? { className: 'fila-clic', tabIndex: 0, title: 'Clic para ver el detalle',
           onClick: () => alClic(f), onKeyDown: (e) => { if (e.key === 'Enter') alClic(f); } } : {})}>{cols.map(([c, , n, fmt]) => <td key={c} className={n ? 'num' : ''}>{fmt ? fmt(f[c], f) : f[c] || '—'}</td>)}</tr>)}</tbody>
+        {pie && <tfoot><tr className="fila-total">{cols.map(([c, , n, fmt], i) => <td key={c} className={n ? 'num' : ''}>
+          {i === 0 ? 'Total' : pie[c] === undefined || pie[c] === null ? '' : fmt ? fmt(pie[c], pie) : pie[c]}</td>)}</tr></tfoot>}
       </table></div>
       {max && ord.length > max && <p className="hint" style={{ marginTop: 6 }}>
         <button type="button" className="link" onClick={() => setTodas(!todas)}>{todas ? `Ver solo los primeros ${max}` : `Ver los ${N(ord.length)}`}</button></p>}
@@ -75,10 +78,11 @@ function Filtros({ r, f, set }) {
 
 export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
   const [f, setF] = useRecordado('almacenado:filtros', { desde: '', hasta: '', cd: '', turno: '', operacion: '' });
+  const [detalle, setDetalle] = useState(false);   // productividad por usuario y tablas de abajo: solo si el usuario las pide
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
   const d = useCarga(() => api.get(`/recepcion/almacenado${qs ? `?${qs}` : ''}`), [qs]);
   const r = d.data;
-  const sql = <PedidosSql tipo="almacenado" compacto alCargar={d.recargar} />;
+  const sql = <PedidosSql tipo="almacenado" compacto sinEstado alCargar={d.recargar} />;
   if (!r) return <><PageHead title={titulo}>{sql}{extra}</PageHead><Cargando error={d.error} /></>;
   if (!r.cargado) return (
     <>
@@ -101,14 +105,10 @@ export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
   const porCd = Object.values(areas.reduce((m, a) => { (m[a.cd] ||= { cd: a.cd, unidades: 0, lpns: 0 }); m[a.cd].unidades += a.unidades; m[a.cd].lpns += a.lpns; return m; }, {}))
     .sort((a, b) => b.unidades - a.unidades);
   const conPart = (l) => l.map((x) => ({ ...x, part: t.unidades ? x.unidades / t.unidades : 0 }));
-  const rango = varios ? `del ${dmy(r.desde)} al ${dmy(r.hasta)}` : `${diaNombre(r.desde)} ${dmy(r.desde)}`;
-  const filtrado = [r.filtros.cd, r.filtros.turno, r.filtros.operacion].filter(Boolean).join(' · ');
 
   return (
     <>
-      <PageHead title={titulo} sub={`Almacenado ${rango}${filtrado ? ` · ${filtrado}` : ''}. Última carga: ${r.ultima?.archivo || '—'} (${fechaHora(ms(r.ultima?.cargado_en))}), con datos hasta ${fechaHora(ms(r.ultima?.corte))}.`}>
-        {sql}<Link to="/cargas#carga-almacenamiento">Cargar almacenados</Link>{extra}
-      </PageHead>
+      <PageHead title={titulo}>{sql}{extra}</PageHead>
       <Filtros r={r} f={f} set={setF} />
       <Kpis items={[
         ['Unidades almacenadas', N(t.unidades)],
@@ -158,6 +158,12 @@ export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
             ['lpns', 'LPN', true, N], ['ulpn', 'Un./LPN', true, (v) => v.toFixed(1).replace('.', ',')], ['skus', 'SKU', true, N], ['usuarios', 'Usuarios', true, N]]} />
         </Card>
       </div>
+      <div className="ver-detalle">
+        <button type="button" className={detalle ? 'btn' : 'ghost'} aria-expanded={detalle} onClick={() => setDetalle((v) => !v)}>
+          {detalle ? 'Ocultar detalle ▴' : 'Ver detalle: productividad por usuario, origen, departamento, flujo y jornada ▾'}
+        </button>
+      </div>
+      {detalle && <>
       <Card title="Productividad por usuario" hint="Horas activas = horas del reloj en que el usuario almacenó al menos un LPN. El CD, la operación y el turno son los más frecuentes del usuario en el rango.">
         <TablaOrden filas={usuarios} inicial={['unidades', -1]} max={40} clave={(u) => u.usuario} cols={[
           ['usuario', 'Usuario'], ['cd', 'CD'], ['operacion', 'Operación'], ['turno', 'Turno'],
@@ -187,6 +193,7 @@ export default function Recepcion({ titulo = 'Almacenado', extra = null }) {
             ['part', '%', true, (v) => <Barra v={v} />], ['lpns', 'LPN', true, N]]} />
         </Card>}
       </div>
+      </>}
     </>
   );
 }

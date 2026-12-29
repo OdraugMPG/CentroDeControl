@@ -41,12 +41,16 @@ export async function guardarPendiente(crudas, archivo, usuario = null) {
   const cols = [...MAPA.map(m => m[0]), 'otros'];
   const tipos = [...MAPA.map(m => PG[m[2]] || 'text'), 'jsonb'];
   const unidades = filas.reduce((s, f) => s + f.qty, 0);
+  // unidades e iLPN por zona: el Avance por hora cuenta como pendiente por almacenar solo algunas zonas (DZI y ALM)
+  const zonas = {};
+  for (const f of filas) { const z = zonas[f.zona || ''] ||= { u: 0, ilpns: new Set() }; z.u += f.qty || 0; if (f.ilpn) z.ilpns.add(f.ilpn); }
+  const porZona = Object.fromEntries(Object.entries(zonas).map(([z, o]) => [z, { u: o.u, ilpns: o.ilpns.size }]));
   return tx(async c => {
     const reemplazadas = (await c.query('DELETE FROM alm_pendiente')).rowCount;
     const { rows: [carga] } = await c.query(
       `INSERT INTO cargas (tipo, archivo, filas, corte, cargado_por, resumen) VALUES ('pendiente',$1,$2,now(),$3,$4) RETURNING *`,
       [archivo, filas.length, usuario, { unidades, ilpns: new Set(filas.map(f => f.ilpn).filter(Boolean)).size,
-        skus: new Set(filas.map(f => f.sku).filter(Boolean)).size, reemplazadas }]);
+        skus: new Set(filas.map(f => f.sku).filter(Boolean)).size, reemplazadas, porZona }]);
     const sql = `INSERT INTO alm_pendiente (carga_id, ${cols.join(', ')}) SELECT $1, * FROM unnest(${cols.map((k, i) => `$${i + 2}::${tipos[i]}[]`).join(', ')})`;
     for (let i = 0; i < filas.length; i += LOTE) {
       const lote = filas.slice(i, i + LOTE);

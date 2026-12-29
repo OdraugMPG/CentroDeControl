@@ -11,8 +11,8 @@ const aCol = (r) => [r.cd, r.sku, r.desc, r.marca, r.depto, r.piso, r.zp, r.pas,
 const cache = new Map();
 
 /** Guarda un archivo de stock (INICIO o CIERRE). Devuelve la carga creada. */
-export async function guardarCarga({ buffer, archivo, fecha, tipo, turno }) {
-  const base = leerBase(buffer, archivo, { cdOsr: up((await leerParametros()).cdOsr) || 'OSR' });
+export async function guardarCarga({ buffer, base: baseDada = null, archivo, fecha, tipo, turno }) {
+  const base = baseDada || leerBase(buffer, archivo, { cdOsr: up((await leerParametros()).cdOsr) || 'OSR' });
   const carga = await tx(async (c) => {
     const { rows } = await c.query(
       'INSERT INTO cargas (fecha, tipo, turno, archivo, filas, columnas, avisos) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',

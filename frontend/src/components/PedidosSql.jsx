@@ -2,6 +2,7 @@
 // botón «Actualizar», actualización automática cada N minutos y estado de la última lectura.
 // «compacto»: botón y una línea de estado (encabezado de la pantalla); completo: además el interruptor y el intervalo (Datos).
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useApp, useCarga } from '../lib/contexto.jsx';
 import { api } from '../lib/api.js';
 import { N, fechaHora } from '../lib/fmt.js';
@@ -51,7 +52,6 @@ export default function PedidosSql({ tipo = 'pedidos', compacto = false, alCarga
   const { avisar, puede, refrescar } = useApp();
   const e = useCarga(() => api.get(T.ruta), [T.ruta]);
   const [ocupado, setOcupado] = useState(false);
-  const [cada, setCada] = useState('');
   const x = e.data;
   // mientras el servidor está leyendo la vista (lectura automática o de otro usuario) se revisa el estado cada 5 s;
   // al terminar se refresca la pantalla con la foto nueva
@@ -65,11 +65,7 @@ export default function PedidosSql({ tipo = 'pedidos', compacto = false, alCarga
   if (!x) return compacto ? null : <p className="hint" style={{ marginTop: 10 }}>{e.error ? `Conexión SQL: ${e.error}` : 'Revisando la conexión SQL…'}</p>;
   const c = x.conexion, u = x.ultimo;
   if (compacto && !c.lista) return null;
-  const cfg = puede(T.config || 'da.cargas');   // encender/apagar y cambiar el intervalo
   const leer = (!T.config && puede('da.cargas')) || puede(T.permiso);
-  const guardar = async (activo, cadaMin) => {
-    try { await api.post(T.ruta, { activo, cadaMin }); e.recargar(); avisar(activo ? `Actualización automática encendida: cada ${cadaMin} min.` : 'Actualización automática apagada.'); } catch (er) { avisar(er.message, 'err'); }
-  };
   const ahora = async () => {
     setOcupado(true);
     try {
@@ -98,17 +94,16 @@ export default function PedidosSql({ tipo = 'pedidos', compacto = false, alCarga
     </div>
   );
 
-  const min = Number(cada) || x.cada_min;
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
       <b>{T.nombre}: actualización automática</b> <span className="hint">{c.server ? `${c.server} · base ${c.database} · ${c.vista}` : 'sin configurar'}</span>
       {!c.lista
         ? <p className="msg err" role="status" style={{ marginTop: 6 }}>Falta configurar en backend/.env: {c.falta.join(', ')}. Luego reinicia el servidor.</p>
         : <>
+          {/* los tiempos se cambian en Administración → Actualizaciones automáticas (permiso propio); aquí solo se ven y se lee a pedido */}
           <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-            <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={!!x.activo} disabled={!cfg} onChange={(ev) => guardar(ev.target.checked, min)} /> Actualizar automáticamente cada</label>
-            <input type="number" min="5" max="1440" style={{ width: 70 }} value={cada || x.cada_min} disabled={!cfg} onChange={(ev) => setCada(ev.target.value)} onBlur={() => { if (Number(cada) && Number(cada) !== x.cada_min) guardar(!!x.activo, Number(cada)); }} />
-            <span style={{ fontSize: 13 }}>min</span>
+            <span style={{ fontSize: 13 }}>{x.activo ? <>Automática <b>cada {x.cada_min} min</b></> : <b>Actualización automática apagada</b>}</span>
+            {puede('ad.actualizaciones') && <Link className="link" style={{ fontSize: 13 }} to="/admin/actualizaciones">Cambiar en Actualizaciones automáticas</Link>}
             {boton}
           </div>
           <p className="hint" style={{ marginTop: 6 }}>Usuario {c.usuario}. {estado}{x.activo && x.proxima ? `. Próxima lectura ${hm(x.proxima)}` : ''}.{x.cambiado_por ? ` Configurada por ${x.cambiado_por}.` : ''} {T.nota}</p>

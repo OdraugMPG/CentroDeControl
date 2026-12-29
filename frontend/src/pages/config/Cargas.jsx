@@ -331,16 +331,12 @@ const Grupo = ({ titulo }) => <h2 style={{ margin: '22px 0 0', fontSize: 18 }}>{
 
 /** Simulador de olas desde SQL Server: estado de la conexión, carga automática cada N minutos y lectura inmediata. */
 function OlasSql({ alCargar }) {
-  const { avisar } = useApp();
+  const { avisar, puede } = useApp();
   const e = useCarga(() => api.get('/olas/sql'), []);
   const [ocupado, setOcupado] = useState(false);
-  const [cada, setCada] = useState('');
   const x = e.data;
   if (!x) return <p className="hint" style={{ marginTop: 10 }}>{e.error ? `Conexión SQL: ${e.error}` : 'Revisando la conexión SQL…'}</p>;
   const c = x.conexion, u = x.ultimo;
-  const guardar = async (activo, cadaMin) => {
-    try { await api.post('/olas/sql', { activo, cadaMin }); e.recargar(); avisar(activo ? `Carga automática encendida: cada ${cadaMin} min.` : 'Carga automática apagada.'); } catch (er) { avisar(er.message, 'err'); }
-  };
   const ahora = async () => {
     setOcupado(true);
     try {
@@ -351,7 +347,6 @@ function OlasSql({ alCargar }) {
     } catch (er) { e.recargar(); avisar(er.message, 'err'); }
     setOcupado(false);
   };
-  const min = Number(cada) || x.cada_min;
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
       <b>Actualización automática</b> <span className="hint">{c.server ? `${c.server} · base ${c.database} · ${c.vista}` : 'sin configurar'}</span>
@@ -359,9 +354,8 @@ function OlasSql({ alCargar }) {
         ? <p className="msg err" role="status" style={{ marginTop: 6 }}>Falta configurar en backend/.env: {c.falta.join(', ')}. Luego reinicia el servidor.</p>
         : <>
           <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-            <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={!!x.activo} onChange={(ev) => guardar(ev.target.checked, min)} /> Actualizar automáticamente cada</label>
-            <input type="number" min="5" max="1440" style={{ width: 70 }} value={cada || x.cada_min} onChange={(ev) => setCada(ev.target.value)} onBlur={() => { if (Number(cada) && Number(cada) !== x.cada_min) guardar(!!x.activo, Number(cada)); }} />
-            <span style={{ fontSize: 13 }}>min</span>
+            <span style={{ fontSize: 13 }}>{x.activo ? <>Automática <b>cada {x.cada_min} min</b></> : <b>Actualización automática apagada</b>}</span>
+            {puede('ad.actualizaciones') && <Link className="link" style={{ fontSize: 13 }} to="/admin/actualizaciones">Cambiar en Actualizaciones automáticas</Link>}
             <button type="button" className="btn sm" disabled={ocupado || x.leyendo} onClick={ahora}>{ocupado || x.leyendo ? 'Leyendo la vista…' : 'Actualizar ahora'}</button>
           </div>
           <p className="hint" style={{ marginTop: 6 }}>Usuario {c.usuario}. {u
@@ -374,7 +368,7 @@ function OlasSql({ alCargar }) {
 
 /** Base de merma (BASE_MERMA.xlsx): carga manual y lectura automática desde una ruta del equipo donde corre el servidor. */
 function CargaMerma() {
-  const { avisar } = useApp();
+  const { avisar, puede } = useApp();
   const e = useCarga(() => api.get('/merma/estado'), []);
   const [subiendo, setSubiendo] = useState(false);
   const [ruta, setRuta] = useState(null);
@@ -410,8 +404,8 @@ function CargaMerma() {
           </div>
           {x.ruta && <>
             <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-              <label className="inline" style={{ fontSize: 13 }}><input type="checkbox" checked={!!x.activo} onChange={(ev) => guardar({ activo: ev.target.checked })} /> Revisar cada</label>
-              <select value={x.cada_min} onChange={(ev) => guardar({ cadaMin: Number(ev.target.value) })}>{[15, 30, 60, 120, 240].map((m) => <option key={m} value={m}>{m} min</option>)}</select>
+              <span style={{ fontSize: 13 }}>{x.activo ? <>Revisa <b>cada {x.cada_min} min</b></> : <b>Revisión automática apagada</b>}</span>
+              {puede('ad.actualizaciones') && <Link className="link" style={{ fontSize: 13 }} to="/admin/actualizaciones">Cambiar en Actualizaciones automáticas</Link>}
               <button type="button" className="btn sm" disabled={subiendo || x.cargando} onClick={ahora}>{subiendo || x.cargando ? 'Leyendo…' : 'Actualizar ahora'}</button>
             </div>
             <p className="hint" style={{ marginTop: 6 }}>

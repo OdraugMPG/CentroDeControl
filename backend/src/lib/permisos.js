@@ -3,10 +3,10 @@
 
 export const PERMISOS = [
   ['Dashboard gerencial', [['ge.dashboard', 'Dashboard gerencial: indicadores de producción, almacenamiento, inventario y stock']]],
-  ['Operación', [
-    ['op.resumen', 'Resumen'], ['op.almacenamiento', 'Por almacenar'], ['op.recepcion', 'Almacenado'],
+  ['Operaciones', [
+    ['op.resumen', 'Resumen'], ['op.almacenamiento', 'Por almacenar'], ['op.recepcion', 'Almacenado'], ['op.avanceAlm', 'Avance de almacenamiento por hora'],
     ['op.pedidos', 'Flujo de pedidos'], ['op.control', 'Control por hora'], ['op.cierre', 'Cierre de turno (ver)'],
-    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.empaque', 'Simulador de empaque: estaciones, tiempos muertos y productividad (Active)'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda'], ['op.traspasos', 'Traspasos: flujo de traspasos a tiendas (CD de salida, depto, tienda)']]],
+    ['op.cierre.registrar', 'Cierre de turno: registrar causas y cerrar'], ['op.cierre.reabrir', 'Cierre de turno: reabrir un turno cerrado'], ['op.mapa', 'Pedidos por región'], ['op.olas', 'Simulador de olas'], ['op.empaque', 'Simulador de empaque: estaciones, tiempos muertos y productividad (Active)'], ['op.agendamiento', 'Agendamiento de recepción: ver y cargar la agenda'], ['op.traspasos', 'Traspasos: flujo de traspasos a tiendas (CD de salida, depto, tienda)'], ['op.ctl', 'CTL: CTL pendientes de todas las bodegas y su situación en Active']]],
   ['Gestión diaria', [
     ['gd.asignacion', 'Asignación del día (ver)'], ['gd.asignacion.config', 'Asignación del día: ver configuración (CD activos y reservadas)'],
     ['gd.asignacion.base', 'Asignación del día: cargar Base del inicio de la jornada'], ['gd.asignacion.generar', 'Asignación del día: generar y regenerar la asignación'], ['gd.tareas', 'Tareas'], ['gd.conciliacion', 'Conciliación'],
@@ -26,7 +26,7 @@ export const PERMISOS = [
     ['co.inventario.movimientos', 'Movimientos de SKU (menú Sloting): cambios de ubicación entre las fotos diarias de stock']]],
   ['Auditoría', [['au.reclamos', 'Reclamos de clientes (ver): faltantes y despachos equivocados cruzados con stock y picking por CD'], ['au.reclamos.cargar', 'Reclamos de clientes: cargar el archivo de reclamos']]],
   ['Datos', [['da.cargas', 'Cargas de extracciones'], ['da.configuracion', 'Metas, calendario y causas']]],
-  ['Administración', [['ad.usuarios', 'Usuarios y roles'], ['gd.config', 'Configuración (CD, operarios, ubicaciones reservadas y parámetros de Gestión diaria)']]]
+  ['Administración', [['ad.usuarios', 'Usuarios y roles'], ['ad.actualizaciones', 'Actualizaciones automáticas: encender, apagar y cambiar cada cuántos minutos se lee cada base'], ['ad.robots', 'Robots: ejecutar, detener y programar los robots de descarga (Active)'], ['gd.config', 'Configuración (CD, operarios, ubicaciones reservadas y parámetros de Gestión diaria)']]]
 ].map(([grupo, items]) => ({ grupo, items: items.map(([clave, nombre]) => ({ clave, nombre })) }));
 
 export const CLAVES = new Set(PERMISOS.flatMap(g => g.items.map(i => i.clave)));
@@ -39,13 +39,21 @@ export const ROLES_BASE = [
   ['Supervisor', 'Opera su turno: control, cierre, mi turno, inventario y cargas de extracciones.',
     [...de('op.'), 'gd.turno', 'gd.cierre', 'co.panel', 'co.turno', 'co.calendario', ...de('co.inventario'), 'da.cargas'].filter(c => c !== 'op.cierre.reabrir'), false],
   ['Gerente', 'Consulta resultados e indicadores, sin cargar ni modificar la operación.',
-    ['ge.dashboard', ...de('op.'), 'gd.cierre', 'gd.slow', 'gd.abc', 'gd.optimizacion', 'gd.osr', 'gd.participacion', 'co.panel', 'co.calendario', 'co.indicadores'].filter(c => !['op.cierre.registrar', 'op.cierre.reabrir'].includes(c)), false]
+    ['ge.dashboard', ...de('op.'), 'gd.cierre', 'gd.slow', 'gd.abc', 'gd.optimizacion', 'gd.osr', 'gd.participacion', 'co.panel', 'co.calendario', 'co.indicadores', 'ad.actualizaciones'].filter(c => !['op.cierre.registrar', 'op.cierre.reabrir'].includes(c)), false]
 ];
 
 // Reglas para las operaciones que modifican datos: [método, ruta, permisos (basta uno)].
 // Las lecturas (GET) solo exigen sesión. Una modificación sin regla se rechaza.
 const R = (metodo, ruta, ...permisos) => [metodo, new RegExp(`^/api${ruta}$`), permisos];
 export const REGLAS = [
+  // Actualizaciones automáticas (Administración): encender, apagar e intervalo; leer ahora también con Cargas de extracciones
+  R('POST', '/robots/.*', 'ad.robots'),                                          // Robots: ejecutar, detener y horario
+  R('POST', '/actualizaciones/todas', 'ad.actualizaciones', 'da.cargas'),           // botón «Actualizar»: leer todas las bases
+  R('POST', '/actualizaciones/[^/]+/actualizar', 'ad.actualizaciones', 'da.cargas'),
+  R('POST', '/actualizaciones/[^/]+', 'ad.actualizaciones'),
+  R('POST', '/gestion/participacion/venta/sql', 'ad.actualizaciones'),
+  R('POST', '/continuidad/inventario/sql', 'ad.actualizaciones'),
+  R('POST', '/merma/config', 'ad.actualizaciones'),
   // Operación
   R('PUT', '/cierres/[^/]+/[^/]+/(causas|jefe)', 'op.cierre.registrar'),
   R('POST', '/cierres/[^/]+/[^/]+/cerrar', 'op.cierre.registrar'),
@@ -55,18 +63,20 @@ export const REGLAS = [
   R('POST', '/cargas/[^/]+', 'da.cargas'),
   R('DELETE', '/cargas/[^/]+', 'da.cargas'),
   R('POST', '/olas/(pivot|detalle|consumo)', 'op.olas'),
-  R('POST', '/olas/sql(/actualizar)?', 'da.cargas', 'op.olas'),
-  R('POST', '/pedidos/sql', 'da.cargas'),                              // Flujo de pedidos desde SQL: encender/apagar
+  R('POST', '/olas/sql', 'ad.actualizaciones'),
+  R('POST', '/olas/sql/actualizar', 'da.cargas', 'op.olas'),
+  R('POST', '/pedidos/sql', 'ad.actualizaciones'),                              // Flujo de pedidos desde SQL: encender/apagar
   R('POST', '/pedidos/sql/actualizar', 'da.cargas', 'op.pedidos'),     // Flujo de pedidos desde SQL: leer ahora
-  R('POST', '/pendiente/sql', 'da.cargas'),                            // Por almacenar desde SQL: encender/apagar
+  R('POST', '/pendiente/sql', 'ad.actualizaciones'),                            // Por almacenar desde SQL: encender/apagar
   R('POST', '/pendiente/sql/actualizar', 'da.cargas', 'op.almacenamiento'), // Por almacenar desde SQL: leer ahora
-  R('POST', '/traspasos/sql', 'da.cargas'),                            // Traspasos desde SQL: encender/apagar
+  R('POST', '/traspasos/sql', 'ad.actualizaciones'),                            // Traspasos desde SQL: encender/apagar
   R('POST', '/traspasos/sql/actualizar', 'da.cargas', 'op.traspasos'), // Traspasos desde SQL: leer ahora
-  R('POST', '/almacenado/sql', 'da.cargas'),                           // Almacenado desde SQL: encender/apagar
+  R('POST', '/almacenado/sql', 'ad.actualizaciones'),                           // Almacenado desde SQL: encender/apagar
   R('POST', '/almacenado/sql/actualizar', 'da.cargas', 'op.recepcion'), // Almacenado desde SQL: leer ahora
   R('POST', '/merma/(cargar|config|actualizar)', 'da.cargas'),   // base de merma (Datos)   // Simulador de olas desde SQL Server          // consultas con filtros en el cuerpo
   // Datos: metas, calendario, causas y parámetros
   R('(PUT|POST|PATCH)', '/config/.*', 'da.configuracion'),
+  R('PUT', '/almacenamiento/metas', 'da.configuracion'),                         // Avance por hora: meta por CD y turno
   // Continuidad
   R('(POST|DELETE)', '/continuidad/personas(/[^/]+)?', 'co.equipo'),
   R('POST', '/continuidad/tareas(/grupo)?', 'co.asignar'),

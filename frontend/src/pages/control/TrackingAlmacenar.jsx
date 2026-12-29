@@ -8,7 +8,7 @@ import { Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from './Recepcion.jsx';
 import SelDeptos from '../gestion/SelDeptos.jsx';
-import { N, css, fechaHora } from '../../lib/fmt.js';
+import { N, css } from '../../lib/fmt.js';
 
 const COLOR = { pickdrop: '--red', medias: '--yellow', transito: '--violet', descuadre: '--blue', ina: '--slate', mermaina: '--teal', paletizado: '--teal', recibido: '--teal',
   salida: '--green', dividido: '--green', sinmov: '--slate', anterior: '--slate', otro: '--green' };
@@ -134,7 +134,7 @@ export default function TrackingAlmacenar({ extra }) {
   const abrir = (k) => { setFicha(k); setTimeout(() => refFicha.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
   const elegirMedida = (m) => { setMedida(m); try { localStorage.setItem('tracking:medida', m); } catch { /* sin almacenamiento */ } };
   const head = (sub) => <PageHead title="Por almacenar · Tracking" sub={sub}>{extra}{r?.cargado && <a className="btn" href={`${API_URL}/almacenamiento/tracking/excel?${consulta}`} title="Detalle por iLPN, pallet (PINT), ASN, usuario y merma">Exportar a Excel</a>}</PageHead>;
-  if (!r) return <>{head('Por qué cada iLPN pendiente sigue sin almacenar, según su recorrido en Active')}<Cargando error={d.error} /></>;
+  if (!r) return <>{head('')}<Cargando error={d.error} /></>;
   if (!r.cargado) return <>{head('')}<p className="empty">Aún no hay una foto de lo pendiente por almacenar. Súbela en Datos, Cargas.</p></>;
   const t = r.tot;
   const filtrado = f.causa || f.zona || f.origen || f.cdOrigen || f.empresa || f.merma || f.pedido || f.buscar || f.desde || f.hasta;
@@ -186,7 +186,7 @@ export default function TrackingAlmacenar({ extra }) {
   const sinMer = { costo: t.costo - t.costoMerma, u: t.u - t.uMerma };
   return (
     <>
-      {head(`Extracción de pendientes ${r.carga.archivo} (cargada ${fechaHora(new Date(r.carga.cargado_en).getTime())}) cruzada con el seguimiento de actividad de Active${r.mermaCarga ? ' y la base de merma' : ''}.`)}
+      {head('')}
       <div className="filters" style={{ alignItems: 'flex-end', marginTop: 8 }}>
         <label className="field" style={{ width: 'auto' }} title="Fecha de las columnas AÑO, MES y DIA de la base (fecha de FECHA_MOD)"><span>Desde</span>
           <input type="date" value={f.desde || ''} min={rMin} max={f.hasta || rMax} onChange={(e) => setF({ ...f, desde: e.target.value })} /></label>

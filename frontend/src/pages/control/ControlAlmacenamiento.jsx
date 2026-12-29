@@ -8,6 +8,7 @@ import { api, API_URL } from '../../lib/api.js';
 import { Kpis, Card, Cargando, Segmentador } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden, Barra } from './Recepcion.jsx';
+import { GruposFiltro, useSeleccionFija } from '../../components/GruposFiltro.jsx';
 import { N, css, dmy } from '../../lib/fmt.js';
 
 const pc = (v) => (v === null || v === undefined ? '—' : `${(v * 100).toFixed(1).replace('.', ',')} %`);
@@ -42,13 +43,20 @@ const PILL_ASN = { cerrado: 'ok', abierto: '', vencido: 'mid', diferencia: 'bad'
 export default function ControlAlmacenamiento({ pestañas, accion }) {
   const [rango, setRango] = useState(() => ({ desde: menos(hoy(), 13), hasta: hoy() }));
   // filtros iguales a Análisis detallado (selección múltiple)
-  const [filtros, setFiltros] = useState({});
+  // el filtro Responsable se recuerda al recargar (y tiene grupos guardados, compartidos con Análisis detallado)
+  const [resp, setResp] = useSeleccionFija('porAlmacenar:responsable');
+  const [otros, setOtros] = useState({});
+  const filtros = { ...otros, responsable: resp };
+  const setFiltros = ({ responsable, ...o }) => { setOtros(o); setResp(responsable || new Set()); };
   const fSel = Object.fromEntries(Object.entries(filtros).filter(([, s]) => s.size).map(([kk, s]) => [kk, [...s]]));
   const fj = JSON.stringify(fSel);
   const qs = new URLSearchParams({ ...rango, ...(fj !== '{}' ? { f: fj } : {}) }).toString();
   const d = useCarga(() => api.get(`/almacenamiento/control?${qs}`), [qs]);
   const [sel, setSel] = useState(null);
   const [buscar, setBuscar] = useState('');
+  // total por almacenar con o sin la zona 0INA (queda recordado en este equipo)
+  const [con0ina, setCon0ina] = useState(() => { try { return localStorage.getItem('porAlmacenar:con0INA') !== 'no'; } catch { return true; } });
+  const elegir0ina = (v) => { setCon0ina(v); try { localStorage.setItem('porAlmacenar:con0INA', v ? 'si' : 'no'); } catch { /* sin almacenamiento */ } };
   const ficha = useRef(null);
   const ver = (k) => { setSel(k); setBuscar(k); };
   useEffect(() => { if (sel) ficha.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [sel]);
@@ -69,6 +77,8 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
 
   const k = r.kpi, f = r.foto.clases, totF = f.flujo.u + f.atraso.u + f.detenido.u + f.acta.u + f.liquidacion.u;
   const cerr = { u: f.acta.u + f.liquidacion.u, costo: f.acta.costo + f.liquidacion.costo };
+  const zPA = (r.zonasPorAlmacenar || []).filter((z) => con0ina || z !== '0INA');
+  const pa = zPA.reduce((o, z) => { const x = r.porAlmacenar?.[z] || {}; return { u: o.u + (x.u || 0), ilpn: o.ilpn + (x.ilpn || 0), costo: o.costo + (x.costo || 0) }; }, { u: 0, ilpn: 0, costo: 0 });
   const nv = NIVEL[k.nivel] || ['', '—', 'Sin datos'];
   const nombreTipo = (t) => r.tipos[t]?.nombre || t;
   return (
@@ -98,12 +108,13 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
           <dd>{Object.values(r.tipos).map((t) => <span key={t.nombre}>{t.nombre} <b>{t.plazo} h</b></span>)}</dd>
           <dt>Meta</dt><dd><span><b>{pc(r.meta.verde)}</b> almacenado en plazo</span></dd>
         </dl>
-        <div className="ctl-filtros" aria-label="Filtros">
+        <div className="ctl-filtros filtros-compactos" aria-label="Filtros">
           {r.dims.map(([kk, l]) => {
             const ops = r.opciones[kk] || [];
-            return <Segmentador key={kk} label={l} valores={ordenar(ops.map((o) => o.v))} sel={filtros[kk] || new Set()}
+            const seg = <Segmentador key={kk} label={l} valores={ordenar(ops.map((o) => o.v))} sel={filtros[kk] || new Set()}
               etiqueta={(v) => (v === r.vacio ? 'Sin dato' : v)} conDatos={new Set(ops.filter((o) => o.unidades > 0).map((o) => o.v))}
               onChange={(s) => setFiltros({ ...filtros, [kk]: s })} />;
+            return kk === 'responsable' ? <span key={kk} className="row" style={{ gap: 6, alignItems: 'center' }}>{seg}<GruposFiltro clave="porAlmacenar:responsable" sel={resp} onChange={setResp} /></span> : seg;
           })}
           {Object.keys(fSel).length > 0 && <button type="button" className="ghost" onClick={() => setFiltros({})}>Limpiar filtros ({Object.keys(fSel).length})</button>}
           {Object.keys(fSel).some((kk) => !r.enRecibido.includes(kk)) && (
@@ -132,6 +143,13 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
         </p>
       </section>
       <Kpis items={[
+        [<span className="pa-tit">Por almacenar
+          <span className="seg-inv pa-0ina" role="group" aria-label="Incluir la zona 0INA">
+            <button type="button" aria-pressed={con0ina} onClick={() => elegir0ina(true)}>con 0INA</button>
+            <button type="button" aria-pressed={!con0ina} onClick={() => elegir0ina(false)}>sin 0INA</button>
+          </span></span>,
+          <span title={zPA.map((z) => `${z}: ${N(r.porAlmacenar?.[z]?.u || 0)} u. en ${N(r.porAlmacenar?.[z]?.ilpn || 0)} iLPN`).join('\n')}>{N(pa.u)} <small>{N(pa.ilpn)} iLPN · {$M(pa.costo)}</small>
+            <small className="pa-zonas">{zPA.map((z) => `${z} ${N(r.porAlmacenar?.[z]?.u || 0)}`).join(' · ')}</small></span>],
         ['Almacenado en plazo', <>{pc(k.cumpl)} <small>{N(k.porE.alm_ok.u)} de {N(k.base.u)} u.</small></>, k.nivel === 'ok' ? 'ok' : 'warn'],
         ['Fuera de plazo hoy', <>{N(f.atraso.u)} <small>{N(f.atraso.ilpn)} iLPN · {$M(f.atraso.costo)}</small></>, f.atraso.u ? 'warn' : 'ok'],
         ['iLPN con diferencia', <>{N(k.conDif.ilpn)} <small>{N(k.conDif.u)} u.</small></>, k.conDif.ilpn ? 'warn' : 'ok'],

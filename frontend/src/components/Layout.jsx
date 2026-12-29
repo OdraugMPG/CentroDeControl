@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useApp } from '../lib/contexto.jsx';
+import { api } from '../lib/api.js';
 import { hhmm, fechaHora } from '../lib/fmt.js';
-import { MODULOS, vistaDe, vistasDe, primeraRuta, abreVista } from '../lib/permisos.js';
+import { MODULOS, GRUPOS, vistaDe, vistasDe, primeraRuta, abreVista } from '../lib/permisos.js';
 import { TEMAS, leerTema, aplicarTema } from '../lib/tema.js';
 import { Login, CambiarClave } from './Acceso.jsx';
 import AlarmaCartones from './AlarmaCartones.jsx';
@@ -19,14 +20,38 @@ function SelectorTema() {
   );
 }
 
-function Reloj() {
-  const { proxima, pausa, setPausa } = useApp();
-  const [, tick] = useState(0);
-  useEffect(() => { if (pausa) return; const id = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(id); }, [pausa]);
-  if (pausa) return <button type="button" className="reloj ghost" style={{ padding: '2px 8px' }} onClick={() => setPausa(false)} title="Actualización automática pausada. Clic para reanudarla (cada 5 minutos).">⏸ Pausada</button>;
-  const s = Math.max(0, Math.round((proxima - Date.now()) / 1000));
-  const t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  return <button type="button" className="reloj ghost" style={{ padding: '2px 8px' }} onClick={() => setPausa(true)} title={`Se actualiza en ${t}. Clic para pausar la actualización automática.`}><span className="reloj-t">Actualiza en </span><span className="reloj-i" aria-hidden="true">↻ </span>{t}</button>;
+// «Actualizar»: con permiso de Cargas o Administración lee todas las bases desde el servidor (en segundo plano, una tras otra, sin las
+// leídas hace menos de 5 min); sin permiso, solo recarga la pantalla con lo último que leyó el servidor (las bases se leen solas cada 30 min)
+function BotonActualizar() {
+  const { refrescar, cargando, puede, avisar } = useApp();
+  const [job, setJob] = useState(null);
+  const lee = puede('ad.actualizaciones', 'da.cargas');
+  // si ya hay una lectura en curso (pedida por otro usuario o antes de recargar la página), se sigue
+  useEffect(() => { if (lee) api.get('/actualizaciones/todas').then((x) => { if (x && !x.fin) setJob(x); }).catch(() => { /* sin estado */ }); }, [lee]);
+  useEffect(() => {
+    if (!job || job.fin) return undefined;
+    const t = setTimeout(async () => {
+      try {
+        const x = await api.get('/actualizaciones/todas');
+        setJob(x);
+        if (x?.fin) {
+          refrescar();
+          const malas = x.resultados.filter((r) => r.ok === false), buenas = x.resultados.filter((r) => r.ok).length, saltadas = x.resultados.filter((r) => r.saltada).length;
+          avisar(malas.length ? `Leídas ${buenas} bases; con error: ${malas.map((r) => r.nombre).join(', ')}.` : `Listo: ${buenas} bases leídas${saltadas ? `, ${saltadas} ya estaban al día o leyéndose` : ''}.`, malas.length ? 'err' : 'ok');
+        }
+      } catch { /* se reintenta */ }
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [job, refrescar, avisar]);
+  const enCurso = !!job && !job.fin;
+  const clic = async () => {
+    if (!lee) { refrescar(); return; }
+    try { setJob(await api.post('/actualizaciones/todas')); refrescar(); } catch (e) { avisar(e.message, 'err'); }
+  };
+  const titulo = lee ? 'Lee ahora todas las bases (pedidos, por almacenar, almacenado, stock, picking, olas, traspasos, inventario y merma) y recarga la pantalla. Las bases también se leen solas cada 30 min.'
+    : 'Recarga la pantalla con lo último que leyó el servidor (las bases se leen solas cada 30 min).';
+  return <button type="button" className="ghost" onClick={clic} disabled={cargando || enCurso} title={titulo}>
+    {enCurso ? `Leyendo ${Math.min(job.hechas + 1, job.total)} de ${job.total}${job.actual ? `: ${job.actual}` : ''}…` : cargando ? 'Actualizando…' : 'Actualizar'}</button>;
 }
 
 function Cuenta({ onClave, estado }) {
@@ -59,6 +84,9 @@ export default function Layout() {
   const { pathname } = useLocation();
   const [clave, setClave] = useState(false);
   useEffect(() => setClave(false), [pathname]);
+  // grupo desplegado del submenú: al navegar se abre el de la vista actual (y se cierra en una vista sin grupo, como Resumen)
+  const [grupoAbierto, setGrupoAbierto] = useState(null);
+  useEffect(() => setGrupoAbierto(GRUPOS[vistaDe(pathname)?.vista?.[0]] || null), [pathname]);
   // alto de la barra superior en --appbar-h: los encabezados fijos de las vistas quedan justo debajo
   const barra = useRef(null);
   const hayBarra = !!cuenta && !cuenta.cambiarClave;
@@ -79,6 +107,9 @@ export default function Layout() {
   const inicio = primeraRuta(usuario);
   const modulos = MODULOS.map(([k, l]) => [k, l, vistasDe(usuario, k)]).filter(m => m[2].length);
   const sub = modulos.find(m => m[0] === modulo)?.[2] || [];
+  // grupos del submenú con las vistas que el usuario puede abrir (en orden); sin grupos, el submenú es la lista simple
+  const grupos = [];
+  for (const v of sub) { const g = GRUPOS[v[0]]; if (!g) continue; const x = grupos.find(([n]) => n === g); x ? x[1].push(v) : grupos.push([g, [v]]); }
   const permitido = actual && abreVista(usuario, actual.vista);
   // Sin permiso para esta vista: la primera permitida del mismo módulo o, si no hay, la primera de todas
   const destino = sub[0]?.[0] || inicio;
@@ -104,15 +135,25 @@ export default function Layout() {
               <span title={snap?.corte ? `Última extracción de pedidos: ${fechaHora(snap.corte)}` : ''}>
                 {error ? 'Sin conexión con el servidor' : snap?.corte ? `Datos al ${hhmm(snap.corte)}` : 'Sin extracciones cargadas'}
               </span>
-              <Reloj />
               <SelectorTema />
-              <button type="button" className="ghost" onClick={refrescar} disabled={cargando}>{cargando ? 'Actualizando…' : 'Actualizar'}</button>
+              <BotonActualizar />
             </div>
             <Cuenta onClave={() => setClave(true)} estado={estado} />
           </div>
         </div>
         <nav className="subnav" aria-label="Vistas">
-          {sub.map(([to, l]) => <NavLink key={to} to={to} end>{l}</NavLink>)}
+          {grupos.length
+            // módulo con grupos (Operaciones): solo los grupos; el elegido despliega sus vistas al lado
+            ? grupos.map(([g, vs]) => {
+              const abierto = g === grupoAbierto, activo = vs.some(([to]) => to === actual?.vista?.[0]);
+              return <span key={g} className={`subnav-g ${abierto ? 'abierto' : ''}`}>
+                <button type="button" className={`subnav-gbtn ${activo ? 'activo' : ''}`} aria-expanded={abierto} onClick={() => setGrupoAbierto(abierto ? null : g)}>
+                  {g} <span aria-hidden="true">{abierto ? '▴' : '▾'}</span>
+                </button>
+                {abierto && vs.map(([to, l]) => <NavLink key={to} to={to} end>{l}</NavLink>)}
+              </span>;
+            })
+            : sub.map(([to, l]) => <NavLink key={to} to={to} end>{l}</NavLink>)}
         </nav>
       </header>
       <AlarmaCartones />

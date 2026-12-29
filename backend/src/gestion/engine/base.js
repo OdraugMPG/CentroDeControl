@@ -55,6 +55,11 @@ export function leerBase(buffer, nombreArchivo = '', { cdOsr = 'OSR' } = {}) {
   const hoja = wb.SheetNames.find((n) => normTxt(n) === 'BASE') || wb.SheetNames.find((n) => normTxt(n) === 'DETALLE1') || wb.SheetNames[0];
   const ws = wb.Sheets[hoja];
   const matriz = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: false });
+  return baseDesdeMatriz(matriz, hoja, nombreArchivo, { cdOsr });
+}
+
+/** Igual que leerBase, a partir de una matriz [encabezados, ...filas] (la hoja del archivo o la vista de SQL). */
+export function baseDesdeMatriz(matriz, hoja = 'BASE', nombreArchivo = '', { cdOsr = 'OSR' } = {}) {
   let fila = -1;
   for (let i = 0; i < Math.min(10, matriz.length); i++) {
     if (buscarCol(matriz[i].map(txt), ALIAS.sku) >= 0) { fila = i; break; }

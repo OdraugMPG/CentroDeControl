@@ -6,10 +6,12 @@
 const CARGAS = ['da.cargas', 'gd.asignacion.base', 'gd.conciliacion', 'gd.abc', 'gd.config', 'gd.osr', 'gd.participacion', 'gd.slow', 'gd.layout', 'op.agendamiento', 'co.inventario.cargar', 'au.reclamos.cargar'];
 export const MODULOS = [
   ['ger', 'Dashboard gerencial', [['/gerencial', 'Dashboard gerencial', 'ge.dashboard'], ['/gerencial/evento', 'Reporte del evento OSR', 'ge.dashboard']]],
-  ['ctl', 'Operación', [
-    ['/', 'Resumen', 'op.resumen'], ['/almacenamiento', 'Por almacenar', 'op.almacenamiento'], ['/recepcion', 'Almacenado', 'op.recepcion'],
-    ['/pedidos', 'Flujo de pedidos', 'op.pedidos'], ['/control', 'Control por hora', 'op.control'], ['/cierre', 'Cierre de turno', 'op.cierre'],
-    ['/mapa', 'Pedidos por región', 'op.mapa'], ['/olas', 'Simulador de olas', 'op.olas'], ['/empaque', 'Simulador de empaque', 'op.empaque'], ['/agendamiento', 'Agendamiento', 'op.agendamiento'], ['/traspasos', 'Traspasos', 'op.traspasos']]],
+  // Operaciones: vistas generales y dos grupos del submenú (GRUPOS): Almacenamiento y Despacho
+  ['ctl', 'Operaciones', [
+    ['/', 'Resumen', 'op.resumen'],
+    ['/agendamiento', 'Agendamiento', 'op.agendamiento'], ['/almacenamiento', 'Por almacenar', 'op.almacenamiento'], ['/recepcion', 'Almacenado', 'op.recepcion'], ['/avance-almacenamiento', 'Avance por hora', 'op.avanceAlm'], ['/ctl', 'CTL', 'op.ctl'],
+    ['/pedidos', 'Flujo de pedidos', 'op.pedidos'], ['/control', 'Control por hora', 'op.control'], ['/cierre', 'Cierre de turno', 'op.cierre'], ['/mapa', 'Pedidos por región', 'op.mapa'],
+    ['/olas', 'Simulador de olas', 'op.olas'], ['/empaque', 'Simulador de empaque', 'op.empaque'], ['/traspasos', 'Traspasos', 'op.traspasos']]],
   ['gd', 'Gestión diaria', [
     ['/gestion', 'Asignación del día', 'gd.asignacion'], ['/gestion/tareas', 'Tareas', 'gd.tareas'], ['/gestion/conciliacion', 'Conciliación', 'gd.conciliacion'],
     ['/gestion/turno', 'Mi turno', 'gd.turno'], ['/gestion/cierre', 'Cierre por tareas', 'gd.cierre']]],
@@ -32,10 +34,18 @@ export const MODULOS = [
     ['/inventario', 'Inventario CD', 'co.inventario'], ['/inventario/calendario', 'Calendario de planificación', 'co.inventario.calendario']]],
   ['aud', 'Auditoría', [['/auditoria', 'Reclamos de clientes', 'au.reclamos'], ['/auditoria/tracking', 'Tracking', 'au.reclamos']]],
   ['cfg', 'Datos', [['/cargas', 'Cargas de archivos', 'da.cargas', CARGAS], ['/configuracion', 'Metas y calendario', 'da.configuracion']]],
-  ['adm', 'Administración', [['/admin/usuarios', 'Usuarios', 'ad.usuarios'], ['/admin/roles', 'Roles y permisos', 'ad.usuarios'],
+  ['adm', 'Administración', [['/admin/usuarios', 'Usuarios', 'ad.usuarios'], ['/admin/roles', 'Roles y permisos', 'ad.usuarios'], ['/admin/actualizaciones', 'Actualizaciones automáticas', 'ad.actualizaciones'], ['/admin/robots', 'Robots', 'ad.robots'],
     // la configuración de Gestión diaria (CD, operarios, reservadas, parámetros) se administra aquí; su ruta sigue en /gestion
     ['/gestion/config', 'Configuración', 'gd.config']]]
 ];
+
+// grupo de cada vista dentro del submenú de su módulo (las que no están, van al inicio sin título)
+export const GRUPOS = {
+  '/agendamiento': 'Almacenamiento', '/almacenamiento': 'Almacenamiento', '/recepcion': 'Almacenamiento', '/avance-almacenamiento': 'Almacenamiento', '/ctl': 'Almacenamiento',
+  '/pedidos': 'Despacho', '/control': 'Despacho', '/cierre': 'Despacho', '/mapa': 'Despacho', '/olas': 'Despacho', '/empaque': 'Despacho', '/traspasos': 'Despacho',
+};
+// en un módulo con grupos, el submenú muestra solo los grupos (se despliegan al elegirlos); las vistas sin grupo
+// (Resumen) son la portada del módulo: se abren al hacer clic en el módulo
 
 export const puede = (u, ...permisos) => !!u && permisos.flat().some(p => u.permisos?.includes(p));
 export const vistasDe = (u, modulo) => MODULOS.find(m => m[0] === modulo)[2].filter(v => puede(u, v[2]));

@@ -27,6 +27,10 @@ import { trackingAlmacenar, fichaTracking, archivoTracking } from '../services/t
 import { controlAlmacenamiento, detalleControl, archivoControl, historiaControl } from '../services/controlAlmacenamiento.js';
 import { importarMerma, estadoMerma, configurarMerma, actualizarMerma } from '../import/merma.js';
 import { dashboardGerencial } from '../services/dashboardGerencial.js';
+import { estadoActualizaciones, configurarActualizacion, actualizarAhora, actualizarTodas, estadoTodas } from '../services/actualizaciones.js';
+import { ctlPendientes } from '../services/ctl.js';
+import { avanceAlmacenamiento, avanceOperaciones, guardarMetaAlm } from '../services/avanceAlmacenamiento.js';
+import { estadoRobots, ejecutarRobot, detenerRobot, configurarRobot } from '../services/robots.js';
 import { plantilla } from '../import/plantillas.js';
 import { modelo } from '../import/modelos.js';
 import { ah, bad, fecha, turno, texto, usuarioDe } from './util.js';
@@ -113,6 +117,36 @@ r.get('/almacenamiento/tracking/excel', ah(async (req, res) => {
   res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
 }));
+
+// ---------- CTL pendientes (tabla 100.dbo.CTL_PENDIENTES_TODES, en vivo con 5 min de caché; fresco=1 la vuelve a leer) ----------
+// Almacenamiento · Avance por hora (como Control por hora, por CD)
+r.get('/almacenamiento/avance-hora', ah(async (req, res) => {
+  const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
+  res.json(await avanceAlmacenamiento(f, t));
+}));
+r.get('/almacenamiento/avance-hora/operaciones', ah(async (req, res) => {
+  const f = fecha(req.query.fecha), t = await turno(req.query.turno, { dia: true });
+  const cd = texto(req.query.cd, 60); if (!cd) throw bad('Falta cd');
+  res.json(await avanceOperaciones(f, t, cd, req.query.hora ? Number(req.query.hora) : null));
+}));
+r.put('/almacenamiento/metas', ah(async (req, res) => {
+  const t = await turno(req.body?.turno);
+  res.json(await guardarMetaAlm(texto(req.body?.cd, 60), t, req.body?.valor));
+}));
+r.get('/ctl', ah(async (req, res) => { res.json(await ctlPendientes({ fresco: req.query.fresco === '1' })); }));
+
+// ---------- Actualizaciones automáticas (Administración) ----------
+r.get('/actualizaciones', ah(async (req, res) => { res.json(await estadoActualizaciones()); }));
+// Administración · Robots (robot de Active): estado, ejecutar, detener y horario automático
+r.get('/robots', ah(async (req, res) => { res.json(await estadoRobots()); }));
+r.post('/robots/:k/ejecutar', ah(async (req, res) => { res.json(ejecutarRobot(req.params.k, { modo: req.body?.modo, desde: req.body?.desde, hasta: req.body?.hasta }, usuarioDe(req))); }));
+r.post('/robots/:k/detener', ah(async (req, res) => { res.json(detenerRobot(req.params.k, usuarioDe(req))); }));
+r.post('/robots/:k/config', ah(async (req, res) => { res.json(await configurarRobot(req.params.k, req.body || {}, usuarioDe(req))); }));
+// leer todas las bases de una vez (va antes de /actualizaciones/:k)
+r.get('/actualizaciones/todas', ah(async (req, res) => { res.json(estadoTodas()); }));
+r.post('/actualizaciones/todas', ah(async (req, res) => { res.json(await actualizarTodas(usuarioDe(req))); }));
+r.post('/actualizaciones/:k', ah(async (req, res) => { res.json(await configurarActualizacion(req.params.k, { activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));
+r.post('/actualizaciones/:k/actualizar', ah(async (req, res) => { res.json(await actualizarAhora(req.params.k, usuarioDe(req))); }));
 
 // ---------- Dashboard gerencial ----------
 r.get('/gerencial', ah(async (req, res) => {

@@ -10,7 +10,7 @@ const fmtCorte =t => new Date(t).toLocaleString('es-CL', { dateStyle: 'short', t
 
 const COLS = ['task_key', 'task_id', 'area', 'operacion', 'qty', 'f_mod', 'orden', 'nro_ola', 'jaula', 'flujo', 'fecha_compromiso',
   'tipo_ola', 'cd', 'tipo_od', 'region', 'tipo_transaccion', 'especial', 'retira', 'item', 'descripcion', 'usuario', 'transporte',
-  'comuna', 'pasillo', 'ubicacion', 'carton'];
+  'comuna', 'pasillo', 'ubicacion', 'carton', 'batch'];
 
 export function normalizarFila(r, despMs = 0) {
   let fmod = fechaHora(r.F_MOD);
@@ -27,7 +27,7 @@ export function normalizarFila(r, despMs = 0) {
     fecha_compromiso: fc, tipo_ola: txt(r.TIPO_OLA), cd: txt(r.CD), tipo_od: txt(r.TIPO_OD), region,
     tipo_transaccion: txt(r.TIPO_TRANSACCION), especial: txt(r.ESPECIAL), retira: txt(r.RETIRA), item,
     descripcion: txt(r.DESCRIPCION), usuario: txt(r.USUARIO), transporte: txt(r.TRANSPORTE), comuna: txt(r.COMUNA),
-    pasillo: txt(r.PASILLO), ubicacion: txt(r.UBICACION), carton: txt(r.CARTON)
+    pasillo: txt(r.PASILLO), ubicacion: txt(r.UBICACION), carton: txt(r.CARTON), batch: id(r.BATCH)
   };
 }
 
@@ -90,6 +90,9 @@ export async function importarPedidos(buffer, archivo, { usuario = null, desplaz
 export async function guardarPedidos(crudas, archivo, { usuario = null, desplazamientoMs = 0 } = {}) {
   const filas = crudas.map(r => normalizarFila(r, desplazamientoMs)).filter(f => f.area && f.qty);
   if (!filas.length) throw Object.assign(new Error('La extracción no tiene tareas con AREA y QTY.'), { status: 400 });
+  // un cartón con varias líneas puede traer el BATCH solo en algunas: se completa con el del mismo cartón
+  const batchDe = new Map(filas.filter(f => f.carton && f.batch).map(f => [f.carton, f.batch]));
+  for (const f of filas) if (!f.batch && f.carton) f.batch = batchDe.get(f.carton) || null;
   const tiempos = filas.filter(f => f.f_mod).map(f => f.f_mod.getTime());
   const corte = tiempos.length ? Math.max(...tiempos) : Date.now();
 
@@ -101,7 +104,12 @@ export async function guardarPedidos(crudas, archivo, { usuario = null, desplaza
     await asegurarEtapas(filas.map(f => f.area), c);
     let movimientos = [], sinHora = 0;
     if (ultima) {
-      const prev = (await c.query('SELECT task_key, area, qty, operacion, usuario, f_mod FROM pedido_tareas WHERE carga_id = $1', [ultima.id])).rows;
+      const prev = (await c.query('SELECT task_key, area, qty, operacion, usuario, f_mod, carton, batch FROM pedido_tareas WHERE carga_id = $1', [ultima.id])).rows;
+      // la vista CCT_LITE_A trae el BATCH solo en algunas etapas (panal, empaque) y lo pierde al avanzar: se conserva el último conocido
+      // de la misma tarea (orden e ítem) o, si no, del mismo cartón
+      const batchTarea = new Map(), batchCarton = new Map();
+      for (const p of prev) if (p.batch) { batchTarea.set(p.task_key, p.batch); if (p.carton) batchCarton.set(p.carton, p.batch); }
+      for (const f of filas) if (!f.batch) f.batch = batchTarea.get(f.task_key) || (f.carton && batchCarton.get(f.carton)) || null;
       movimientos = calcularMovimientos(prev, filas, new Date(ultima.corte).getTime(), corte);
       // con mucho tiempo entre extracciones, lo que salió sin una hora conocida se acumularía en la hora del corte e inflaría
       // el control por hora: se deja fuera y queda como «sin hora» en el resumen de la carga

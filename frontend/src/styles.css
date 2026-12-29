@@ -823,3 +823,79 @@ button.sem-btn:hover{background:var(--empty)}
 .ent-nom{display:inline-block;font-weight:700;padding:6px 0}
 .hc.ent{background:color-mix(in srgb,var(--blue) 14%,transparent);cursor:default}
 .hc:has(.hc-pend).ent{height:56px}
+/* Administración · Actualizaciones automáticas */
+.act-tabla td{vertical-align:top;white-space:normal}
+.act-fuente{min-width:220px;max-width:340px}
+.act-fuente b{display:block}
+.act-fuente small{display:block;font-size:12px}
+.act-origen{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.act-switch{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer}
+.act-switch input{width:18px;height:18px}
+.act-cada{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:170px}
+.act-cada input{width:72px}
+.act-acc{white-space:nowrap}
+.act-acc .link{margin-left:10px}
+/* Operación · CTL: situaciones de un CTL en Active */
+.ctl-sits{display:inline-flex;flex-wrap:wrap;gap:4px;white-space:normal}
+/* submenú con grupos (Operaciones: Almacenamiento y Despacho) */
+.subnav-it{display:inline-flex;align-items:stretch}
+.subnav-grupo{display:inline-flex;align-items:center;margin-left:10px;padding:0 8px 0 12px;border-left:1px solid var(--line);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+/* submenú de Operaciones: solo los grupos; el elegido despliega sus vistas al lado */
+.subnav-g{display:inline-flex;align-items:stretch}
+.subnav-g+.subnav-g{margin-left:6px;padding-left:6px;border-left:1px solid var(--line)}
+.subnav-gbtn{border:0;background:transparent;font:inherit;font-size:14px;font-weight:600;color:var(--muted);padding:8px 10px 7px;border-bottom:3px solid transparent;white-space:nowrap;cursor:pointer}
+.subnav-gbtn:hover{color:var(--ink)}
+.subnav-gbtn.activo{color:var(--blue)}
+.subnav-g.abierto .subnav-gbtn{color:var(--ink)}
+.subnav-g.abierto{background:color-mix(in srgb,var(--blue) 5%,transparent);border-radius:8px 8px 0 0}
+/* fila de totales de TablaOrden */
+tfoot tr.fila-total td{border-top:2px solid var(--ink);font-weight:700;border-bottom:0}
+/* grupos guardados de un filtro (Responsable en Por almacenar) */
+.grupos-filtro{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.grupos-filtro select{width:auto;max-width:220px;padding:5px 8px}
+/* filtros compactos (Por almacenar): todo en una línea; sin selección se ve solo el nombre del filtro */
+.filtros-compactos{gap:4px}
+.filtros-compactos .flt summary{padding:3px 8px;font-size:12.5px;gap:4px}
+.filtros-compactos .flt:not(.on) summary em{display:none}
+.filtros-compactos .grupos-filtro{gap:4px}
+.filtros-compactos .grupos-filtro select{max-width:130px;padding:3px 6px;font-size:12.5px}
+.filtros-compactos .grupos-filtro button,.filtros-compactos > button{padding:3px 8px;font-size:12.5px}
+.filtros-compactos .grupos-filtro input{width:130px!important;padding:3px 6px;font-size:12.5px}
+
+/* Almacenado: botón para ver el detalle bajo demanda */
+.ver-detalle{display:flex;justify-content:center;margin:14px 0 6px}
+
+
+/* Almacenamiento · Avance por hora */
+.av-filtros{align-items:flex-end;gap:8px;flex-wrap:wrap}
+.av-filtros .field{width:auto;margin:0}
+.av-filtros .field span{font-size:12px}
+.av-filtros select{padding:5px 8px;font-size:13px;max-width:170px}
+.av-up{color:var(--green);font-weight:600}
+.av-down{color:var(--red);font-weight:600}
+.av-leyenda{display:flex;gap:14px;justify-content:center;margin:6px 0 0;font-size:12.5px;color:var(--muted)}
+.av-leyenda i,.av-punto{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.av-tabla tr.muted td{color:var(--muted)}
+.av-tabla tr.av-actual td{background:color-mix(in srgb,var(--yellow) 14%,transparent)}
+.av-matriz td,.av-matriz th{padding:4px 6px;font-size:12.5px;white-space:nowrap}
+.av-matriz td:first-child{font-weight:600}
+.av-prom{font-style:italic}
+.av-total td{border-top:2px solid var(--ink);border-radius:0!important;font-weight:700;padding-top:8px;padding-bottom:8px}
+.av-pend td{border-top:1px solid var(--line);border-radius:0!important}
+.av-pend .tt .av-sub,.av-total .tt .av-sub{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+/* Avance por hora: tarjetas iguales, centradas (unidades y operarios) */
+.av-ctl .hc,.av-ctl .hc:has(.hc-pend),.av-ctl .hc:has(.hc-pend).ent{height:50px;min-width:84px;align-items:center;justify-content:center;gap:3px;padding:0 6px}
+.av-ctl .hc b{font-size:15px}
+.av-ctl .hc .hc-pend{margin-top:0;font-size:11px}
+.av-ctl td:not(.st):not(.tt){padding:2px}
+/* Por almacenar · Control y alertas: total por almacenar con o sin 0INA */
+.pa-tit{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pa-0ina button{padding:2px 8px;font-size:11.5px}
+.pa-zonas{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
+/* Administración · Robots */
+.rb-estado{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.rb-acciones{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
+.rb-rango{display:inline-flex;gap:6px;align-items:flex-end;padding:0 8px;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.rb-rango .field{width:auto;margin:0}
+.rb-auto{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.rb-log{max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.45;margin:8px 0 0;white-space:pre-wrap}

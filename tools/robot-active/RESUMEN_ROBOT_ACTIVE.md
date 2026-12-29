@@ -101,3 +101,10 @@ El Escritorio de Windows del PC apunta a una carpeta de OneDrive que no existe, 
 - **Archivos bajados antes sin las tres columnas:** no cuentan como descargados. El robot los vuelve a bajar con el mismo nombre (los reemplaza) al pasar por esas fechas.
 - **Carga automática en la app:** Auditoría → Reclamos de clientes → Trazabilidad Active → «Carga automática: encendida». El servidor revisa `C:\CENCOSUD\SEG_ALM_ACTIVE` cada 2 minutos y carga los CSV nuevos que llevan más de 1 minuto sin cambiar. Salta los ya cargados (mismo nombre y tamaño). Si hay dos servidores encendidos, solo uno revisa a la vez.
 - **En la base:** un movimiento ya cargado que vuelve a llegar con orden, contenedor nuevo o excepción se completa; no se duplica.
+
+## Acceso guardado y modo jornada (23-12-2026, sin probar contra Active)
+
+- **Acceso guardado:** `robot-clave.bat` pide usuario y clave y los guarda en `%LOCALAPPDATA%\robot-active-credenciales.json` (fuera del proyecto). La clave va cifrada con Windows (DPAPI): solo la lee el mismo usuario de Windows en el mismo equipo. Cuando cambie la clave de Active, se ejecuta `robot-clave.bat` otra vez y reemplaza la anterior.
+- **Inicio de sesión automático:** el robot llena usuario y clave en el formulario de Active (en uno o dos pasos). Si falla una vez, **no reintenta** en esa ejecución (evita bloquear la cuenta) y deja una captura en `_errores\inicio_de_sesion.png`. Si Active cierra la sesión a mitad del trabajo, vuelve a entrar con el mismo acceso.
+- **Modo jornada:** `robot-jornada.bat` (o `node descargar.mjs jornada`) deja Edge abierto y hace una pasada a las 7:05, 8:05 … 16:05, de lunes a viernes; cada una baja hasta la hora en punto. La primera pasada completa también el día laboral anterior. Se cierra sola a las 16:30. Con el argumento `auto` (para el Programador de tareas) no pregunta nada: si no puede iniciar sesión, se detiene.
+- **Por confirmar:** la pantalla de inicio de sesión de Active (campos y botones); el intento automático anterior falló con «no aceptó el usuario o la contraseña».

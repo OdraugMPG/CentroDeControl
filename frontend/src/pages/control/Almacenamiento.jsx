@@ -21,7 +21,7 @@ export default function Almacenamiento() {
   const elegir = (k) => { setVista(k); try { localStorage.setItem(CLAVE, k); } catch { /* sin almacenamiento */ } };
   // tras actualizar desde SQL se vuelve a montar la vista para que lea la foto nueva
   const [ver, setVer] = useState(0);
-  const sql = v !== 'ocup' && <PedidosSql tipo="pendiente" compacto sinEstado={v === 'ctrl'} alCargar={() => setVer((n) => n + 1)} />;
+  const sql = v !== 'ocup' && <PedidosSql tipo="pendiente" compacto sinEstado alCargar={() => setVer((n) => n + 1)} />;
   const tabs = <>{sql}{vistas.length > 1 && (
     <div className="row" role="tablist" aria-label="Vistas de por almacenar" style={{ gap: 6 }}>
       {vistas.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={v === k} className={v === k ? 'btn' : 'ghost'} onClick={() => elegir(k)}>{l}</button>)}

@@ -13,6 +13,24 @@ export const TRAMOS = [['< 4 h', 0, 4], ['4 a 12 h', 4, 12], ['12 a 24 h', 12, 2
 
 // Procesos abiertos por turno: cada iLPN pendiente se asigna al turno en que se creó (FECHA_CREAC, o FECHA_MOD si falta),
 // que es el turno que lo recibió y lo dejó sin almacenar. Se cuenta por turno (AM, PM, Noche) y por turno de cada día.
+// Una fila por día con todos sus turnos sumados. El día es el de las columnas AÑO, MES y DIA de la base (fecha de FECHA_MOD),
+// la misma que usan los filtros Año, Mes y Día: así el filtro de fechas se aplica tal cual a la tabla.
+async function porDia(W, pe, cerrar) {
+  const { rows } = await q(`SELECT anio, mes, dia, COALESCE(zona, '${VACIO}') AS zona, COUNT(DISTINCT ilpn)::int AS ilpns, SUM(qty)::int AS unidades,
+      COALESCE(SUM(costo_lpn), 0)::float AS costo, SUM(qty * EXTRACT(EPOCH FROM ($${pe.length}::timestamptz - COALESCE(fecha_creac, fecha_mod))) / 3600)::float AS edad_u
+    ${W} GROUP BY 1, 2, 3, 4`, pe);
+  const d2 = (v) => (/^\d+$/.test(String(v || '')) ? String(Number(v)).padStart(2, '0') : null);
+  const m = new Map();
+  for (const r of rows) {
+    const f = /^\d{4}$/.test(String(r.anio || '')) && d2(r.mes) && d2(r.dia) ? `${r.anio}-${d2(r.mes)}-${d2(r.dia)}` : null;
+    const o = m.get(f) || m.set(f, { fecha: f, ilpns: 0, unidades: 0, costo: 0, edad_u: 0, zonas: {} }).get(f);
+    o.ilpns += r.ilpns; o.unidades += r.unidades; o.costo += r.costo; o.edad_u += r.edad_u || 0;
+    const z = o.zonas[r.zona] || (o.zonas[r.zona] = { ilpns: 0, unidades: 0 });
+    z.ilpns += r.ilpns; z.unidades += r.unidades;
+  }
+  return [...m.values()].map(cerrar).sort((a, b) => b.unidades - a.unidades);
+}
+
 async function porTurno(W, pe) {
   const c = await cat();
   const { rows } = await q(`SELECT date_trunc('hour', COALESCE(fecha_creac, fecha_mod)) AS h, COALESCE(zona, '${VACIO}') AS zona,
@@ -45,7 +63,8 @@ async function porTurno(W, pe) {
   return {
     zonas: [...zonas].sort((a, b) => b[1] - a[1]).map(([z]) => z),
     turnos: [...porT].map(([turno, x]) => ({ turno, ...cerrar(x) })).sort((a, b) => orden.indexOf(a.turno) - orden.indexOf(b.turno)),
-    instancias: [...porI.values()].map(cerrar).sort((a, b) => b.ilpns - a.ilpns || b.unidades - a.unidades).slice(0, 60)
+    instancias: [...porI.values()].map(cerrar).sort((a, b) => b.ilpns - a.ilpns || b.unidades - a.unidades).slice(0, 60),
+    dias: await porDia(W, pe, cerrar)
   };
 }
 

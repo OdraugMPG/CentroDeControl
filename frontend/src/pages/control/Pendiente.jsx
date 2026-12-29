@@ -8,6 +8,7 @@ import { Kpis, Card, Cargando, PageHead, Segmentador } from '../../components/ui
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, css, fechaHora } from '../../lib/fmt.js';
 import { TablaOrden, Barra } from './Recepcion.jsx';
+import { GruposFiltro, useSeleccionFija } from '../../components/GruposFiltro.jsx';
 
 const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
 // orden de las opciones: numérico si todas son números, por mes si son nombres de mes, si no alfabético
@@ -35,6 +36,8 @@ function Corte({ titulo, filas, tot, className = 's6', vacio, max = 12, hint }) 
 
 // Procesos abiertos por turno: el turno en que se creó cada iLPN pendiente (lo recibió y quedó sin almacenar), por zona
 const COLOR_ZONA = ['--blue', '--violet', '--teal', '--slate', '--yellow', '--green'];
+// orden de las columnas de zona en «Días con más procesos abiertos»
+const ORDEN_ZONAS = ['DZI', 'ALM', '0INA', 'DZD', 'PER', 'PIA', 'EXT', 'INI', 'PJI', 'TRI', 'IAA', 'HOS', 'FIC', 'RCI', 'EM1'];
 const fechaDm = (f) => (f ? `${f.slice(8, 10)}-${f.slice(5, 7)}` : 'Sin fecha');
 function ProcesosTurno({ pt, vacio }) {
   const [med, setMed] = useState('ilpns');
@@ -50,7 +53,16 @@ function ProcesosTurno({ pt, vacio }) {
     labels: pt.turnos.map((t) => t.turno),
     datasets: zonas.map((z, i) => ({ label: Z(z), data: pt.turnos.map((t) => v(t, z)), backgroundColor: css(COLOR_ZONA[i % COLOR_ZONA.length]), borderRadius: 3, borderSkipped: false, maxBarThickness: 60 }))
   };
-  const inst = pt.instancias.map((x) => ({ ...x, ...Object.fromEntries(zonas.map((z) => [`z_${z}`, x.zonas[z]?.[med] || 0])) }));
+  // una fila por día (todos sus turnos sumados), en unidades; solo las zonas con unidades en algún día
+  const dias = (pt.dias || []).map((x) => ({ ...x, ...Object.fromEntries(zonas.map((z) => [`z_${z}`, x.zonas[z]?.unidades || 0])) }));
+  // orden fijo de las zonas (el de la operación); las que no están en la lista van al final, de más a menos unidades
+  const pos = (z) => { const i = ORDEN_ZONAS.indexOf(String(z).toUpperCase()); return i < 0 ? ORDEN_ZONAS.length : i; };
+  const zonasDia = zonas.filter((z) => dias.some((x) => x[`z_${z}`] > 0)).sort((a, b) => pos(a) - pos(b));
+  // fila de totales: suma de cada zona, del total y del costo; la antigüedad promedio, ponderada por unidades
+  const sumD = (k) => dias.reduce((s, x) => s + (x[k] || 0), 0);
+  const uTot = sumD('unidades');
+  const totalDias = { ...Object.fromEntries(zonasDia.map((z) => [`z_${z}`, sumD(`z_${z}`)])), unidades: uTot, costo: sumD('costo'),
+    edad_prom: uTot ? dias.reduce((s, x) => s + (x.edad_prom || 0) * x.unidades, 0) / uTot : null };
   return (
     <Card title="Procesos abiertos por turno" actions={
       <div className="row" role="group" aria-label="Medida" style={{ gap: 6 }}>
@@ -76,17 +88,21 @@ function ProcesosTurno({ pt, vacio }) {
           </table>
         </div>
       </div>
-      <h4 className="dash-sub" style={{ marginTop: 12 }}>Turnos con más procesos abiertos <small>cada turno de cada día, ordenado por {etq}</small></h4>
-      <TablaOrden filas={inst} inicial={[med, -1]} max={15} clave={(x) => `${x.fecha}|${x.turno}`} cols={[
-        ['fecha', 'Fecha', false, fechaDm], ['turno', 'Turno'],
-        ...zonas.map((z) => [`z_${z}`, `${Z(z)} (${etq})`, true, N]),
-        ['ilpns', 'iLPN', true, N], ['unidades', 'Unidades', true, N], ['edad_prom', 'Antig. prom.', true, edadTxt], ['costo', 'Costo', true, $]]} />
+      <h4 className="dash-sub" style={{ marginTop: 12 }}>Días con más procesos abiertos <small>unidades de cada día según AÑO, MES y DIA de la base (la misma fecha de los filtros)</small></h4>
+      <TablaOrden filas={dias} inicial={['unidades', -1]} max={15} clave={(x) => x.fecha || 'sin'} pie={totalDias} cols={[
+        ['fecha', 'Fecha', false, fechaDm],
+        ...zonasDia.map((z) => [`z_${z}`, Z(z), true, N]),
+        ['unidades', 'Total', true, (v) => <b>{N(v)}</b>], ['edad_prom', 'Antig. prom.', true, edadTxt], ['costo', 'Costo', true, $]]} />
     </Card>
   );
 }
 
 export default function Pendiente({ titulo = 'Por almacenar', extra = null }) {
-  const [filtros, setFiltros] = useState({});
+  // el filtro Responsable se recuerda al recargar (y tiene grupos guardados); los demás empiezan vacíos
+  const [resp, setResp] = useSeleccionFija('porAlmacenar:responsable');
+  const [otros, setOtros] = useState({});
+  const filtros = { ...otros, responsable: resp };
+  const setFiltros = ({ responsable, ...o }) => { setOtros(o); setResp(responsable || new Set()); };
   const f = Object.fromEntries(Object.entries(filtros).filter(([, s]) => s.size).map(([k, s]) => [k, [...s]]));
   const fj = JSON.stringify(f);
   const d = useCarga(() => api.get(`/almacenamiento/pendiente${fj !== '{}' ? `?f=${encodeURIComponent(fj)}` : ''}`), [fj]);
@@ -103,15 +119,16 @@ export default function Pendiente({ titulo = 'Por almacenar', extra = null }) {
   const tramos = r.tramos.map((l, i) => ({ l, ...(r.porTramo.find((x) => x.tramo === i) || { unidades: 0, ilpns: 0 }) }));
   return (
     <>
-      <PageHead title={titulo} sub={`Pendiente por almacenar: ${r.carga.archivo}, cargado ${fechaHora(new Date(r.carga.cargado_en).getTime())}. La antigüedad se mide desde la creación del iLPN hasta la carga.`}>
-        <Link to="/cargas#carga-almacenamiento">Cargar foto</Link>{extra}
+      <PageHead title={titulo}>
+        {extra}
       </PageHead>
-      <div className="filters" aria-label="Filtros de pendiente por almacenar">
+      <div className="filters filtros-compactos" aria-label="Filtros de pendiente por almacenar">
         {r.dims.map(([k, l]) => {
           const ops = r.opciones[k] || [];
-          return <Segmentador key={k} label={l} valores={ordenar(ops.map((o) => o.v))} sel={filtros[k] || new Set()}
+          const seg = <Segmentador key={k} label={l} valores={ordenar(ops.map((o) => o.v))} sel={filtros[k] || new Set()}
             etiqueta={(v) => (v === vacio ? 'Sin dato' : v)} conDatos={new Set(ops.filter((o) => o.unidades > 0).map((o) => o.v))}
             onChange={(s) => setFiltros({ ...filtros, [k]: s })} />;
+          return k === 'responsable' ? <span key={k} className="row" style={{ gap: 6, alignItems: 'center' }}>{seg}<GruposFiltro clave="porAlmacenar:responsable" sel={resp} onChange={setResp} /></span> : seg;
         })}
         {n > 0 && <button type="button" className="ghost" onClick={() => setFiltros({})}>Limpiar filtros ({n})</button>}
       </div>
