@@ -38,4 +38,26 @@ Gestión diaria (plan diario, asignación, conciliación con stock, slow moving 
 
 **Acceso.** La primera vez que se abre la aplicación pide crear la cuenta del administrador. Después, en **Administración** se crean los usuarios (con una contraseña temporal) y se define en una matriz qué vistas ve cada rol: Admin, Jefe de Operaciones, Supervisor, Gerente o los que se agreguen. Si el administrador pierde el acceso: `cd backend && npm run usuarios:clave -- <usuario> <contraseña temporal>`.
 
+## Paso a producción (TI)
+
+- **Guía para TI:** [`docs/DESPLIEGUE_TI.md`](docs/DESPLIEGUE_TI.md). Es el documento que se entrega a TI. Explica:
+  - qué necesita el servidor (requisitos y red);
+  - cómo instalar;
+  - qué datos van en el `.env`;
+  - cómo respaldar y restaurar la base;
+  - qué carpetas usa;
+  - cómo correr los robots;
+  - cómo actualizar y operar;
+  - una lista de verificación final.
+- **Plantilla de configuración:** [`backend/.env.example`](backend/.env.example). Lista todos los datos que TI debe completar en el `.env`, sin contraseñas.
+- **Respaldo y restauración de la base:**
+  - [`backend/scripts/respaldar-base.js`](backend/scripts/respaldar-base.js), que se ejecuta con `npm run db:respaldar`;
+  - [`backend/scripts/restaurar-base.js`](backend/scripts/restaurar-base.js), que se ejecuta con `npm run db:restaurar`.
+
+  Los respaldos se guardan en `backend/respaldos/`, que no se sube a git.
+- **Scripts del servidor:** carpeta [`despliegue/`](despliegue/):
+  - [`instalar-servicio.bat`](despliegue/instalar-servicio.bat) instala la aplicación como servicio de Windows `CentroControlCD` y abre el puerto 8080;
+  - [`iniciar-produccion.bat`](despliegue/iniciar-produccion.bat) la arranca;
+  - [`actualizar.bat`](despliegue/actualizar.bat) respalda la base, baja la versión de `main`, instala, compila y reinicia el servicio.
+
 Ver `backend/README.md` para la API, la base de datos y las reglas de negocio, y `frontend/README.md` para las vistas.
