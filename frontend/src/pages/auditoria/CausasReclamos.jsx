@@ -9,6 +9,7 @@ import { Kpis, Card, Cargando } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import { N, pctf, css, dmy, fechaHora } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const chico = (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>;
 const COLOR = { Pick: '--red', Putwall: '--red', Empaque: '--red', Despacho: '--red', 'Otro cartón de la orden': '--yellow', 'Completo en el CD': '--teal', 'Sin registro en Active': '--slate' };
@@ -185,11 +186,11 @@ function BaseComparacion({ R, alTerminar }) {
 
 // tracking: pestaña «Tracking», solo el diagnóstico por SKU reclamado; sin él, la pestaña «Causas» (análisis y patrones)
 export default function CausasReclamos({ q, tracking = false }) {
-  const [todas, setTodas] = useState(false);
-  const [etapa, setEtapa] = useState('');
-  const [dim, setDim] = useState('putwall');
-  const [soloDest, setSoloDest] = useState(true);
-  const [est, setEst] = useState('EMO08');
+  const [todas, setTodas] = useRecordado('auditoria:causas:todas', false);
+  const [etapa, setEtapa] = useRecordado('auditoria:causas:etapa', '');
+  const [dim, setDim] = useRecordado('auditoria:causas:dim', 'putwall');
+  const [soloDest, setSoloDest] = useRecordado('auditoria:causas:soloDest', true);
+  const [est, setEst] = useRecordado('auditoria:causas:estacion', 'EMO08');
   const [fichaK, setFichaK] = useState(null);   // línea abierta en la ficha (código-SKU)
   const url = `/auditoria/reclamos/diagnostico?${q}${todas ? '&todas=1' : ''}&estacion=${encodeURIComponent(est || 'EMO08')}`;
   const d = useCarga(() => api.get(url), [url]);
@@ -216,7 +217,7 @@ export default function CausasReclamos({ q, tracking = false }) {
       <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', margin: '0 0 6px' }}>
         <span className="muted" style={{ fontSize: 13, flex: '1 1 420px' }}>Se analizan los SKU de {situTxt}, con los filtros de arriba.</span>
         <label className="row" style={{ gap: 6, alignItems: 'center', fontSize: 13 }}><input type="checkbox" checked={todas} onChange={(e) => setTodas(e.target.checked)} /> Incluir todas las situaciones</label>
-        <a className="btn" href={`${API_URL}${url.replace('/diagnostico?', '/diagnostico/excel?')}`}>Exportar a Excel</a>
+        <a className="btn" href={`${API_URL}${url.replace('/diagnostico?', '/diagnostico/excel?')}${etapa ? `&etapa=${encodeURIComponent(etapa)}` : ''}`}>Exportar a Excel</a>
       </div>
       {!tracking && <>
       <BaseComparacion R={r.resumen} alTerminar={d.recargar} />

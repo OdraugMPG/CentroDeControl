@@ -72,7 +72,7 @@ export default function LogOsr() {
   const exigir = sim.exigirCub === '' ? (prm?.exigirCub ?? true) : sim.exigirCub;
   const hayCambio = r && (sim.fullMin !== '' && Number(sim.fullMin) !== prm.fullMin || sim.exigirCub !== '' && sim.exigirCub !== prm.exigirCub);
   // el Excel lleva los mismos filtros y orden de la pantalla
-  const excel = urlApi('/api/log-osr/excel' + qs({ ...f, fullMin: sim.fullMin, exigirCub: sim.exigirCub }));
+  const excel = urlApi('/api/log-osr/excel' + qs(pedir));   // los mismos parámetros de la tabla (clase incluida)
 
   return (
     <>

@@ -24,6 +24,7 @@ import { consultaLogOsr, archivoLogOsr, guardarParams as guardarParamsLog, guard
 import { subirParticipacion, archivoSubirParticipacion } from '../gestion/services/subirParticipacionOsr.js';
 import { planEvento, archivoPlanEvento, ventaEvento } from '../gestion/services/planEvento.js';
 import { stockGeneral, archivoStockGeneral } from '../gestion/services/stockGeneral.js';
+import { dispersionInterna } from '../gestion/services/dispersionInterna.js';
 import { opcionesRecorrido, recorridoPicking } from '../gestion/services/recorridoPicking.js';
 import { recorridoLayout } from '../gestion/services/recorridoLayout.js';
 import { potencialOsr, archivoPotencialOsr } from '../gestion/services/potencialOsr.js';
@@ -148,7 +149,7 @@ app.post('/slow/validar', subir.single('archivo'), r(async (req) => {
 }));
 app.post('/slow/validar/borrar', r(() => borrarListadoSlow()));
 app.post('/slow/validar/resultado', r((req) => validarListadoSlow(req.body || {})));
-app.get('/slow/validar/excel', r(async (req, res) => enviarXlsx(res, await archivoListadoSlow())));
+app.get('/slow/validar/excel', r(async (req, res) => enviarXlsx(res, await archivoListadoSlow(req.query))));
 // ---- Sim_Traspaso: Base de traspasos (columna V solicitada, origen por Tienda · Tda) contra la Base de stock
 app.post('/traspaso/cargar', subir.single('archivo'), r(async (req) => {
   if (!req.file) throw Object.assign(new Error('Adjunta la Base de traspasos (Base_Traspasos.xlsx).'), { status: 400 });
@@ -210,6 +211,8 @@ app.post('/optimizacion/osr/evento', r((req) => planEvento(req.body || {})));
 app.post('/optimizacion/osr/evento/venta', r((req) => ventaEvento(req.body || {})));
 app.get('/optimizacion/osr/evento/excel', r(async (req, res) => enviarXlsx(res, await archivoPlanEvento(req.query))));
 app.get('/stock/general', r((req) => stockGeneral(req.query || {})));
+// dispersión de SKU dentro de CD1, CD2 y SHELVING 3 y lo consolidable (mismo motor de Consolidación dentro del CD)
+app.get('/stock/dispersion', r((req) => dispersionInterna(req.query || {})));
 app.get('/recorrido/opciones', r(() => opcionesRecorrido()));
 app.get('/recorrido', r((req) => recorridoPicking(req.query || {})));
 app.post('/layout/recorrido', r((req) => recorridoLayout(req.body || {})));

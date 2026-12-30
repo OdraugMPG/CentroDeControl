@@ -341,6 +341,9 @@ export async function totesOsr(params = {}) {
 /** Excel: resumen, SKU de OSR con su optimización, por depto y SKU de afuera que entran en los totes liberados. */
 export async function archivoTotesOsr(params = {}) {
   const d = await calcular(params);
+  // mismos filtros de la tabla de la pantalla (depto y búsqueda) en la hoja de SKU de OSR
+  const bq = up(params.buscar);
+  const S = d.sel.filter((x) => (!params.depto || x.depto === params.depto) && (!bq || up(x.sku).includes(bq) || up(x.desc).includes(bq)));
   const c = d.conf, t = d.tot, u = d.uso;
   const fecha = d.carga.fecha instanceof Date ? d.carga.fecha.toISOString().slice(0, 10) : String(d.carga.fecha).slice(0, 10);
   const r2 = (x) => Math.round(x * 100) / 100;
@@ -367,7 +370,7 @@ export async function archivoTotesOsr(params = {}) {
   ];
   const sku = [['Clase', 'SKU', 'Descripción', 'Depto', 'Temporada', 'Categoría evento', 'Factor evento', 'Del evento', 'En Pro_Evt', 'Protegido', 'Logística OSR', 'FULL hoy', 'HALF hoy', 'QUARTER hoy', 'Totes hoy', 'Unidades', 'Capacidad tote', 'Llenado %', 'Venta/día', 'Días de cobertura en OSR',
     'Quedan en OSR', 'Vuelven a otro CD', 'Almacenamiento optimizado', 'Totes optimizados', 'Totes que se liberan'],
-  ...d.sel.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.temporada, x.categoria, d.evento ? x.factor : '', x.delEvento ? 'SI' : '', x.proyectado ? 'SI' : '', x.protegido ? 'SI' : '', x.log, x.hoy.ENTERO, x.hoy.HALF, x.hoy.QUARTER, r2(x.totesHoy), x.unid, x.cap, Math.round(x.llenado * 100), r2(x.ventaDia), x.cobOsr === null ? '' : Math.round(x.cobOsr),
+  ...S.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.temporada, x.categoria, d.evento ? x.factor : '', x.delEvento ? 'SI' : '', x.proyectado ? 'SI' : '', x.protegido ? 'SI' : '', x.log, x.hoy.ENTERO, x.hoy.HALF, x.hoy.QUARTER, r2(x.totesHoy), x.unid, x.cap, Math.round(x.llenado * 100), r2(x.ventaDia), x.cobOsr === null ? '' : Math.round(x.cobOsr),
     x.queda, x.devolver, x.almac, r2(x.totesOpt), x.libera])];
   const dep = [['Depto', 'SKU', 'Totes hoy', 'Unidades', 'Vuelven a otro CD', 'Totes optimizados', 'Totes que se liberan'],
     ...d.deptos.map((x) => [x.depto, x.skus, x.totesHoy, x.unid, x.devolver, r2(x.totesOpt), x.libera])];

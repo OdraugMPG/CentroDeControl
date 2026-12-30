@@ -10,6 +10,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden, Barra } from './Recepcion.jsx';
 import { GruposFiltro, useSeleccionFija } from '../../components/GruposFiltro.jsx';
 import { N, css, dmy } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const pc = (v) => (v === null || v === undefined ? '—' : `${(v * 100).toFixed(1).replace('.', ',')} %`);
 const $ = (v) => `$${N(v)}`;
@@ -41,16 +42,23 @@ const Grav = ({ g }) => (g === 'critica' ? <span className="pill bad">■ Críti
 const PILL_ASN = { cerrado: 'ok', abierto: '', vencido: 'mid', diferencia: 'bad' };
 
 export default function ControlAlmacenamiento({ pestañas, accion }) {
-  const [rango, setRango] = useState(() => ({ desde: menos(hoy(), 13), hasta: hoy() }));
+  const [rango, setRango] = useRecordado('porAlmacenar:control:rango', () => ({ desde: menos(hoy(), 13), hasta: hoy() }));
   // filtros iguales a Análisis detallado (selección múltiple)
   // el filtro Responsable se recuerda al recargar (y tiene grupos guardados, compartidos con Análisis detallado)
   const [resp, setResp] = useSeleccionFija('porAlmacenar:responsable');
-  const [otros, setOtros] = useState({});
+  const [otros, setOtros] = useRecordado('porAlmacenar:control:filtros', {});
   const filtros = { ...otros, responsable: resp };
   const setFiltros = ({ responsable, ...o }) => { setOtros(o); setResp(responsable || new Set()); };
   const fSel = Object.fromEntries(Object.entries(filtros).filter(([, s]) => s.size).map(([kk, s]) => [kk, [...s]]));
   const fj = JSON.stringify(fSel);
   const qs = new URLSearchParams({ ...rango, ...(fj !== '{}' ? { f: fj } : {}) }).toString();
+  // filtros de las tarjetas Alertas y Cierre por ASN: viven aquí para que el Excel salga con lo mismo que se ve
+  const [tipos, setTipos] = useRecordado('porAlmacenar:control:alertas:tipo', () => new Set());
+  const [respAl, setRespAl] = useRecordado('porAlmacenar:control:alertas:resp', () => new Set());
+  const [zonaAl, setZonaAl] = useRecordado('porAlmacenar:control:alertas:zona', () => new Set());
+  const [est, setEst] = useRecordado('porAlmacenar:control:asn:estado', () => new Set(['diferencia', 'vencido']));
+  const tarjetas = { alTipo: tipos, alResp: respAl, alZona: zonaAl, asnEst: est };
+  const qsExcel = new URLSearchParams([...new URLSearchParams(qs), ...Object.entries(tarjetas).filter(([, s]) => s.size).map(([k, s]) => [k, [...s].join('|')])]).toString();
   const d = useCarga(() => api.get(`/almacenamiento/control?${qs}`), [qs]);
   const [sel, setSel] = useState(null);
   const [buscar, setBuscar] = useState('');
@@ -67,7 +75,7 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
       {pestañas || <span />}
       <div className="row" style={{ gap: 8, alignItems: 'center' }}>
         {accion}
-        {r?.cargado && <a className="ghost ctl-btn" href={`${API_URL}/almacenamiento/control/excel?${qs}`} title="Alertas, cierre por ASN, iLPN recibidos, atraso por responsable y stock detenido">⭳ Exportar a Excel</a>}
+        {r?.cargado && <a className="ghost ctl-btn" href={`${API_URL}/almacenamiento/control/excel?${qsExcel}`} title="Alertas, cierre por ASN, iLPN recibidos, atraso por responsable y stock detenido">⭳ Exportar a Excel</a>}
       </div>
     </div>
   );
@@ -195,7 +203,7 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
       </div>
 
       {/* Nivel 2: jefatura */}
-      <Alertas r={r} ver={ver} />
+      <Alertas r={r} ver={ver} tipos={tipos} setTipos={setTipos} resp={respAl} setResp={setRespAl} zona={zonaAl} setZona={setZonaAl} />
       <div className="grid">
         <Card className="s6" title="Fuera de plazo por responsable" hint="Lo pendiente que ya pasó su plazo, por el responsable que indica la foto de pendientes.">
           <TablaOrden filas={r.foto.atrasoPorResp} inicial={['u', -1]} max={10} clave={(x) => x.k} cols={[
@@ -215,15 +223,12 @@ export default function ControlAlmacenamiento({ pestañas, accion }) {
       </div>
 
       {/* Nivel 3: cierre por ASN e iLPN */}
-      <Asns r={r} ver={ver} nombreTipo={nombreTipo} />
+      <Asns r={r} ver={ver} nombreTipo={nombreTipo} est={est} setEst={setEst} />
     </>
   );
 }
 
-function Alertas({ r, ver }) {
-  const [tipos, setTipos] = useState(new Set());
-  const [resp, setResp] = useState(new Set());
-  const [zona, setZona] = useState(new Set());
+function Alertas({ r, ver, tipos, setTipos, resp, setResp, zona, setZona }) {
   const base = r.alertas;
   const filas = useMemo(() => base.filter((a) => (!tipos.size || tipos.has(a.e)) && (!resp.size || resp.has(a.responsable || 'Sin dato')) && (!zona.size || zona.has(a.zona || 'Sin dato'))), [base, tipos, resp, zona]);
   const ops = (campo) => [...new Set(base.map((a) => a[campo] || 'Sin dato'))].sort();
@@ -247,14 +252,13 @@ function Alertas({ r, ver }) {
           ['u', 'Unid.', true, N], ['desde', 'Recibido', false, fh], ['horas', 'Antigüedad', true, (v, a) => <span className={v > a.plazo * 2 ? 'warn' : ''}>{horasTxt(v)}</span>],
           ['zona', 'Zona'], ['responsable', 'Responsable', false, W], ['detalle', 'Detalle', false, W]]} />
           : <p className="empty">Sin alertas con estos filtros.</p>}
-        {r.totalAlertas > base.length && <p className="hint">Se muestran las {N(base.length)} primeras; el Excel trae todas.</p>}
+        {r.totalAlertas > base.length && <p className="hint">Se muestran las {N(base.length)} primeras; el Excel trae todas las que cumplen los filtros.</p>}
       </Card>
     </div>
   );
 }
 
-function Asns({ r, ver, nombreTipo }) {
-  const [est, setEst] = useState(new Set(['diferencia', 'vencido']));
+function Asns({ r, ver, nombreTipo, est, setEst }) {
   const filas = r.porAsn.filter((x) => !est.size || est.has(x.estado));
   const alt = (kk) => { const s = new Set(est); s.has(kk) ? s.delete(kk) : s.add(kk); setEst(s); };
   const nom = Object.fromEntries(r.estadosAsn.map((e) => [e.k, e]));

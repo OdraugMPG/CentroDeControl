@@ -51,7 +51,7 @@ r.get('/meta', ah(async (req, res) => {
     turnoActual: act && { fecha: act.fecha, turno: act.turno, start: act.start, end: act.end },
     ultimoTurno: ult && { fecha: ult.fecha, turno: ult.turno, start: ult.start, end: ult.end },
     recientes, turnos: c.turnos, calendario: c.calendario, etapas: c.etapas, metas: c.metas,
-    causas: c.causas.filter(x => x.activo), parametros: c.p, filasAsistencia: filasAsistencia(), categorias: CATEGORIAS
+    causas: c.causas.filter(x => x.activo), causasDesvio: cierre.CAUSAS_DESVIO, parametros: c.p, filasAsistencia: filasAsistencia(), categorias: CATEGORIAS
   });
 }));
 
@@ -105,7 +105,7 @@ r.get('/almacenamiento/control', ah(async (req, res) => { res.json(await control
 r.get('/almacenamiento/control/detalle', ah(async (req, res) => { res.json(await detalleControl({ ...rangoControl(req.query), q: texto(req.query.q, 60) })); }));
 r.get('/almacenamiento/control/historia', ah(async (req, res) => { res.json(await historiaControl(texto(req.query.q, 60))); }));
 r.get('/almacenamiento/control/excel', ah(async (req, res) => {
-  const { buffer, nombre } = await archivoControl(rangoControl(req.query));
+  const { buffer, nombre } = await archivoControl({ ...rangoControl(req.query), alTipo: texto(req.query.alTipo, 300), alResp: texto(req.query.alResp, 2000), alZona: texto(req.query.alZona, 1000), asnEst: texto(req.query.asnEst, 200) });
   res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
 }));

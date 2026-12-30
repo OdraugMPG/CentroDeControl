@@ -393,12 +393,17 @@ export async function detalleControl(p = {}) {
 /** Excel: alertas, cierre por ASN, iLPN recibidos, atraso por responsable y stock detenido */
 export async function archivoControl(p = {}) {
   const d = await controlAlmacenamiento(p, { todas: true });
+  // filtros de las tarjetas de la pantalla: Alertas (tipo, responsable, zona) y Cierre por ASN (estado); listas separadas por «|»
+  const lista = (v) => new Set(String(v || '').split('|').filter(Boolean));
+  const aT = lista(p.alTipo), aR = lista(p.alResp), aZ = lista(p.alZona), aE = lista(p.asnEst);
+  const alertas = d.alertas.filter((a) => (!aT.size || aT.has(a.e)) && (!aR.size || aR.has(a.responsable || 'Sin dato')) && (!aZ.size || aZ.has(a.zona || 'Sin dato')));
+  const porAsn = d.porAsn.filter((x) => !aE.size || aE.has(x.estado));
   const B = await obtener(p);
   const NT = (k) => TIPOS[k]?.nombre || k;
   const al = [['Gravedad', 'Alerta', 'iLPN', 'ASN', 'Tipo de recepción', 'SKU', 'Unidades', 'Desde', 'Horas', 'Plazo (h)', 'Zona', 'Ubicación', 'Responsable', 'Costo', 'Detalle'],
-    ...d.alertas.map((a) => [a.grav === 'critica' ? 'Crítica' : 'Seria', EST[a.e].n, a.ilpn, a.asn || '', NT(a.tipo), a.sku || '', a.u, a.desde, a.horas, a.plazo, a.zona || '', a.ubic || '', a.responsable || '', a.costo || '', a.detalle])];
+    ...alertas.map((a) => [a.grav === 'critica' ? 'Crítica' : 'Seria', EST[a.e].n, a.ilpn, a.asn || '', NT(a.tipo), a.sku || '', a.u, a.desde, a.horas, a.plazo, a.zona || '', a.ubic || '', a.responsable || '', a.costo || '', a.detalle])];
   const asn = [['ASN', 'Estado', 'Tipo de recepción', 'iLPN', 'Recibido', 'Almacenado', 'Pendiente', 'Diferencia', '% almacenado', 'Primera recepción', 'Último almacenamiento', 'Horas'],
-    ...d.porAsn.map((x) => [x.asn, ESTADOS_ASN.find(([k]) => k === x.estado)[1], NT(x.tipo), x.ilpn, x.u, x.u_alm, x.u_pend, x.u_dif, x.pct === null ? '' : Math.round(x.pct * 1000) / 10, x.primera, x.ultimo || '', x.horas])];
+    ...porAsn.map((x) => [x.asn, ESTADOS_ASN.find(([k]) => k === x.estado)[1], NT(x.tipo), x.ilpn, x.u, x.u_alm, x.u_pend, x.u_dif, x.pct === null ? '' : Math.round(x.pct * 1000) / 10, x.primera, x.ultimo || '', x.horas])];
   const ilpn = [['iLPN', 'Estado', 'Tipo de recepción', 'Plazo (h)', 'ASN', 'SKU', 'Unidades', 'Recibido', 'Usuario recepción', 'Cierre', 'Horas', 'Zona', 'Ubicación', 'Último movimiento', 'Fecha último movimiento', 'Usuario', 'Responsable', 'Almacenadas', 'Faltan', 'iLPN hijos', 'Estado según el hijo'],
     ...aplicarFiltros(B, p.f).filas.map((x) => [x.ilpn, EST[x.e].n, NT(x.tipo), x.plazo, x.asn || '', x.sku || '', x.u, x.t_rec, x.usuario_rec || '', x.t_cierre || '', x.horas, x.zona || '', x.ubic || '', x.ult_trx || '', x.ult_f || '', x.ult_usuario || '', x.responsable || '', x.u_alm ?? '', x.falta ?? '', x.hijos || '', x.via || ''])];
   const grupo = (l, t) => [[t, 'iLPN', 'Unidades', 'Costo', 'Más antiguo (h)', 'Más de 30 días (u.)', 'Zonas'], ...l.map((x) => [x.k, x.ilpn, x.u, x.costo, x.horas_max, x.mas30, x.zonas])];

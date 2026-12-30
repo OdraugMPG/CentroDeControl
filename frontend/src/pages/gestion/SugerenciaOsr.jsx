@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import { api, fmt, pct } from './api.js';
 import { toast } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const tono = (m) => 'm-' + ('ABC'.indexOf(m[0]) + 'XYZ'.indexOf(m[1]));
 const SERIE = ['--s1', '--s2', '--s3', '--muted', '--warn'];
@@ -27,7 +28,7 @@ const MEDIDAS = [
 
 /** Matriz ABC/XYZ de la propuesta: cada celda con su participación OSR hoy → propuesta y la medida elegida (color por su peso). */
 function MatrizSug({ m, total }) {
-  const [med, setMed] = useState('ubicaciones');
+  const [med, setMed] = useRecordado('sugerenciaOsr:medida', 'ubicaciones');
   const [, nomMed, fmtMed] = MEDIDAS.find((x) => x[0] === med);
   const de = new Map(m.map((a) => [a.clave, a]));
   const max = Math.max(1e-9, ...m.map((a) => a[med]));
@@ -115,7 +116,7 @@ function CurvaHeadcount({ esc, pk, target }) {
 }
 
 export default function SugerenciaOsr({ cuerpo, picking }) {
-  const [c, setC] = useState({ cob: 7, almac: 'AUTO', pickUnHH: '', osrUnHH: '', ocupMax: 85 });
+  const [c, setC] = useRecordado('sugerenciaOsr:parametros', { cob: 7, almac: 'AUTO', pickUnHH: '', osrUnHH: '', ocupMax: 85 });
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
   const body = { ...cuerpo, ...c, ocupMax: Number(c.ocupMax) / 100 };

@@ -10,6 +10,7 @@ import { Card, Cargando, PageHead, Kpis } from '../../components/ui.jsx';
 import { N, pctf, dmy, fechaHora } from '../../lib/fmt.js';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import PedidosSql from '../../components/PedidosSql.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const DIAS = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
 const ESTADO = {
@@ -88,13 +89,13 @@ function Simulacion({ inicial }) {
 export default function Inventario() {
   const { meta, avisar, puede } = useApp();
   const hoy = meta?.fechaOperativa;
-  const [rango, setRango] = useState(null);   // { desde, hasta }
-  const [cd, setCd] = useState('');
-  const [por, setPor] = useState('op');   // op: día de operación · ce: fecha programada de CE (como el calendario)
-  const [fJefe, setFJefe] = useState('');
-  const [fEstado, setFEstado] = useState('');
-  const [fZona, setFZona] = useState('');
-  const [fPasillo, setFPasillo] = useState('');
+  const [rango, setRango] = useRecordado('inventario:analisis:rango', null);   // { desde, hasta }
+  const [cd, setCd] = useRecordado('inventario:analisis:cd', '');
+  const [por, setPor] = useRecordado('inventario:analisis:por', 'op');   // op: día de operación · ce: fecha programada de CE (como el calendario)
+  const [fJefe, setFJefe] = useRecordado('inventario:analisis:jefe', '');
+  const [fEstado, setFEstado] = useRecordado('inventario:analisis:estado', '');
+  const [fZona, setFZona] = useRecordado('inventario:analisis:zona', '');
+  const [fPasillo, setFPasillo] = useRecordado('inventario:analisis:pasillo', '');
   const [sel, setSel] = useState(new Set());
   const [asig, setAsig] = useState({ jefe_empresa: '', empresa: '', supervisor: '' });
   const [guardando, setGuardando] = useState(false);

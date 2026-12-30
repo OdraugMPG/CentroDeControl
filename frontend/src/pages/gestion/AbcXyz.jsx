@@ -3,6 +3,7 @@ import { api, qs, fmt, fFecha, hora } from './api.js';
 import { IrACarga, toast, useCarga } from './ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { css } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 // ---------- Venta por día del SKU buscado (picking por CD del mismo período que la clasificación) ----------
 // color fijo por CD (sigue al CD, no al orden)
@@ -250,7 +251,7 @@ function Matriz({ celdas, total, lectura, celda, setCelda, metodo }) {
 
 /** Clase ABC-XYZ por CD (vista consolidada): composición de cada CD y dónde se almacena cada clase. */
 function PorCd({ porCd, cds }) {
-  const [modo, setModo] = useState('comp');
+  const [modo, setModo] = useRecordado('abcxyz:porCd:modo', 'comp');
   const tot = (cd) => CLASES.reduce((s, k) => s + (porCd[cd]?.[k]?.stock || 0), 0);
   const totClase = (k) => cds.reduce((s, cd) => s + (porCd[cd]?.[k]?.stock || 0), 0);
   const totGeneral = cds.reduce((s, cd) => s + tot(cd), 0);
@@ -301,7 +302,7 @@ function PorCd({ porCd, cds }) {
 
 /** Resumen por departamento: tamaño, venta y mezcla de clases de cada depto del ámbito. Un clic en la fila filtra la vista. */
 function PorDepto({ deptos, depto, setDepto, ambito, criterio }) {
-  const [modo, setModo] = useState('abc');
+  const [modo, setModo] = useRecordado('abcxyz:porDepto:modo', 'abc');
   const T = deptos.reduce((t, x) => ({ skus: t.skus + x.skus, stock: t.stock + x.stock, metrica: t.metrica + x.metrica, ventas: t.ventas + x.ventas, sinVenta: t.sinVenta + x.sinVenta }),
     { skus: 0, stock: 0, metrica: 0, ventas: 0, sinVenta: 0 });
   const totAbc = (k, c) => deptos.reduce((t, x) => t + (x.abc[k]?.[c] || 0), 0);
@@ -393,7 +394,7 @@ function PorDepto({ deptos, depto, setDepto, ambito, criterio }) {
 
 /** Clase ABC-XYZ por piso: cómo se reparten las clases en los pisos del ámbito (un CD o todos, agrupados por CD). */
 function PorPiso({ porPiso, ambito, todos }) {
-  const [modo, setModo] = useState('comp');
+  const [modo, setModo] = useRecordado('abcxyz:porPiso:modo', 'comp');
   const pisos = Object.keys(porPiso).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
   // totales del piso con todas las celdas (incluye A-/B-/C- sin historia, que no tienen columna)
   const tot = (kp) => Object.values(porPiso[kp]).reduce((s, c) => s + c.stock, 0);
@@ -458,15 +459,15 @@ function PorPiso({ porPiso, ambito, todos }) {
 }
 
 export default function AbcXyz() {
-  const [cd, setCd] = useState(TODOS);
-  const [criterio, setCriterio] = useState('unidades');
-  const [metodo, setMetodo] = useState('rotacion');
-  const [fuente, setFuente] = useState('picking');
-  const [tipo, setTipo] = useState('');
-  const [celda, setCelda] = useState('');
-  const [depto, setDepto] = useState('');
-  const [skuTxt, setSkuTxt] = useState('');
-  const [sku, setSku] = useState('');
+  const [cd, setCd] = useRecordado('abcxyz:cd', TODOS);
+  const [criterio, setCriterio] = useRecordado('abcxyz:criterio', 'unidades');
+  const [metodo, setMetodo] = useRecordado('abcxyz:metodo', 'rotacion');
+  const [fuente, setFuente] = useRecordado('abcxyz:fuente', 'picking');
+  const [tipo, setTipo] = useRecordado('abcxyz:tipo', '');
+  const [celda, setCelda] = useRecordado('abcxyz:celda', '');
+  const [depto, setDepto] = useRecordado('abcxyz:depto', '');
+  const [sku, setSku] = useRecordado('abcxyz:sku', '');
+  const [skuTxt, setSkuTxt] = useState(sku);
   // la búsqueda se aplica al dejar de escribir
   useEffect(() => { const t = setTimeout(() => setSku(skuTxt.trim()), 400); return () => clearTimeout(t); }, [skuTxt]);
   const [d, err, rec] = useCarga(() => api.get('/api/abcxyz' + qs({ cd, criterio, metodo, celda, depto, sku, fuente, tipo })), [cd, criterio, metodo, celda, depto, sku, fuente, tipo]);

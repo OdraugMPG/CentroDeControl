@@ -129,9 +129,11 @@ export async function archivoAlertasMerma(p = {}) {
     ['Líneas solo con merma posible (mismo SKU, otra ubicación)', r.tot.posibles], [],
     ['Desviación', 'Órdenes', 'Con merma vinculada', '% trazable'], ...r.porTipo.map((x) => [x.nombre, x.ordenes, x.conMerma, Math.round(x.pct * 1000) / 10]), [],
     ['Qué falta registrar en la base de merma', 'Para qué'], ...r.campos];
+  // misma vista «Ver» de la pantalla: con merma (defecto), sin merma o solo posibles
+  const anchos = [12, 16, 10, 8, 11, 34, 18, 9, 12, 14, 8, 30, 16, 13, 18, 14, 12, 8, 22, 22, 10, 14, 12, 40, 10];
+  const hojaVer = p.ver === 'sin' ? ['Sin merma', r.filas.filter((x) => !x.merma)] : p.ver === 'posibles' ? ['Posibles', r.filas.filter((x) => !x.merma && x.posibles > 0)] : ['Con merma', r.filas.filter((x) => x.merma)];
   return {
-    buffer: libro([['Resumen', res, [50, 12, 18, 12]], ['Con merma', [enc, ...r.filas.filter((x) => x.merma).map(fila)], [12, 16, 10, 8, 11, 34, 18, 9, 12, 14, 8, 30, 16, 13, 18, 14, 12, 8, 22, 22, 10, 14, 12, 40, 10]],
-      ['Sin merma', [enc, ...r.filas.filter((x) => !x.merma).map(fila)], [12, 16, 10, 8, 11, 34, 18, 9, 12, 14, 8, 30]]]),
+    buffer: libro([['Resumen', res, [50, 12, 18, 12]], [hojaVer[0], [enc, ...hojaVer[1].map(fila)], anchos]]),
     nombre: `Alertas_con_merma_${r.desde}_${r.hasta}.xlsx`,
   };
 }

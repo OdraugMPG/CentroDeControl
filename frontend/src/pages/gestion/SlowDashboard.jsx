@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, fmt, fFecha } from './api.js';
 import { toast } from './ui.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 // Dashboard gerencial del slow moving: tiempo de ocupación (antigüedad de cada ubicación desde su último almacenamiento)
 // e inmovilización (capital-mes y cobertura). "Selección" = filtros de arriba; "ámbito" = los mismos CD, deptos, temporadas
@@ -30,7 +31,7 @@ function Barra({ v, max, color }) {
 
 export default function SlowDashboard({ f, hayCosto }) {
   const [d, setD] = useState(null);
-  const [medK, setMedK] = useState(hayCosto ? 'valor' : 'uni');
+  const [medK, setMedK] = useRecordado('slow:dashboard:medida', hayCosto ? 'valor' : 'uni');
   const clave = JSON.stringify(f);
   useEffect(() => {
     const t = setTimeout(() => api.post('/api/slow/dashboard', f).then(setD).catch((e) => toast(e.message, true)), 200);

@@ -1,6 +1,6 @@
 // Módulo Gestión Diaria (proyecto GestionOperaciones): plan diario, asignación, tareas, conciliación,
 // cierre por tareas, slow moving, ABC/XYZ y optimización. Cada vista exige su permiso (lib/permisos.js).
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../../lib/contexto.jsx';
 import { hoyIso } from './api.js';
@@ -25,6 +25,7 @@ import LogOsr from './LogOsr.jsx';
 import RecorridoPicking from './RecorridoPicking.jsx';
 import Config from './Config.jsx';
 import './gestion.css';
+import { useRecordado } from '../../lib/recordar.js';
 
 // [ruta, componente, permiso]
 const VISTAS_GD = [
@@ -43,7 +44,10 @@ export default function Gestion() {
   const { vista = '' } = useParams();
   const navigate = useNavigate();
   const [sp] = useSearchParams();
-  const [fecha, setFecha] = useState(() => /^\d{4}-\d{2}-\d{2}$/.test(sp.get('fecha') || '') ? sp.get('fecha') : hoyIso());
+  // jornada elegida: se recuerda al cambiar de menú (hasta «Limpiar filtros»); ?fecha= en la URL manda
+  const urlF = /^\d{4}-\d{2}-\d{2}$/.test(sp.get('fecha') || '') ? sp.get('fecha') : '';
+  const [fecha, setFecha] = useRecordado('gestion:jornada', () => urlF || hoyIso());
+  useEffect(() => { if (urlF && urlF !== fecha) setFecha(urlF); }, [urlF]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { conectarAvisos((m, err) => avisar(m, err ? 'err' : 'ok')); }, [avisar]);
 
   const mias = VISTAS_GD.filter(v => puede(v[2]));

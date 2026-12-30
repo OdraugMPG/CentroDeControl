@@ -72,7 +72,7 @@ export default function Auditoria({ menu = 'reclamos' }) {
     <>
       <PageHead title={M.titulo} sub={ult ? `Última carga: ${ult.archivo} · ${fechaHora(new Date(ult.cargado_en).getTime())}${ult.cargado_por ? ` · ${ult.cargado_por}` : ''}. Cada carga actualiza los reclamos por su Código.` : 'Carga el archivo de reclamos de clientes (Excel) en Datos para comenzar.'}>
         {puede('au.reclamos.cargar', 'da.cargas') && <Link className="btn" to="/cargas#carga-reclamos">Cargar reclamos (en Datos)</Link>}
-        {r && !r.sinDatos && <a className="btn" href={`${API_URL}/auditoria/alertas/reporte`} title="Excel con resumen, gráficos, tablas dinámicas y las bases de reclamos y auditoría. Tarda unos 20 segundos.">Descargar reporte gerencial</a>}
+        {r && !r.sinDatos && <a className="btn" href={`${API_URL}/auditoria/alertas/reporte${q ? `?rq=${encodeURIComponent(q)}` : ''}`} title="Excel con resumen, gráficos, tablas dinámicas y las bases de reclamos y auditoría. Tarda unos 20 segundos.">Descargar reporte gerencial</a>}
         {r && !r.sinDatos && menu === 'reclamos' && <a className="btn" href={`${API_URL}/auditoria/reclamos/excel?${q}`}>Exportar a Excel</a>}
       </PageHead>
       {!r ? <Cargando error={d.error} /> : r.sinDatos ? <p className="empty">Aún no hay reclamos cargados.</p> : <>

@@ -3,6 +3,7 @@ import { api, fmt, fFecha, urlApi, qs } from './api.js';
 import { toast, useCarga, IrACarga } from './ui.jsx';
 import Vista3D from './Layout3D.jsx';
 import RecorridoLayout from './RecorridoLayout.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 // Layout (Sloting): simulación de almacenamiento en SHELVING 3 con las ubicaciones del cronograma de inventario.
 const pc = (a, b, d = 0) => (b > 0 ? fmt((100 * a) / b, d) + '%' : '—');
@@ -44,12 +45,12 @@ function Cupos({ clases, orden, total }) {
 }
 
 export default function Layout() {
-  const [dest, setDest] = useState('');
+  const [dest, setDest] = useRecordado('layout:destino', '');
   const [op, err] = useCarga(() => api.get('/api/layout/opciones' + qs({ cd: dest })), [dest]);
-  const [f, setF] = useState(null);
+  const [f, setF] = useRecordado('layout:parametros', null);
   const [r, setR] = useState(null);
   const [calc, setCalc] = useState(false);
-  const [ver, setVer] = useState('movs');
+  const [ver, setVer] = useRecordado('layout:vista', 'movs');
   const [ver3d, setVer3d] = useState(true);
   useEffect(() => {
     // al cambiar de CD destino se reinicia lo propio del CD (origen, estados, piso); se conservan clases, exclusiones y capacidad

@@ -47,7 +47,7 @@ export async function filasDeCarga(id) {
 
 /** Inicio del turno 1 de una jornada (horarioT1 de Gestión diaria, «07:00-15:00») como fecha y hora local. */
 export async function inicioTurno1(fecha) {
-  const m = /^(d{1,2}):(d{2})/.exec(String((await leerParametros()).horarioT1 || '07:00'));
+  const m = /^(\d{1,2}):(\d{2})/.exec(String((await leerParametros()).horarioT1 || '07:00'));
   const d = new Date(`${fecha}T00:00:00`); d.setHours(m ? +m[1] : 7, m ? +m[2] : 0, 0, 0);
   return d;
 }

@@ -53,7 +53,7 @@ export default function SimTraspaso() {
     </div>);
   const t = r.tot;
   const cdsVer = r.cdsBase.filter((cd) => r.detalle.some((x) => x.unidades[cd]));
-  const excel = urlApi('/api/traspaso/excel') + '?filtros=' + encodeURIComponent(JSON.stringify({ tiendas: f.tiendas, cds: f.cds, sale: f.cds.length ? '' : f.sale }));
+  const excel = urlApi('/api/traspaso/excel') + '?filtros=' + encodeURIComponent(JSON.stringify({ ...f, sale: f.cds.length ? '' : f.sale }));
   const etqTienda = (k) => { const o = r.tiendas.find((x) => x.k === k); return o ? `${k} · ${fmt(o.solicitado)} u.` : k; };
   const sinSolicitud = f.tiendas.length > 0 && !t.skus;
   return (

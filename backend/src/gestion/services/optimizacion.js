@@ -523,6 +523,10 @@ function porDepto(lista) {
 /** Reporte .xlsx con todos los SKU con acción, los movimientos sugeridos y el balance por CD. */
 export async function archivoConsolidacionCds(params = {}) {
   const d = await calcularConsolidacionCds(params);
+  // mismos filtros de la tabla de la pantalla (estado, ABC y depto): se aplican a las hojas por SKU, por depto y movimientos
+  { const est = params.estado || '', abc = up(params.abc), dep = params.depto || '';
+    if (est || abc || dep) { const filt = d.lista.filter((x) => (!est || x.estado === est) && (!abc || x.abc === abc)); d.listaDep = filt; d.lista = dep ? filt.filter((x) => x.depto === dep) : filt;
+      const en = new Set(d.lista.map((x) => x.sku)); d.movs = d.movs.filter((m) => en.has(m.sku)); } }
   const fecha = d.carga.fecha instanceof Date ? d.carga.fecha.toISOString().slice(0, 10) : String(d.carga.fecha).slice(0, 10);
   const resumen = [
     ['Consolidación de SKU entre CD (simulación)'],
@@ -559,7 +563,7 @@ export async function archivoConsolidacionCds(params = {}) {
   const estDep = Object.values(d.ruta ? ESTADOS_RUTA : ESTADOS_CONS);
   const dep = [['Depto', 'SKU con acción', 'Venta/día', ...Object.values(d.tipos).map((t) => `SKU ${t.toLowerCase()}`), 'Pickeado desde buffer', ...d.cds.map((cd) => `Unid. ${cd}`),
     'Total unidades', 'Unid. a mover', 'Unid. desde buffer', 'Unid. a extraer de OSR', 'Ubic. a mover', 'Ubic. que se liberan', 'SKU al CD de etiqueta', ...estDep],
-  ...porDepto(d.lista).map((x) => [x.depto, x.skus, Math.round(x.ventaDia * 10) / 10, ...Object.keys(d.tipos).map((t) => x.tipos[t] || 0), x.pickBuf,
+  ...porDepto(d.listaDep || d.lista).map((x) => [x.depto, x.skus, Math.round(x.ventaDia * 10) / 10, ...Object.keys(d.tipos).map((t) => x.tipos[t] || 0), x.pickBuf,
     ...d.cds.map((cd) => x.unidades[cd] || 0), x.total, x.uniMover, x.desdeBuffer, x.extraerOsr, x.ubMover, x.ubLibera, x.alEtq, ...estDep.map((e) => x.estados[e] || 0)])];
   return {
     buffer: libro([['Resumen', resumen, [46, 60, 16]],
@@ -661,6 +665,9 @@ export async function consolidacionInterna(params = {}) {
 /** Reporte .xlsx de la consolidación dentro del CD: resumen, SKU, movimientos por ubicación y balance por piso. */
 export async function archivoConsolidacionInterna(params = {}) {
   const d = await calcularConsolidacionInterna(params);
+  // mismos filtros de la tabla de la pantalla (estado y ABC) en las hojas por SKU y movimientos
+  { const est = params.estado || '', abc = up(params.abc);
+    if (est || abc) { d.lista = d.lista.filter((x) => (!est || x.estado === est) && (!abc || x.abc === abc)); const en = new Set(d.lista.map((x) => x.sku)); d.movs = d.movs.filter((m) => en.has(m.sku)); } }
   const fecha = d.carga.fecha instanceof Date ? d.carga.fecha.toISOString().slice(0, 10) : String(d.carga.fecha).slice(0, 10);
   const pisos = d.pisos.filter((pi) => !d.piso || pi === d.piso);
   const resumen = [

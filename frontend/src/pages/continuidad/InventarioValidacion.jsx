@@ -9,6 +9,7 @@ import { Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, dmy, dm, css } from '../../lib/fmt.js';
 import { descargar } from './Inventario.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const PASADA = { 1: ['Primera pasada', '--blue'], 2: ['Segunda pasada', '--slate'], 3: ['Tercera pasada', '--yellow'],
   4: ['Cuarta pasada', '--teal'], 5: ['Quinta pasada', '--teal'], 6: ['Sexta pasada', '--teal'] };
@@ -134,11 +135,11 @@ function Match({ m, desde, hasta }) {
 }
 
 export default function InventarioValidacion() {
-  const [filtro, setFiltro] = useState({ desde: '', hasta: '', cd: '', zona: '', turno: '', empresa: '' });
-  const [med, setMed] = useState('ubicaciones');
-  const [verDet, setVerDet] = useState('todo');
-  const [busca, setBusca] = useState('');
-  const [buscar, setBuscar] = useState('');
+  const [filtro, setFiltro] = useRecordado('inventario:validacion:filtro', { desde: '', hasta: '', cd: '', zona: '', turno: '', empresa: '' });
+  const [med, setMed] = useRecordado('inventario:validacion:medida', 'ubicaciones');
+  const [verDet, setVerDet] = useRecordado('inventario:validacion:ver', 'todo');
+  const [buscar, setBuscar] = useRecordado('inventario:validacion:buscar', '');
+  const [busca, setBusca] = useState(buscar);
   // la vista del detalle y la búsqueda se filtran en el servidor, así no se corta ninguna línea por el límite
   const d = useCarga(() => api.get(`/continuidad/inventario/validacion?${new URLSearchParams({ ...filtro, ver: verDet, buscar })}`), [filtro, verDet, buscar]);
   const r = d.data;

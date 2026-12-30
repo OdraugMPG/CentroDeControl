@@ -9,6 +9,7 @@ import PedidosSql from '../../components/PedidosSql.jsx';
 import TraspasosHistorico from './TraspasosHistorico.jsx';
 import { TablaOrden } from './Recepcion.jsx';
 import { N, css, dmy, fechaHora } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const DIMS = [['cd', 'CD de salida'], ['area', 'Etapa'], ['depto', 'Depto'], ['tienda', 'Tienda'], ['compromiso', 'Compromiso'], ['responsable', 'Responsable']];
 // el color sigue al CD (no al orden): mismos colores en todos los gráficos aunque cambien los filtros
@@ -19,8 +20,8 @@ const etapa = (a) => (a ? a.replace(/^\d+_/, '').replace(/_/g, ' ') : '(sin etap
 const pc = (v, t) => (t ? `${((v / t) * 100).toFixed(1).replace('.', ',')} %` : '—');
 
 export default function Traspasos() {
-  const [filtros, setFiltros] = useState({});
-  const [rango, setRango] = useState({ fecha: 'compromiso', desde: '', hasta: '' });
+  const [filtros, setFiltros] = useRecordado('traspasos:curso:filtros', {});
+  const [rango, setRango] = useRecordado('traspasos:curso:rango', { fecha: 'compromiso', desde: '', hasta: '' });
   const qs = new URLSearchParams([
     ...Object.entries(filtros).filter(([, s]) => s.size).map(([k, s]) => [k, [...s].join(',')]),
     ...(rango.desde || rango.hasta ? [['fecha', rango.fecha], ...(rango.desde ? [['desde', rango.desde]] : []), ...(rango.hasta ? [['hasta', rango.hasta]] : [])] : []),

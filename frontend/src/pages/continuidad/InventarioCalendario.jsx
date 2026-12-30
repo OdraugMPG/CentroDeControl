@@ -7,6 +7,7 @@ import { useApp, useCarga } from '../../lib/contexto.jsx';
 import { api } from '../../lib/api.js';
 import { Card, Cargando, PageHead, SubirArchivo } from '../../components/ui.jsx';
 import { N, dmy } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const DIAS = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -316,15 +317,15 @@ function CargarPdf({ onListo, onCerrar }) {
 export default function InventarioCalendario() {
   const { meta, puede } = useApp();
   const hoy = meta?.fechaOperativa;
-  const [mes, setMes] = useState(null);           // 'YYYY-MM'
-  const [cd, setCd] = useState('');
-  const [ver, setVer] = useState('ce');
+  const [mes, setMes] = useRecordado('inventario:calendario:mes', null);           // 'YYYY-MM'
+  const [cd, setCd] = useRecordado('inventario:calendario:cd', '');
+  const [ver, setVer] = useRecordado('inventario:calendario:ver', 'ce');
   const [grupo, setGrupo] = useState(null);
   const [asig, setAsig] = useState(null);         // { fecha } del panel Asignar pasillos
   const [pdf, setPdf] = useState(false);          // panel Cargar programación de CE (PDF)
   const [repartiendo, setRepartiendo] = useState(false);
   const { avisar } = useApp();
-  const [rango, setRango] = useState({ desde: '', hasta: '' });   // filtro de fechas (desde / hasta)
+  const [rango, setRango] = useRecordado('inventario:calendario:rango', { desde: '', hasta: '' });   // filtro de fechas (desde / hasta)
   const m = mes || hoy?.slice(0, 7);
   const conRango = !!(rango.desde && rango.hasta && rango.desde <= rango.hasta);
   const enRango = (f) => !conRango || (f >= rango.desde && f <= rango.hasta);

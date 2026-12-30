@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { Kpis, Card, Cargando, Segmentador } from '../../components/ui.jsx';
 import { TablaOrden } from './Recepcion.jsx';
 import { N, hhmm } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const fh = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '—');
 const horasTxt = (h) => (h === null || h === undefined ? '—' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1).replace('.', ',')} días`);
@@ -42,10 +43,10 @@ function PorAlmacenar({ x }) {
 export default function Ctl() {
   const [fresco, setFresco] = useState(0);
   const d = useCarga(() => api.get(`/ctl${fresco ? '?fresco=1' : ''}`), [fresco]);
-  const [sits, setSits] = useState(new Set());
-  const [ctlSel, setCtlSel] = useState(null);
-  const [fBod, setFBod] = useState(new Set());
-  const [fTipo, setFTipo] = useState(new Set());
+  const [sits, setSits] = useRecordado('ctl:situacion', () => new Set());
+  const [ctlSel, setCtlSel] = useRecordado('ctl:ctl', null);
+  const [fBod, setFBod] = useRecordado('ctl:bodega', () => new Set());
+  const [fTipo, setFTipo] = useRecordado('ctl:tipo', () => new Set());
   const r = d.data;
   // sin título: el botón Actualizar va al final de la línea de filtros (la hora de lectura queda al pasar el mouse)
   const actualizar = (

@@ -89,7 +89,7 @@ function ConsolidacionCds({ fecha }) {
   const buf = r?.buffer?.join(' / ') || '';
   const cdEtq = f.cdEtiqueta ?? r?.cdEtq ?? '';
   const excel = urlApi('/api/optimizacion/consolidacion/excel' + qs({ fecha, criterio: f.criterio, diasSS: f.diasSS, desde: cuerpo.desde, hasta: cuerpo.hasta, soloEnDestino: f.soloEnDestino,
-    tipo: f.tipo, cdEtiqueta: f.cdEtiqueta === null ? '' : f.cdEtiqueta || '-', mixtoPct: cuerpo.mixtoPct }));
+    tipo: f.tipo, cdEtiqueta: f.cdEtiqueta === null ? '' : f.cdEtiqueta || '-', mixtoPct: cuerpo.mixtoPct, estado: f.estado, abc: f.abc, depto: f.depto }));
   return (
     <div className="sec">
       <div className="row spread" style={{ marginBottom: 6 }}>
@@ -362,7 +362,7 @@ function ConsolidacionInterna({ fecha }) {
     <div className="sec">
       <div className="row spread" style={{ marginBottom: 6 }}>
         <h2 style={{ margin: 0 }}>Consolidación de SKU dentro del CD{r ? ` · ${ambito}` : ''}</h2>
-        <a className="btn primary" href={urlApi('/api/optimizacion/interna/excel' + qs({ fecha, cd: r?.cd || f.cd, piso: f.piso }))}>Exportar a Excel</a>
+        <a className="btn primary" href={urlApi('/api/optimizacion/interna/excel' + qs({ fecha, cd: r?.cd || f.cd, piso: f.piso, estado: f.estado, abc: f.abc }))}>Exportar a Excel</a>
       </div>
       <p className="note" style={{ marginTop: -2 }}>SKU con stock en 2 o más ubicaciones del mismo CD y simulación para juntarlos, con la misma regla de la asignación diaria: se mueve una ubicación completa que guarda un solo SKU a otra ubicación del mismo SKU, en la misma zona y con espacio (capacidad de referencia = la ubicación con más unidades). Cada movimiento libera una ubicación. Las ubicaciones reservadas{r ? ` (${fmt(r.reservadas)})` : ''} no se consideran. El Excel trae todos los SKU, los movimientos por ubicación y el balance por piso.</p>
       <div className="row cons-ctrl" style={{ margin: '10px 0 14px', alignItems: 'flex-end' }}>

@@ -166,9 +166,12 @@ export async function validarListadoSlow({ estado = '', cd = '', buscar = '' } =
 }
 
 /** Excel: resumen, por SKU (stock por CD y diferencia) y por ubicación. */
-export async function archivoListadoSlow() {
+export async function archivoListadoSlow({ estado = '', cd = '', buscar = '' } = {}) {
   const r = await calcularListado();
   if (!r) throw errVal('Carga primero el listado de SKU a validar.');
+  // mismos filtros de la tabla de la pantalla (estado, CD y búsqueda) en las hojas por SKU y por ubicación
+  const b = up(buscar);
+  if (estado || cd || b) r.lista = r.lista.filter((x) => (!estado || x.estado === estado) && (!cd || x.unidades[cd]) && (!b || x.sku.includes(b) || up(x.desc).includes(b)));
   const fecha = r.carga.fecha instanceof Date ? r.carga.fecha.toISOString().slice(0, 10) : String(r.carga.fecha).slice(0, 10);
   const resumen = [
     ['Validación de listado slow moving'], ['Listado', r.archivo], ['Base de stock', fecha], [],

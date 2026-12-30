@@ -129,7 +129,7 @@ export default function ParticipacionCd({ irA }) {
 
   const obj = r?.cdObj || 'OSR';
   const s = r?.sim;
-  const excel = urlApi('/api/participacion/excel' + qs({ ...cuerpo, excluir: f.excluir.join(','), soloOsr: f.soloOsr ? '1' : '', estado: '', temporada: f.temporada }));
+  const excel = urlApi('/api/participacion/excel' + qs({ ...cuerpo, excluir: f.excluir.join(','), soloOsr: f.soloOsr ? '1' : '', estado: f.estado, temporada: f.temporada }));
   const altCd = (c) => setF({ ...f, excluir: f.excluir.includes(c) ? f.excluir.filter((x) => x !== c) : [...f.excluir, c], cd: f.cd === c ? '' : f.cd });
   const tile = (k, v, cls = '', n = '') => <div className={'kpi ' + cls}><div className="k">{k}</div><div className="v">{v}</div>{n && <div className="n">{n}</div>}</div>;
   const colorPct = (x) => (x >= r.target - 1e-9 ? 'var(--good)' : x >= r.target * 0.85 ? 'var(--warn)' : 'var(--bad)');

@@ -73,9 +73,9 @@ export function Ocupacion({ r }) {
 /** Detalle de los totes «Más de 100%»: por SKU (capacidad registrada contra lo que guarda hoy) y por tote (sus compartimentos). */
 function SobreCapacidad({ r, excel }) {
   const S = r.sobre;
-  const [ver, setVer] = useState('sku');
+  const [ver, setVer] = useRecordado('recall:sobre:ver', 'sku');
   const [abierto, setAbierto] = useState(null);
-  const [buscar, setBuscar] = useState('');
+  const [buscar, setBuscar] = useRecordado('recall:sobre:buscar', '');
   if (!S || !S.tot.totes) return null;
   const b = buscar.trim().toLowerCase();
   const T = S.tot;

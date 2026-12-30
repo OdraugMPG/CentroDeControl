@@ -7,6 +7,7 @@ import { Card, Cargando } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import { N, css } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const chico = (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>;
 const pct = (v) => `${(v * 100).toFixed(1).replace('.', ',')}%`;
@@ -20,7 +21,7 @@ function Barras({ filas, color, alto }) {
 }
 
 export default function AlertasMerma() {
-  const [f, setF] = useState({ desde: '', hasta: '', tipo: '', ver: 'con' });
+  const [f, setF] = useRecordado('auditoria:merma:filtros', { desde: '', hasta: '', tipo: '', ver: 'con' });
   const q = aQs(f);
   const d = useCarga(() => api.get(`/auditoria/alertas/merma?${q}`), [q]);
   const r = d.data;

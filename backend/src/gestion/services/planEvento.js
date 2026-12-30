@@ -171,6 +171,11 @@ export async function planEvento(params = {}) {
 
 export async function archivoPlanEvento(params = {}) {
   const r = await calcular(params);
+  // mismos filtros de la tabla de la pantalla (prioridad, estado y depto) en las hojas «SKU» y «Lista de traslado»
+  const fPri = Number(params.prioridad) || 0, fEst = String(params.estado || ''), fDep = String(params.depto || '');
+  const F = fPri || fEst || fDep ? r.filas.filter((f) => (!fPri || f.prioridad === fPri) && (!fEst || f.estado === fEst) && (!fDep || f.depto === fDep)) : r.filas;
+  const enF = new Set(F.map((f) => f.sku));
+  const P = F === r.filas ? r.picking : r.picking.filter((l) => enF.has(l.sku));
   const R = (v, n = 2) => Math.round(v * 10 ** n) / 10 ** n;
   const e = r.espacio;
   const resumen = [
@@ -183,9 +188,9 @@ export async function archivoPlanEvento(params = {}) {
     ...(e.cargada ? [[`Posiciones libres en ${r.osr}`, e.libre], [`Hasta la ocupación máxima (${R(e.ocupMax * 100, 0)}%)`, e.hastaMeta], ['Ocupación hoy', R(e.ocup, 4)], ['Totes que usa el plan', R(r.tot.usados)]] : [['Capacidad del OSR', 'sin cargar: no se limita por espacio']]),
   ];
   const sk = [['Orden', 'Prioridad', 'SKU', 'Descripción', 'Depto', 'Clase', 'Log. OSR', 'Urgente (u.)', 'Motivo urgente', 'Evento (u.)', 'Participación (u.)', 'Necesita', `Stock ${r.osr}`, 'Stock fuera', 'A subir', 'Falta stock', 'Almacenamiento', 'Totes', 'Estado'],
-    ...r.filas.map((f) => [f.orden, f.prioridad, f.sku, f.desc, f.depto, f.matriz, f.log, f.uUrg, f.motivoU, f.uEvt, f.uPart, f.necesita, f.stockOsr, f.fuera, f.subir, f.falta, f.almac, R(f.totes), f.estado])];
+    ...F.map((f) => [f.orden, f.prioridad, f.sku, f.desc, f.depto, f.matriz, f.log, f.uUrg, f.motivoU, f.uEvt, f.uPart, f.necesita, f.stockOsr, f.fuera, f.subir, f.falta, f.almac, R(f.totes), f.estado])];
   const pick = [['Nro', 'Prioridad', 'CD origen', 'Ubicación', 'SKU', 'Descripción', 'Depto', 'Unid. a mover', 'Stock ubicación', 'Saldo'],
-    ...r.picking.map((l) => [l.nro, l.prioridad, l.cd, l.ubic, l.sku, l.desc, l.depto, l.unidades, l.stock, l.saldo])];
+    ...P.map((l) => [l.nro, l.prioridad, l.cd, l.ubic, l.sku, l.desc, l.depto, l.unidades, l.stock, l.saldo])];
   const dep = [['Depto', 'SKU', 'SKU que suben', 'Urgente (u.)', 'Evento (u.)', 'Participación (u.)', 'Total a subir', 'Totes'], ...r.porDepto.map((d) => [d.depto, d.skus, d.skusSube, d.urg, d.evt, d.part, d.subir, R(d.totes)])];
   return { buffer: libro([['Resumen', resumen, [40, 12, 12, 14, 14, 10, 12, 16]], ['SKU', sk, [7, 9, 12, 34, 24]], ['Lista de traslado', pick, [6, 9, 12, 18, 12, 34, 24]], ['Por depto', dep, [30]]]),
     nombre: `abastecimiento_evento_${r.osr}_${masDias(0)}.xlsx` };

@@ -10,6 +10,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { N, dmy, dm, css } from '../../lib/fmt.js';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import { descargar } from './Inventario.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const CLASE = {
   traslado: ['Cambios de ubicación', '--blue', 'El SKU sale de una ubicación y entra a otra, o se reparte / consolida sin que cambie su stock total.'],
@@ -53,7 +54,7 @@ function sugerencia(c, T) {
 }
 
 function MatrizMov({ M, metodo, clase, setClase }) {
-  const [med, setMed] = useState('horas');
+  const [med, setMed] = useRecordado('inventario:movimientos:matriz:medida', 'horas');
   const T = M.tiempos;
   const tot = M.celdas.reduce((s, c) => ({ stock: s.stock + c.skusStock, cambios: s.cambios + c.cambios, min: s.min + c.minutos, skus: s.skus + c.skus }), { stock: 0, cambios: 0, min: 0, skus: 0 });
   const celdas = M.celdas.map((c) => ({ ...c, pStock: div(c.skusStock, tot.stock), pMov: div(c.cambios, tot.cambios), pMin: div(c.minutos, tot.min),
@@ -135,7 +136,7 @@ const lugar = (x) => (x ? <><b>{x.ubicacion}</b> <span className="muted">{x.cd} 
 
 // Trazabilidad del SKU: cada movimiento de un día de foto al siguiente, con origen, destino y cantidad
 function Trazabilidad({ h }) {
-  const [ver, setVer] = useState('traslado');
+  const [ver, setVer] = useRecordado('inventario:movimientos:traza:ver', 'traslado');
   const F = h.flujos || [];
   const sum = (t) => F.filter((f) => f.tipo === t).reduce((a, f) => a + f.qty, 0);
   const n = (t) => F.filter((f) => f.tipo === t).length;
@@ -275,7 +276,7 @@ function Recorrido({ h, cds }) {
 function Historia({ sku, desde, hasta, cerrar }) {
   const d = useCarga(() => api.get(`/continuidad/inventario/movimientos/sku?${new URLSearchParams({ sku, desde, hasta })}`), [sku, desde, hasta]);
   const h = d.data;
-  const [tSel, setTSel] = useState('todos');
+  const [tSel, setTSel] = useRecordado('inventario:movimientos:tipo', 'todos');
   return (
     <Card title={`Historia del SKU ${sku}`} hint={h ? `${h.desc || ''}${h.depto ? ` · ${h.depto}` : ''} · ${N(h.ubicaciones.length)} ubicaciones en el período · ${N(h.cambios)} cambios de ubicación. ` : ''}
       actions={<div className="row" style={{ gap: 8 }}>
@@ -333,10 +334,10 @@ function Historia({ sku, desde, hasta, cerrar }) {
 }
 
 export default function InventarioMovimientos() {
-  const [filtro, setFiltro] = useState({ desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '', veces: '' });
-  const [busca, setBusca] = useState('');
-  const [sku, setSku] = useState('');
-  const [clase, setClase] = useState('');
+  const [filtro, setFiltro] = useRecordado('inventario:movimientos:filtro', { desde: '', hasta: '', cd: '', zona: '', depto: '', buscar: '', alcance: '', veces: '' });
+  const [busca, setBusca] = useState(() => filtro.buscar || '');
+  const [sku, setSku] = useRecordado('inventario:movimientos:sku', '');
+  const [clase, setClase] = useRecordado('inventario:movimientos:clase', '');
   const d = useCarga(() => api.get(`/continuidad/inventario/movimientos?${new URLSearchParams(filtro)}`), [filtro]);
   const r = d.data;
   if (!r) return <><PageHead title="Movimientos de SKU" /><Cargando error={d.error} />{!d.error && <p className="hint">La primera vez se comparan todas las fotos de stock; puede tardar unos segundos.</p>}</>;

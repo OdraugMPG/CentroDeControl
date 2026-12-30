@@ -9,6 +9,9 @@ import { estadoTarea, dotacionTurno } from './continuidad.js';
 const hh = t => String(new Date(t).getHours()).padStart(2, '0') + ':00';
 const pctf = v => Math.round(v * 100) + '%';
 const n0 = v => Math.round(v).toLocaleString('es-CL');
+// Causas de desvío por hora (Desvíos y causas, Pareto): suspendidas hasta tener metas definidas por etapa. Con false no se muestran ni se
+// exigen para cerrar el turno; lo ya registrado en desvio_causas se conserva. Cambiar a true para reactivarlas.
+export const CAUSAS_DESVIO = false;
 
 export async function informe(fecha, turno, refInfo) {
   const c = await cat();
@@ -40,7 +43,7 @@ export async function informe(fecha, turno, refInfo) {
         causa_id: cz?.causa_id || null, causa: cz?.causa || null, minutos: cz?.minutos ?? null, comentario: cz?.comentario || '' });
     }
   }));
-  const sinCausa = devs.filter(d => !d.causa_id);
+  const sinCausa = CAUSAS_DESVIO ? devs.filter(d => !d.causa_id) : [];
   const pareto = Object.entries(devs.reduce((m, d) => { const k = d.causa || 'Sin causa registrada'; m[k] = (m[k] || 0) + d.brecha; return m; }, {}))
     .map(([causa, brecha]) => ({ causa, brecha }))
     .sort((a, b) => (a.causa === 'Sin causa registrada') - (b.causa === 'Sin causa registrada') || b.brecha - a.brecha);
@@ -80,7 +83,7 @@ export async function informe(fecha, turno, refInfo) {
   const patio = await q(`SELECT COUNT(*) AS n FROM recepcion_citas WHERE llegada >= $1 AND llegada < $2 AND inicio IS NOT NULL
       AND inicio - llegada > make_interval(mins => $3)`, [new Date(inst.start), new Date(inst.end), c.p.minPatio ?? 45]);
   if (patio.rows[0].n) ev.push({ warn: true, titulo: 'Recepción', texto: `${patio.rows[0].n} camiones esperaron más de ${c.p.minPatio ?? 45} minutos en patio.` });
-  if (devs.length && !sinCausa.length && pareto[0]) {
+  if (CAUSAS_DESVIO && devs.length && !sinCausa.length && pareto[0]) {
     const tot = pareto.reduce((s, p) => s + p.brecha, 0);
     ev.push({ warn: false, titulo: 'Causa principal registrada', texto: `${pareto[0].causa}, ${pctf(pareto[0].brecha / Math.max(1, tot))} de la brecha.` });
   }
@@ -88,7 +91,7 @@ export async function informe(fecha, turno, refInfo) {
   return {
     inst, estado, jefe, cierre, handover, tareas, tareasOk, dotacion: dot,
     control: { rows: ctrl.rows, u: ctrl.u, mAc: ctrl.mAc, pct: ctrl.pct, cur: ctrl.cur, transcurridas: ctrl.transcurridas, umbral: ctrl.umbral, ref: ctrl.ref, corte: ctrl.corte },
-    devs, sinCausa: sinCausa.length, pareto, minutos, evidencia: ev,
+    devs, sinCausa: sinCausa.length, pareto: CAUSAS_DESVIO ? pareto : [], minutos, evidencia: ev, causasDesvio: CAUSAS_DESVIO,
     cerrable: inst.programado && ahora >= inst.end - (c.p.minAntesCierre ?? 30) * 60000
   };
 }

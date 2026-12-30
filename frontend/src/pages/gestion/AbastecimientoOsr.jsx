@@ -203,7 +203,7 @@ function SimuladorEventos() {
         <div className="sec">
           <div className="row spread" style={{ marginBottom: 6 }}>
             <h2 style={{ margin: 0 }}>{d.evento} · {d.escenario}</h2>
-            <a className="btn primary" href={urlApi('/api/optimizacion/eventos/excel' + qs({ clave: d.clave, escenario: d.escenario }))}>Exportar a Excel</a>
+            <a className="btn primary" href={urlApi('/api/optimizacion/eventos/excel' + qs({ clave: d.clave, escenario: d.escenario, riesgo: f.riesgo, categoria: f.categoria, soloTop: f.soloTop ? '1' : '' }))}>Exportar a Excel</a>
           </div>
           <div className="row" style={{ margin: '4px 0 12px', alignItems: 'center' }}>
             <div className="chips">{ESCENARIOS.map((e) => <button key={e} className="chip" aria-pressed={f.escenario === e} onClick={() => set('escenario')(e)}>{e}</button>)}</div>
@@ -366,7 +366,7 @@ const ESTADO_VER = { SUBE: ['Sube', 'ok'], BAJA: ['Baja', 'mid'], NUEVO: ['Nuevo
 // variación por depto entre dos versiones cargadas de la proyección del evento; permite dejar activa otra versión
 function VariacionProyeccion({ rec, onActivar }) {
   const [sel, setSel] = useState({ a: '', b: '' });
-  const [filtro, setFiltro] = useState('');
+  const [filtro, setFiltro] = useRecordado('osr:variacionProy:filtro', '');
   const [r] = useSimulacion('/api/optimizacion/abastecimiento/proyeccion/versiones', sel, [JSON.stringify(sel), rec]);
   if (!r) return null;
   if (r.versiones.length < 2 || !r.comp) {
@@ -553,7 +553,7 @@ function ReabastoProyeccion() {
   const quitar = async () => { try { await api.post('/api/optimizacion/abastecimiento/proyeccion/borrar'); setRec(rec + 1); } catch (e) { toast(e.message, true); } };
   const osr = r?.osr || 'OSR';
   const g = r?.g, c = r?.conf;
-  const excel = urlApi('/api/optimizacion/abastecimiento/excel' + qs({ pctOsr: cuerpo.pctOsr, colchon: cuerpo.colchon, olas: f.olas, minimo: f.minimo, logOsr: f.logOsr, enOsr: f.enOsr, ssFuera: f.ssFuera, minTras: f.minTras, umbralRecall: f.umbralRecall === '' ? '' : Number(f.umbralRecall) / 100, incluirNoAptos: f.incluirNoAptos ? '1' : '' }));
+  const excel = urlApi('/api/optimizacion/abastecimiento/excel' + qs({ pctOsr: cuerpo.pctOsr, colchon: cuerpo.colchon, olas: f.olas, minimo: f.minimo, logOsr: f.logOsr, enOsr: f.enOsr, ssFuera: f.ssFuera, minTras: f.minTras, umbralRecall: f.umbralRecall === '' ? '' : Number(f.umbralRecall) / 100, incluirNoAptos: f.incluirNoAptos ? '1' : '', estado: f.estado, depto: f.depto }));
   const estados = !r?.proy ? [] : vista === 'det' ? r.estadosDet.map((x) => [x.e, x.n]) : vista === 'no' ? r.estadosNo.map((x) => [x.e, x.n]) : vista === 'esp' || vista === 'totes' ? [] : r.ab.porEstado.filter((x) => x.skus).map((x) => [x.estado, x.skus]);
   const cambiarVista = (v) => { setVista(v); if (f.estado) setF({ ...f, estado: '' }); };
   // participación del depto en la proyección total y en el stock actual del OSR (de los deptos proyectados)
@@ -796,7 +796,7 @@ function PotencialOsr() {
   const osr = r?.osr || 'OSR';
   const t = r?.tot;
   const cdsVer = r ? r.cds.filter((cd) => r.porCd.some((c) => c.cd === cd)) : [];
-  const excel = urlApi('/api/optimizacion/osr/potencial/excel' + qs({ ...f, clases: f.clases.join(','), cds: f.cds.join(','), noYEstados: f.noYEstados.join(','), noYClases: f.noYClases.join(','), soloDeptosOsr: f.soloDeptosOsr ? '1' : '', depto: '', orden: '', top: '' }));
+  const excel = urlApi('/api/optimizacion/osr/potencial/excel' + qs({ ...f, clases: f.clases.join(','), cds: f.cds.join(','), noYEstados: f.noYEstados.join(','), noYClases: f.noYClases.join(','), soloDeptosOsr: f.soloDeptosOsr ? '1' : '', orden: '', top: '' }));
   const tile = (k, v, cls = '', n = '') => <div className={'kpi ' + cls}><div className="k">{k}</div><div className="v">{v}</div>{n && <div className="n">{n}</div>}</div>;
   return (
     <div className="sec">
@@ -1200,7 +1200,7 @@ function TotesOsr() {
   const osr = r?.osr || 'OSR';
   const t = r?.tot, u = r?.uso;
   const excel = urlApi('/api/optimizacion/osr/totes/excel' + qs({ tote: f.tote, capTote: f.capTote, maxDias: f.maxDias, minOsr: f.minOsr, minTotes: f.minTotes, clases: f.clases.join(','), aptitud: f.aptitud,
-    temporadas: f.temporadas.join('|'), evento: f.evento, evtMin: f.evtMin, filtroEvento: f.filtroEvento, proteger: f.proteger ? '1' : '', tempProteger: f.tempProteger.join('|'), pot: JSON.stringify({ clases: f.potClases }) }));
+    temporadas: f.temporadas.join('|'), evento: f.evento, evtMin: f.evtMin, filtroEvento: f.filtroEvento, proteger: f.proteger ? '1' : '', tempProteger: f.tempProteger.join('|'), pot: JSON.stringify({ clases: f.potClases }), depto: f.depto, buscar: f.buscar }));
   const tile = (k, v, cls = '', n = '') => <div className={'kpi ' + cls}><div className="k">{k}</div><div className="v">{v}</div>{n && <div className="n">{n}</div>}</div>;
   return (
     <>
@@ -1530,7 +1530,7 @@ function SubirParticipacion() {
   const t = r.tot, e = r.espacio, osr = r.osr;
   const sel = f.deptos ? f.deptos.split('|') : [];
   const tog = (d) => set('deptos')((sel.includes(d) ? sel.filter((x) => x !== d) : [...sel, d]).join('|'));
-  const excel = urlApi('/api/optimizacion/osr/participacion/excel' + qs({ ...cuerpo, soloOsr: f.soloOsr ? 'true' : 'false', depto: '', estado: '', subida: '' }));
+  const excel = urlApi('/api/optimizacion/osr/participacion/excel' + qs({ ...cuerpo, soloOsr: f.soloOsr ? 'true' : 'false', depto: f.depto, estado: f.estado, subida: f.subida }));
   const sinEsp = e.cargada && e.hastaMeta <= 0;
   return (
     <div className="sec">
@@ -1764,7 +1764,7 @@ function AbastecimientoEvento() {
   const pc = (v, d = 1) => `${fmt(v * 100, d)}%`;
   if (!r) return <div className="sec"><p className="muted">{cargando ? 'Armando el plan con el Simulador de olas, la proyección del evento y la participación… la primera vez puede tardar hasta medio minuto.' : ''}</p></div>;
   const t = r.tot, e = r.espacio, osr = r.osr, F = r.fuentes;
-  const excel = urlApi('/api/optimizacion/osr/evento/excel' + qs({ ...cuerpo, urgente: f.urgente ? '1' : '0', y: f.y ? '1' : '0', minUrgente: f.minUrgente ? '1' : '0', evento: f.evento ? '1' : '0', participacion: f.participacion ? '1' : '0', prioridad: '', estado: '', depto: '' }));
+  const excel = urlApi('/api/optimizacion/osr/evento/excel' + qs({ ...cuerpo, urgente: f.urgente ? '1' : '0', y: f.y ? '1' : '0', minUrgente: f.minUrgente ? '1' : '0', evento: f.evento ? '1' : '0', participacion: f.participacion ? '1' : '0', prioridad: f.prioridad, estado: f.estado, depto: f.depto }));
   const fuente = (k, n, info) => (
     <label className="inline" style={{ fontSize: 13, alignItems: 'flex-start' }}><input type="checkbox" checked={f[k]} onChange={(x) => set(k)(x.target.checked)} />
       <span><b>{n}</b>{info ? <span className="note" style={{ display: 'block', margin: 0 }}>{info}</span> : null}</span></label>);

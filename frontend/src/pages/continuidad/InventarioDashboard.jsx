@@ -9,6 +9,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, dmy, dm, css } from '../../lib/fmt.js';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import { Indicador, Carita, nivelDe, descargar } from './Inventario.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const sumar = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return ymd(d); };
@@ -130,7 +131,7 @@ function PrecisionProgramacion({ desde, hasta, cd, periodo }) {
 
 // Comportamiento histórico de ERI o ERU: una línea por CD, el total punteado y los umbrales del semáforo
 function Historico({ r }) {
-  const [ind, setInd] = useState('eri');
+  const [ind, setInd] = useRecordado('inventario:dashboard:indicador', 'eri');
   const { periodos, total, cds } = r.serie;
   const sano = r.param[`${ind}Sano`], critico = r.param[`${ind}Critico`];
   const pct = (p) => (p && p[ind] !== null ? Math.round(p[ind] * 1000) / 10 : null);
@@ -188,7 +189,7 @@ const corto = (v, enValor = true) => {
   return a >= 1e6 ? `${s}${m}${n(a / 1e6, 1)}M` : a >= 1e4 ? `${s}${m}${n(a / 1e3, 0)}k` : `${s}${m}${n(a, 0)}`;
 };
 function Resultado({ r, enValor, setEnValor }) {
-  const [esc, setEsc] = useState('dia');
+  const [esc, setEsc] = useRecordado('inventario:dashboard:escala', 'dia');
   const t = r.tot, k = (b) => (enValor ? `${b}Val` : b), f = enValor ? $ : N;
   const fs = (v) => (enValor ? $(v) : signo(v));
   const ev = r.evolucion[esc];
@@ -371,8 +372,8 @@ function Match({ r, enValor }) {
 
 // Top de SKU por diferencia (todas las ubicaciones y CD del rango): gráfico de los 15 primeros y la tabla completa plegada
 function TopSku({ r, enValor }) {
-  const [crit, setCrit] = useState('abs');
-  const [celda, setCelda] = useState('');
+  const [crit, setCrit] = useRecordado('inventario:dashboard:top:criterio', 'abs');
+  const [celda, setCelda] = useRecordado('inventario:dashboard:top:celda', '');
   const k = crit === 'neto' ? 'neto' : enValor ? 'absVal' : 'abs';
   const filas = useMemo(() => r.top[k].filter((s) => !celda || s.matriz === celda), [r, k, celda]);
   const celdas = [...new Set(r.top[k].map((s) => s.matriz))].sort();
@@ -421,7 +422,7 @@ function TopSku({ r, enValor }) {
 
 // Matriz ABC / XYZ: dónde se concentra la diferencia; la celda más afectada queda marcada
 function Matriz({ r, enValor }) {
-  const [med, setMed] = useState('abs');
+  const [med, setMed] = useRecordado('inventario:dashboard:matriz:medida', 'abs');
   const M = r.matriz, metodo = r.clasificacion?.metodo || 'rotacion';
   const val = (c) => (!c ? 0 : med === 'abs' ? c[enValor ? 'absVal' : 'abs'] : med === 'neto' ? Math.max(0, -c[enValor ? 'netoVal' : 'neto']) : med === 'skus' ? c.skusDif : c.eri === null ? 0 : 1 - c.eri);
   const claves = Object.keys(M).filter((k) => k !== '—');
@@ -479,10 +480,10 @@ function Matriz({ r, enValor }) {
 export default function InventarioDashboard() {
   const { meta } = useApp();
   const hoy = meta?.fechaOperativa;
-  const [rango, setRango] = useState(null);
-  const [cd, setCd] = useState('');
-  const [periodo, setPeriodo] = useState('semana');
-  const [enValor, setEnValor] = useState(true);
+  const [rango, setRango] = useRecordado('inventario:dashboard:rango', null);
+  const [cd, setCd] = useRecordado('inventario:dashboard:cd', '');
+  const [periodo, setPeriodo] = useRecordado('inventario:dashboard:periodo', 'semana');
+  const [enValor, setEnValor] = useRecordado('inventario:dashboard:enValor', true);
   const hasta = rango?.hasta || hoy || '', desde = rango?.desde || (hoy ? sumar(hoy, -90) : '');
   const d = useCarga(() => (hoy ? api.get(`/continuidad/inventario/dashboard?${new URLSearchParams({ desde, hasta, cd, periodo })}`) : null), [hoy, desde, hasta, cd, periodo]);
   const r = d.data;

@@ -8,6 +8,7 @@ import Grafico from '../../components/Grafico.jsx';
 import ConsumoOlas from './ConsumoOlas.jsx';
 import PedidosSql from '../../components/PedidosSql.jsx';
 import { N, css, fechaHora, REGIONES } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 // Mismos segmentadores que la planilla de Excel
 const VISIBLES = ['fecha_eta_cliente', 'tipo_orden', 'especial', 'tipo_ola', 'cd', 'tipo_picking', 'region'];
@@ -41,7 +42,7 @@ function descargarCSV(p, nombre) {
 export default function SimuladorOlas() {
   const m = useCarga(() => api.get('/olas'), []);
   const [cfg, setCfg] = useState(leer);
-  const [filtros, setFiltros] = useState({});
+  const [filtros, setFiltros] = useRecordado('olas:filtros', {});
   const [piv, setPiv] = useState(null);
   const [err, setErr] = useState(null);
   const [sel, setSel] = useState(null);

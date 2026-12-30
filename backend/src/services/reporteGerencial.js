@@ -164,7 +164,7 @@ async function valorizar(ordenes) {
 export async function reporteGerencial(p = {}) {
   const A = await alertas({ desde: p.desde, hasta: p.hasta });
   if (A.sinDatos) throw Object.assign(new Error('Las alertas del proceso aún se están calculando: intenta en unos minutos.'), { status: 404 });
-  const [M, R, O] = await Promise.all([alertas({ desde: p.desde, hasta: p.hasta, flujo: 'Multi' }), reclamosCalculados({}), origenes(A.desde, A.hasta)]);
+  const [M, R, O] = await Promise.all([alertas({ desde: p.desde, hasta: p.hasta, flujo: 'Multi' }), reclamosCalculados(p.rq ? Object.fromEntries(new URLSearchParams(String(p.rq))) : {}), origenes(A.desde, A.hasta)]);   // rq: los filtros de la pantalla de reclamos
   if (R.sinDatos) throw Object.assign(new Error('No hay reclamos cargados.'), { status: 404 });
 
   const V = await valorizar(O.base);

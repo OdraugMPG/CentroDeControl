@@ -312,6 +312,9 @@ export async function potencialOsr(params = {}) {
 /** Excel del escenario: resumen, matriz, por depto, por SKU y ubicaciones de origen. */
 export async function archivoPotencialOsr(params = {}) {
   const d = await calcularPotencial(params);
+  // mismos filtros de la tabla de la pantalla (depto y búsqueda): se aplican a las hojas «Por SKU» y «Ubicaciones origen»
+  const bq = up(params.buscar);
+  const E = d.elegidos.filter((x) => (!params.depto || x.depto === params.depto) && (!bq || up(x.sku).includes(bq) || up(x.desc).includes(bq)));
   const c = d.conf;
   const fecha = d.carga.fecha instanceof Date ? d.carga.fecha.toISOString().slice(0, 10) : String(d.carga.fecha).slice(0, 10);
   const r1 = (x) => Math.round(x * 100) / 100;
@@ -347,13 +350,13 @@ export async function archivoPotencialOsr(params = {}) {
     ...d.deptos.map((x) => [x.cod, x.depto, x.enLista ? 'SI' : 'NO', x.categoria, d.evento ? x.factor : '', x.skus, r1(x.ventaDia), ...d.cds.map((cd) => x.porCd[cd] || 0), x.fuera, x.ss, x.ingresar, x.ubic, r1(x.totes), x.totesEntero, ...CLASES.map((k) => x.clases[k] || 0)])];
   const pe = !!d.post?.evento;
   const sku = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', `Stock ${d.osr}`, ...(pe ? ['Venta otros CD en el evento'] : []), ...d.cds.map((cd) => `Fuera ${cd}`), 'Stock fuera', 'Stock seg. fuera', 'Disponible', 'A ingresar', 'Queda fuera', 'Ubicaciones a tomar', 'Venta/día', 'Factor evento', 'Venta/día evento', 'Días de cobertura (ingreso)', 'Capacidad tote (u.)', 'Almacenamiento OSR', 'Totes OSR', 'Totes si entero'],
-    ...d.elegidos.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, ...(pe ? [Math.round(x.ventaOtrosEvt)] : []), ...d.cds.map((cd) => x.porCd[cd] || 0), x.fuera, x.ss, x.disponible, x.ingresar, x.queda, x.nUb, r1(x.ventaDia), d.evento ? x.factor : '', r1(x.ventaEvt), x.cob === null ? '' : Math.round(x.cob), x.cap, x.almac, r1(x.totes), x.totesEntero])];
+    ...E.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, ...(pe ? [Math.round(x.ventaOtrosEvt)] : []), ...d.cds.map((cd) => x.porCd[cd] || 0), x.fuera, x.ss, x.disponible, x.ingresar, x.queda, x.nUb, r1(x.ventaDia), d.evento ? x.factor : '', r1(x.ventaEvt), x.cob === null ? '' : Math.round(x.cob), x.cap, x.almac, r1(x.totes), x.totesEntero])];
   const slw = d.slowEvt ? [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', 'Ingresado para el evento', `Stock ${d.osr} al inicio`, `Stock ${d.osr} hoy`, `Ubic. ${d.osr}`, 'Ubic. que se liberan', 'Stock fuera'],
     ...d.slowEvt.lista.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.ingresadas, x.uIni, x.osr, x.ubic, x.libera, x.fuera])] : null;
   const noy = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', `Stock ${d.osr}`, `Ubic. ${d.osr}`, 'Ubic. que se liberan', 'Stock fuera', 'Venta/día'],
     ...d.noY.lista.map((x) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, x.osr, x.ubic, x.libera, x.fuera, r1(x.ventaDia)])];
   const ub = [['Clase', 'SKU', 'Descripción', 'Depto', 'Logística OSR', 'CD origen', 'Ubicación', 'Stock en ubicación', 'A sacar'],
-    ...d.elegidos.flatMap((x) => x.toma.map((o) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, o.cd, o.ubic, o.stock, o.qty]))];
+    ...E.flatMap((x) => x.toma.map((o) => [x.matriz, x.sku, x.desc, x.depto, x.aptitud, o.cd, o.ubic, o.stock, o.qty]))];
   return {
     buffer: libro([['Resumen', resumen, [40, 30, 14, 12]], ['Por depto', dep, [7, 30, 9, 8, 10]], ['Por SKU', sku, [7, 14, 36, 26, 12, 10]], ['Ubicaciones origen', ub, [7, 14, 36, 26, 12, 10, 18, 12, 10]], [`En ${d.osr} sin Y`, noy, [7, 14, 36, 26, 12, 10, 10, 12, 10, 10]],
       ...(slw ? [['Slow del evento (retirar)', slw, [7, 14, 36, 26, 12, 12, 12, 10, 10, 12, 10]]] : [])]),

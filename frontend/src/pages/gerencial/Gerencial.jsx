@@ -10,6 +10,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { N, dm, dmy, hhmm, ymd, css, REGIONES } from '../../lib/fmt.js';
 import MapaChile, { regionesDe } from '../../components/MapaChile.jsx';
 import { filtrar } from '../../lib/ops.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const div = (a, b) => (b > 0 ? a / b : null);
 // dos decimales: OTIF y Fill rate se mueven en décimas cerca del 100%
@@ -68,8 +69,8 @@ const tipPct = { plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.l
 
 export default function Gerencial() {
   const hoy = ymd(new Date());
-  const [rango, setRango] = useState('d30');
-  const [fechas, setFechas] = useState(() => RANGOS.d30[1](hoy));
+  const [rango, setRango] = useRecordado('gerencial:rango', 'd30');
+  const [fechas, setFechas] = useRecordado('gerencial:fechas', () => RANGOS.d30[1](hoy));
   const [desde, hasta] = fechas;
   const d = useCarga(() => api.get(`/gerencial?${qs({ desde, hasta })}`), [desde, hasta]);
   const caja = useRef(null);

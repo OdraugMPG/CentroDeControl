@@ -9,6 +9,7 @@ import { api } from '../../lib/api.js';
 import { Card, Cargando, PageHead } from '../../components/ui.jsx';
 import { N, pctf, dmy, dm } from '../../lib/fmt.js';
 import { descargar } from './Inventario.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 // orden y color de cada resultado del cruce
 const COLOR = { ok: '--green', igual: '--blue', ce: '--red', op: '--yellow', distinta: '--violet', soloCe: '--slate', soloOp: '--teal', sinOp: '--muted' };
@@ -86,12 +87,12 @@ function csvResumen(filas, cols, fila, medida, E, nombre) {
 }
 
 export default function InventarioComparacion() {
-  const [filtro, setFiltro] = useState({ desde: '', hasta: '', zona: '', antes: '10', despues: '0' });
-  const [ver, setVer] = useState('dif');
-  const [vistaP, setVistaP] = useState('pasillo');
-  const [medida, setMedida] = useState('ubic');
-  const [busca, setBusca] = useState('');
-  const [buscar, setBuscar] = useState('');
+  const [filtro, setFiltro] = useRecordado('inventario:comparacion:filtro', { desde: '', hasta: '', zona: '', antes: '10', despues: '0' });
+  const [ver, setVer] = useRecordado('inventario:comparacion:ver', 'dif');
+  const [vistaP, setVistaP] = useRecordado('inventario:comparacion:vista', 'pasillo');
+  const [medida, setMedida] = useRecordado('inventario:comparacion:medida', 'ubic');
+  const [buscar, setBuscar] = useRecordado('inventario:comparacion:buscar', '');
+  const [busca, setBusca] = useState(buscar);
   const d = useCarga(() => api.get(`/continuidad/inventario/comparacion?${new URLSearchParams({ ...filtro, ver, buscar, medida })}`), [filtro, ver, buscar, medida]);
   const r = d.data;
   if (!r) return <><PageHead title="Toma CE vs operación" /><Cargando error={d.error} /></>;

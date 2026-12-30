@@ -7,7 +7,8 @@ import { toast } from './ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { css } from '../../lib/fmt.js';
 import SelDeptos from './SelDeptos.jsx';
-import { useRecordado } from '../../lib/recordar.js';
+import { useRecordado, guardarRecordado } from '../../lib/recordar.js';
+import { useNavigate } from 'react-router-dom';
 
 // color fijo por CD (en el orden de la lista de CD de la Base, no del ranking, para que no cambie al filtrar)
 const COLORES = ['--blue', '--violet', '--teal', '--yellow', '--green', '--red', '--slate'];
@@ -15,6 +16,129 @@ const pc = (v, d = 1) => `${fmt(v * 100, d)}%`;
 // detalle bajo el resumen (filtros, indicadores, Por CD y Evolución), en pestañas para no hacer scroll
 const SUBS = [['deptos', 'Por departamento'], ['sku', 'SKU'], ['temp', 'Temporada y Logística OSR'], ['piso', 'Por piso']];
 const ORDENES = [['u', 'Más unidades'], ['cds', 'En más CD'], ['ubic', 'Más ubicaciones'], ['sinVenta', 'Sin venta primero'], ['antiguo', 'Almacenamiento más antiguo'], ['cob', 'Mayor cobertura']];
+
+// ---- Dispersión de SKU dentro del CD (CD1, CD2 y SHELVING 3) y lo consolidable ----
+const CDS_DISP = ['CD1', 'CD2', 'SHELVING 3'];
+const ICONO = { pisos: '▤', pasillos: '▥', pasillo: '▦', unica: '■' };
+/** Barras horizontales pareadas por nivel (dos series), con el valor al final de cada barra. */
+function Pareadas({ filas, series }) {
+  const max = Math.max(1, ...filas.flatMap((x) => series.map(([k]) => x[k] || 0)));
+  return (
+    <div className="disp-bars">
+      {filas.map((x) => (
+        <div key={x.k} className="disp-fila">
+          <div className="disp-nivel"><span aria-hidden="true">{ICONO[x.k]}</span>{x.nombre}</div>
+          <div className="disp-pares">
+            {series.map(([k, nombre, color, extra]) => (
+              <div key={k} className="disp-barra" title={`${x.nombre} · ${nombre}: ${fmt(x[k] || 0)}${extra ? ` · ${extra(x)}` : ''}`}>
+                <i style={{ width: `${((x[k] || 0) / max) * 100}%`, background: `var(${color})` }} /><b>{fmt(x[k] || 0)}</b>
+              </div>))}
+          </div>
+        </div>))}
+      <div className="disp-leyenda">{series.map(([k, nombre, color]) => <span key={k}><i style={{ background: `var(${color})` }} />{nombre}</span>)}</div>
+    </div>
+  );
+}
+
+function Dispersion({ f, fecha }) {
+  const navigate = useNavigate();
+  const [d, setD] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  // CD de la tarjeta (propio): por defecto el del filtro de arriba si es CD1, CD2 o SHELVING 3; si no, todos
+  const [cdLoc, setCdLoc] = useRecordado('stockGeneral:dispersion:cd', null);
+  const cdEf = cdLoc || (CDS_DISP.includes(f.cd) ? f.cd : 'TODOS');
+  const [esc, setEsc] = useRecordado('stockGeneral:dispersion:escenario', 'pot');
+  const [med, setMed] = useRecordado('stockGeneral:dispersion:medida', 'ubic');
+  const p = { fecha, cd: cdEf === 'TODOS' ? '' : cdEf, deptos: f.deptos, piso: cdEf === f.cd ? f.piso : '', temporada: f.temporada, logOsr: f.logOsr, buscar: f.buscar };
+  const clave = JSON.stringify(p);
+  useEffect(() => {
+    setCargando(true);
+    const t = setTimeout(() => api.get('/api/stock/dispersion' + qs(p)).then(setD).catch((e) => toast(e.message, true)).finally(() => setCargando(false)), 300);
+    return () => clearTimeout(t);
+  }, [clave]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // «Simular en detalle»: abre Optimización → Consolidación dentro del CD con el CD (y piso) ya elegidos
+  const detalle = (cd) => {
+    guardarRecordado('optimizacion:interna', { cd, piso: cd === f.cd ? f.piso || '' : '', estado: '', abc: '', orden: '', dir: '' });
+    try { localStorage.setItem('optimizacion:sub', 'interna'); } catch { /* sin almacenamiento */ }
+    navigate('/gestion/optimizacion');
+  };
+  const cdDet = cdEf === 'TODOS' ? 'CD1' : cdEf;
+  const cab = (
+    <div className="row spread" style={{ alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+      <div>
+        <h3 style={{ margin: 0 }}>Dispersión de SKU y consolidación dentro del CD</h3>
+        <p className="note" style={{ margin: '4px 0 0' }}>Con los filtros de arriba (depto, temporada, Logística OSR y búsqueda). <b>Sugerencia aproximada:</b> las ubicaciones no están cubicadas; el espacio se estima con la ubicación del SKU que más unidades guarda.</p>
+        <div className="chips" role="group" aria-label="CD de la dispersión" style={{ marginTop: 8 }}>
+          {['TODOS', ...CDS_DISP].map((c) => <button key={c} type="button" className="chip" aria-pressed={cdEf === c} onClick={() => setCdLoc(c)}>{c === 'TODOS' ? 'Todos (CD1, CD2, SHELVING 3)' : c}</button>)}
+        </div>
+      </div>
+      <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+        {cargando && <span className="note" style={{ margin: 0 }}>Calculando…</span>}
+        <button type="button" className="btn" onClick={() => detalle(cdDet)}>Simular en detalle ({cdDet}) →</button>
+      </div>
+    </div>
+  );
+  if (!d) return <div className="disp">{cab}</div>;
+  if (d.sinDatos) return null;
+  if (!d.aplica) return <div className="disp">{cab}<p className="muted" style={{ marginBottom: 0 }}>La consolidación dentro del CD aplica solo a CD1, CD2 y SHELVING 3. Elige uno de ellos (o Todos) en el filtro CD.</p></div>;
+  const N = d.niveles, T = d.total, con = N.filter((x) => x.k !== 'unica');
+  // actual contra mejora (después de los liberables de hoy o de todo el potencial)
+  const M = d.mejora || [], sfx = esc === 'hoy' ? 'Hoy' : 'Pot', kMej = (med === 'ubic' ? 'ubic' : 'skus') + sfx;
+  const sumM = (k) => M.reduce((s, x) => s + (x[k] || 0), 0);
+  const ubAct = sumM('ubic'), ubMej = sumM('ubic' + sfx);
+  const uniAct = M.find((x) => x.k === 'unica')?.skus || 0, uniMej = M.find((x) => x.k === 'unica')?.[`skus${sfx}`] || 0;
+  const dispAct = sumM('skus') - uniAct, dispMej = sumM('skus') - uniMej;
+  const pcR = (a, b) => (a ? `${fmt(((a - b) / a) * 100, 1)}%` : '—');
+  return (
+    <div className="disp">
+      {cab}
+      <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+        <span className="lbl" style={{ margin: 0 }}>Mejora con</span>
+        <div className="chips" role="group" aria-label="Escenario de mejora">
+          <button type="button" className="chip" aria-pressed={esc === 'hoy'} onClick={() => setEsc('hoy')}>Liberables hoy</button>
+          <button type="button" className="chip" aria-pressed={esc === 'pot'} onClick={() => setEsc('pot')}>Potencial</button>
+        </div>
+        <span className="lbl" style={{ margin: '0 0 0 8px' }}>Ver</span>
+        <div className="chips" role="group" aria-label="Medida">
+          <button type="button" className="chip" aria-pressed={med === 'ubic'} onClick={() => setMed('ubic')}>Ubicaciones</button>
+          <button type="button" className="chip" aria-pressed={med === 'skus'} onClick={() => setMed('skus')}>SKU</button>
+        </div>
+      </div>
+      <div className="grid-kpi" style={{ marginTop: 10, marginBottom: 0 }}>
+        <div className="kpi"><div className="k">Ubicaciones ocupadas</div><div className="v">{fmt(ubAct)} → {fmt(ubMej)}</div><div className="n">se liberan {fmt(ubAct - ubMej)} ({pcR(ubAct, ubMej)})</div></div>
+        <div className="kpi"><div className="k">SKU repartidos (2 o más ubic.)</div><div className="v">{fmt(dispAct)} → {fmt(dispMej)}</div><div className="n">{fmt(dispAct - dispMej)} quedan en una sola ubicación ({pcR(dispAct, dispMej)})</div></div>
+        <div className="kpi"><div className="k">SKU en pisos distintos</div><div className="v">{fmt(M[0]?.skus || 0)} → {fmt(M[0]?.[`skus${sfx}`] || 0)}</div><div className="n">{esc === 'hoy' ? 'con los movimientos de hoy' : 'con todo el potencial'}</div></div>
+      </div>
+      <div className="disp-graf">
+        <div className="disp-panel">
+          <h4>Actual vs mejora <small>{med === 'ubic' ? 'ubicaciones' : 'SKU'} por nivel de dispersión · {esc === 'hoy' ? 'liberables hoy' : 'potencial'}</small></h4>
+          <Pareadas filas={M} series={[[med === 'ubic' ? 'ubic' : 'skus', 'Actual', '--blue'], [kMej, esc === 'hoy' ? 'Con liberables hoy' : 'Con el potencial', '--teal']]} />
+          <p className="note" style={{ marginBottom: 0 }}>Al consolidar, los SKU bajan de nivel (de pisos distintos a pasillos distintos o a ubicación única) y sus ubicaciones vacías quedan libres.</p>
+        </div>
+        <div className="disp-panel">
+          <h4>Liberables hoy y potencial <small>SKU que se pueden consolidar</small></h4>
+          <Pareadas filas={con} series={[['libSkus', 'Liberables hoy', '--blue', (x) => `${fmt(x.libUbic)} ubicaciones se liberan`], ['potSkus', 'Potencial', '--yellow', (x) => `hasta ${fmt(x.potUbic)} ubicaciones`]]} />
+        </div>
+      </div>
+      <div className="disp-oport">
+        <div className="disp-oport-t">Principales oportunidades</div>
+        {[['pisos', 'entre pisos'], ['pasillos', 'entre pasillos'], ['pasillo', 'en el mismo pasillo']].map(([k, txt]) => { const x = N.find((n) => n.k === k); return (
+          <div key={k} className="disp-oport-i"><b>{fmt(x.potSkus)}</b><span>SKU pueden consolidarse {txt}</span><small>{fmt(x.libSkus)} hoy · libera {fmt(x.libUbic)} a {fmt(x.potUbic)} ubic.</small></div>); })}
+      </div>
+      <div className="tbl" style={{ marginTop: 10 }}><table>
+        <thead><tr><th>CD</th>{con.map((x) => <th key={x.k} className="num" colSpan={2}>{x.nombre}<br /><small className="muted">liberables hoy · potencial</small></th>)}<th className="num">Ubic. que se liberan hoy</th><th /></tr></thead>
+        <tbody>{d.porCd.map((c) => (
+          <tr key={c.cd}><td><b>{c.cd}</b></td>
+            {c.niveles.filter((x) => x.k !== 'unica').map((x) => <React.Fragment key={x.k}><td className="num">{fmt(x.libSkus)}</td><td className="num muted">{fmt(x.potSkus)}</td></React.Fragment>)}
+            <td className="num">{fmt(c.niveles.reduce((s, x) => s + x.libUbic, 0))}</td>
+            <td><button type="button" className="link" onClick={() => detalle(c.cd)}>Simular →</button></td></tr>))}
+          {d.porCd.length > 1 && <tr className="tot"><td>Total</td>{con.map((x) => <React.Fragment key={x.k}><td className="num">{fmt(x.libSkus)}</td><td className="num">{fmt(x.potSkus)}</td></React.Fragment>)}<td className="num">{fmt(T.libUbic)}</td><td /></tr>}
+        </tbody>
+      </table></div>
+      <p className="note">Nivel de cada SKU en su CD: <b>pisos distintos</b> (ubicaciones en más de un piso), <b>pasillos distintos</b> (un piso, varias zonas pasillo), <b>mismo pasillo</b> (varias ubicaciones en una zona pasillo) o <b>ubicación única</b>. <b>Liberables hoy</b>: lo que propone Consolidación dentro del CD (ubicación con un solo SKU que se vacía en otra del mismo SKU, en la misma zona y con espacio). <b>Potencial</b>: SKU repartidos con ubicaciones de un solo SKU, sin exigir zona ni espacio. Las ubicaciones reservadas no se cuentan.</p>
+    </div>
+  );
+}
 
 export default function StockGeneral() {
   const [f, setF] = useRecordado('stockGeneral:filtros', { fecha: '', cd: '', deptos: '', piso: '', temporada: '', logOsr: '', antiguo: '', buscar: '', orden: 'u' });
@@ -124,6 +248,8 @@ export default function StockGeneral() {
               <p className="note">Unidades por CD en cada Base cargada (una por día){hayFiltro ? ', con los filtros elegidos' : ''}.</p>
             </div>
           </div>
+
+          <Dispersion f={f} fecha={r.base.fecha} />
 
           <div className="chips" role="tablist" aria-label="Detalle" style={{ margin: '18px 0 10px' }}>
             {SUBS.map(([k, n]) => <button key={k} type="button" role="tab" className="chip" aria-pressed={sub === k} aria-selected={sub === k} onClick={() => elegirSub(k)}>

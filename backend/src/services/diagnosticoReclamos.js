@@ -615,9 +615,11 @@ export async function diagnosticoReclamos(p = {}) {
   return r;
 }
 
-export async function archivoDiagnostico(p = {}) {
+export async function archivoDiagnostico({ etapa = '', ...p } = {}) {
   const r = await conEmpresas(await calcular(p));
   if (r.sinDatos || r.sinActividad) throw Object.assign(new Error('Faltan reclamos o actividad de Active cargados.'), { status: 404 });
+  // mismo filtro «Etapa» de la pantalla (filtra el diagnóstico por SKU y el resumen por causa)
+  if (etapa) { r.filas = r.filas.filter((x) => x.etapa === etapa); r.porCausa = r.porCausa.filter((x) => x.etapa === etapa); }
   const pc = (v) => (v === null || v === undefined ? '' : Math.round(v * 1000) / 10);
   const r1 = (v) => (v === null || v === undefined ? '' : Math.round(v * 100) / 100);
   const hojas = [

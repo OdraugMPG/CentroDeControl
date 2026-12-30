@@ -12,3 +12,7 @@ backend/data/muestra/
 
 # Stock de cierre simulado con npm run gestion:ejemplo -- cierre ...
 backend/data/ejemplo-gestion/Stock_cierre_*
+
+# Respaldos de la base (npm run db:respaldar)
+backend/respaldos/
+logs/

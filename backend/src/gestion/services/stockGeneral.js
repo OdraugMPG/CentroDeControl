@@ -11,6 +11,7 @@ import { libro } from './tareas.js';
 import { DIAS_VENTAS } from './abastecimientoOsr.js';
 import { leerParametros } from './parametros.js';
 import { capacidadOsr } from './totesOsr.js';
+import { dispersionInterna } from './dispersionInterna.js';
 
 const LIMITE = 500;
 const EVO = new Map(); // evolución por filtros (las Bases cargadas no cambian)
@@ -222,8 +223,18 @@ export async function archivoStockGeneral(params = {}) {
   const evo = [['Fecha Base', ...r.orden, 'Total'], ...r.evolucion.map((e) => [e.fecha, ...r.orden.map((c) => e.porCd[c] || 0), Object.values(e.porCd).reduce((a, b) => a + b, 0)])];
   const sk = [['SKU', 'Descripción', 'Depto', 'Marca', 'Temporada', 'Logística OSR', 'Unidades', ...r.orden.map((c) => `Unid. ${c}`), 'N° CD', 'Ubicaciones', 'Venta 2 meses', 'Cobertura (días)', 'Almac. más antiguo', 'Costo unitario'],
     ...lista.map((x) => [x.sku, x.descr, x.depto, x.marca, x.temp, x.log, x.u, ...r.orden.map((c) => x.porCd[c] || 0), x.ncd, x.ubic, x.venta, x.cob === null ? '' : R(x.cob, 1), x.falm || '', x.costo || ''])];
+  // dispersión dentro de CD1, CD2 y SHELVING 3 con los mismos filtros (sugerencia aproximada: ubicaciones sin cubicar)
+  const D = await dispersionInterna({ ...params, fecha: r.base.fecha }).catch(() => null);
+  const fD = (cd, l, m = []) => l.map((x, i) => [cd, x.nombre, x.skus, x.ubic, x.libSkus, x.libUbic, x.potSkus, x.potUbic,
+    m[i]?.skusHoy ?? '', m[i]?.ubicHoy ?? '', m[i]?.skusPot ?? '', m[i]?.ubicPot ?? '']);
+  const disp = D?.aplica ? [[`Dispersión de SKU dentro del CD (${D.cds.join(', ')}) · Base del ${fmtFecha(D.base.fecha)} · ${filtrosTxt}`],
+    ['Liberables hoy: movimientos del motor de Consolidación dentro del CD (ubicación mono-SKU a otra del mismo SKU, misma zona y con espacio). Potencial: SKU repartidos con ubicaciones mono-SKU, sin exigir zona ni espacio. Las ubicaciones no están cubicadas: es una sugerencia aproximada.'], [],
+    ['CD', 'Nivel de dispersión', 'SKU', 'Ubicaciones', 'SKU liberables hoy', 'Ubicaciones liberables hoy', 'SKU potencial', 'Ubicaciones potencial',
+      'SKU después de hoy', 'Ubicaciones después de hoy', 'SKU después del potencial', 'Ubicaciones después del potencial'],
+    ...fD('TOTAL', D.niveles, D.mejora), ...D.porCd.flatMap((c) => fD(c.cd, c.niveles, c.mejora))] : null;
   return {
-    buffer: libro([['Resumen', resumen, [34, 12, 10, 10, 11]], ['Deptos x CD', dep, [32, 12]], ['Pisos', pis, [12, 22, 12]], ['Evolucion', evo, [12]], ['SKU', sk, [12, 36, 26, 16]]]),
+    buffer: libro([['Resumen', resumen, [34, 12, 10, 10, 11]], ['Deptos x CD', dep, [32, 12]], ['Pisos', pis, [12, 22, 12]], ['Evolucion', evo, [12]], ['SKU', sk, [12, 36, 26, 16]],
+      ...(disp ? [['Dispersion', disp, [14, 22, 10, 12, 16, 18, 14, 16]]] : [])]),
     nombre: `stock_general_${r.base.fecha}.xlsx`,
   };
 }

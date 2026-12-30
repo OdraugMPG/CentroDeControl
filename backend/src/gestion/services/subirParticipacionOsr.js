@@ -159,6 +159,11 @@ export async function archivoSubirParticipacion(params = {}) {
   const r = await calcular(params);
   if (r.sinDatos) throw Object.assign(new Error('Carga primero el archivo de venta por CD (Participación por CD).'), { status: 400 });
   if (!r.aplica) throw Object.assign(new Error(`El CD objetivo de Participación (${r.cdObj}) no es el OSR (${r.osr}).`), { status: 400 });
+  // mismos filtros de la tabla de la pantalla (depto, estado y tipo de subida): se aplican a la lista de SKU y a su picking
+  const dep = String(params.depto || ''), est = String(params.estado || ''), tip = String(params.subida || '');
+  const F = dep || est || tip ? r.filas.filter((f) => (!dep || f.depto === dep || f.deptoNom === dep) && (!est || f.estado === est) && (!tip || f.tipo === tip)) : r.filas;
+  const enF = new Set(F.map((f) => f.sku));
+  const P = F === r.filas ? r.picking : r.picking.filter((l) => enF.has(l.sku));
   const R = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
   const e = r.espacio, t = r.tot, c = r.conf;
   const resumen = [
@@ -174,9 +179,9 @@ export async function archivoSubirParticipacion(params = {}) {
   const deps = [['Cod.', 'Depto', 'Lista OSR', 'Unidades vendidas', `% ${r.osr} hoy`, 'Unid. faltan p/ target', 'SKU a ingresar', 'SKU que se suben', 'Unidades a subir', 'Totes', `% ${r.osr} con ingreso`, '% máximo aptos', 'SKU sin espacio', 'SKU sin stock', 'SKU bajo el mínimo', 'Estado'],
     ...r.deptos.map((x) => [x.cod, x.nom, x.enLista ? 'SI' : 'NO', x.u, R(x.pct), Math.round(x.brecha), x.skus, x.skusSube, x.unidades, R(x.totes, 2), R(x.pctCon), R(x.pctMax), x.sinEspacio, x.sinStock, x.bajoMin, x.estado])];
   const skus = [['Prioridad', 'Tipo', 'Depto', 'SKU', 'Descripción', 'Clase', 'Logística OSR', 'Unid. vendidas', 'Unid. otros CD', 'CD principal', 'Venta/día', 'Stock en OSR', 'Necesita (cobertura)', 'Stock fuera', 'Stock seguridad', 'A subir', 'Cobertura (días)', 'Capacidad tote', 'Almacenamiento', 'Totes', 'Estado'],
-    ...r.filas.map((f) => [f.prioridad, f.tipo === 'REFUERZO' ? 'Reforzar (ya en OSR)' : 'Ingresar (nuevo en OSR)', f.deptoNom, f.sku, f.desc, f.matriz, f.log, f.u, f.otros, f.cdPrincipal, R(f.ventaDia, 2), f.stockOsr, f.necesita, f.fuera, f.ss, f.subir, f.cob === null ? '' : R(f.cob, 1), f.cap, f.almac, R(f.totes, 2), f.estado])];
+    ...F.map((f) => [f.prioridad, f.tipo === 'REFUERZO' ? 'Reforzar (ya en OSR)' : 'Ingresar (nuevo en OSR)', f.deptoNom, f.sku, f.desc, f.matriz, f.log, f.u, f.otros, f.cdPrincipal, R(f.ventaDia, 2), f.stockOsr, f.necesita, f.fuera, f.ss, f.subir, f.cob === null ? '' : R(f.cob, 1), f.cap, f.almac, R(f.totes, 2), f.estado])];
   const pick = [['Nro', 'CD origen', 'Ubicación', 'SKU', 'Descripción', 'Depto', 'Unid. a mover', 'Stock en la ubicación', 'Saldo', 'Prioridad SKU'],
-    ...r.picking.map((l) => [l.nro, l.cd, l.ubic, l.sku, l.desc, l.depto, l.unidades, l.stock, l.saldo, l.prioridad])];
+    ...P.map((l) => [l.nro, l.cd, l.ubic, l.sku, l.desc, l.depto, l.unidades, l.stock, l.saldo, l.prioridad])];
   const porCd = [['CD origen', 'SKU', 'Unidades', 'Ubicaciones'], ...r.porCd.map((x) => [x.cd, x.skus, x.unidades, x.ubic])];
   return {
     buffer: libro([['Resumen', resumen, [44, 16]], ['Deptos', deps, [7, 30, 9, 12]], ['SKU', skus, [9, 26, 12, 36]], ['Lista de traslado', pick, [6, 12, 18, 12, 36, 24]], ['Por CD origen', porCd, [14, 10, 12, 12]]]),

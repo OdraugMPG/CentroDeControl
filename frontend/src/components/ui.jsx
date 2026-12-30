@@ -1,6 +1,7 @@
 // Componentes básicos reutilizables
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { leerRecordado, guardarRecordado, registrarClave } from '../lib/recordar.js';
 import { useApp } from '../lib/contexto.jsx';
 import { dm, hh } from '../lib/fmt.js';
 
@@ -75,16 +76,21 @@ export function Segmentador({ label, valores, sel, onChange, etiqueta = v => v, 
   );
 }
 
-// Turno seleccionado en la URL (?fecha=&turno=). Por defecto, el turno en curso o el último.
+// Turno seleccionado en la URL (?fecha=&turno=). Sin URL, el último elegido en esta vista (se recuerda al cambiar de menú, hasta
+// «Limpiar filtros»); si no hay, el turno en curso o el último.
 export function useTurnoSel({ permitirDia = false } = {}) {
   const { meta } = useApp();
   const [sp, setSp] = useSearchParams();
+  const { pathname } = useLocation();
+  const k = 'turno:' + pathname;
+  useEffect(() => registrarClave(k), [k]);
+  const g = sp.get('fecha') ? null : leerRecordado(k);
   const def = meta?.turnoActual || meta?.ultimoTurno;
-  const fecha = sp.get('fecha') || def?.fecha || meta?.fechaOperativa;
-  let turno = sp.get('turno') || def?.turno || 'AM';
+  const fecha = sp.get('fecha') || g?.fecha || def?.fecha || meta?.fechaOperativa;
+  let turno = sp.get('turno') || (sp.get('fecha') ? null : g?.turno) || def?.turno || 'AM';
   if (turno === 'dia' && !permitirDia) turno = def?.turno || 'AM';
-  const set = (f, t) => { const n = new URLSearchParams(sp); n.set('fecha', f); n.set('turno', t); setSp(n, { replace: true }); };
-  return { fecha, turno, set, esDefecto: !sp.get('fecha') };
+  const set = (f, t) => { guardarRecordado(k, { fecha: f, turno: t }); const n = new URLSearchParams(sp); n.set('fecha', f); n.set('turno', t); setSp(n, { replace: true }); };
+  return { fecha, turno, set, esDefecto: !sp.get('fecha') && !g };
 }
 
 // Chips con los turnos recientes + selector libre de fecha y turno

@@ -7,6 +7,7 @@ import { Kpis, Card, Cargando } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import { N, css, dmy, dm, fechaHora } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const chico = (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>;
 const dec = (v, d = 1) => (v === null || v === undefined ? '—' : v.toLocaleString('es-CL', { maximumFractionDigits: d }));
@@ -72,7 +73,7 @@ function Cancelaciones({ q }) {
 
 export default function AlertasProceso() {
   const { puede, avisar } = useApp();
-  const [f, setF] = useState({ desde: '', hasta: '', tipo: '', dim: 'muro', flujo: '' });
+  const [f, setF] = useRecordado('auditoria:alertas:filtros', { desde: '', hasta: '', tipo: '', dim: 'muro', flujo: '' });
   // la vista completa no depende de la dimensión de «Dónde se concentra»: esa tarjeta se pide aparte al cambiar el botón
   const q = aQs({ ...f, dim: '' });
   const qc = aQs(f);

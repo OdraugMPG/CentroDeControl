@@ -9,6 +9,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, css, fechaHora } from '../../lib/fmt.js';
 import { TablaOrden, Barra } from './Recepcion.jsx';
 import { GruposFiltro, useSeleccionFija } from '../../components/GruposFiltro.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
 // orden de las opciones: numérico si todas son números, por mes si son nombres de mes, si no alfabético
@@ -24,7 +25,7 @@ const $ = (v) => `$${N(v)}`;
 // Tabla de un corte (zona, origen, CD…) con participación, antigüedad y costo
 // filtrable: selección múltiple propia de la tarjeta (solo filtra esta tabla) con una fila de total de lo elegido
 function Corte({ titulo, filas, tot, className = 's6', vacio, max = 12, hint, filtrable = false }) {
-  const [sel, setSel] = useState(new Set());
+  const [sel, setSel] = useRecordado(`porAlmacenar:corte:${titulo}`, () => new Set());
   const conPart = filas.map((x) => ({ ...x, part: tot.unidades ? x.unidades / tot.unidades : 0 })).filter((x) => !sel.size || sel.has(x.v));
   const sumar = (k) => conPart.reduce((s, x) => s + (Number(x[k]) || 0), 0);
   const pie = sel.size > 0 && conPart.length > 0 ? { v: `Total (${conPart.length})`, unidades: sumar('unidades'), part: tot.unidades ? sumar('unidades') / tot.unidades : 0, ilpns: sumar('ilpns'), skus: null,
@@ -48,7 +49,7 @@ const COLOR_ZONA = ['--blue', '--violet', '--teal', '--slate', '--yellow', '--gr
 const ORDEN_ZONAS = ['DZI', 'ALM', '0INA', 'DZD', 'PER', 'PIA', 'EXT', 'INI', 'PJI', 'TRI', 'IAA', 'HOS', 'FIC', 'RCI', 'EM1'];
 const fechaDm = (f) => (f ? `${f.slice(8, 10)}-${f.slice(5, 7)}` : 'Sin fecha');
 function ProcesosTurno({ pt, vacio }) {
-  const [med, setMed] = useState('ilpns');
+  const [med, setMed] = useRecordado('porAlmacenar:procesosTurno:medida', 'ilpns');
   const zonas = pt.zonas, Z = (z) => (z === vacio ? 'Sin dato' : z);
   const etq = med === 'ilpns' ? 'iLPN' : 'unidades';
   const tot = pt.turnos.reduce((s, t) => s + t[med], 0);
@@ -108,7 +109,7 @@ function ProcesosTurno({ pt, vacio }) {
 export default function Pendiente({ titulo = 'Por almacenar', extra = null }) {
   // el filtro Responsable se recuerda al recargar (y tiene grupos guardados); los demás empiezan vacíos
   const [resp, setResp] = useSeleccionFija('porAlmacenar:responsable');
-  const [otros, setOtros] = useState({});
+  const [otros, setOtros] = useRecordado('porAlmacenar:pendiente:filtros', {});
   const filtros = { ...otros, responsable: resp };
   const setFiltros = ({ responsable, ...o }) => { setOtros(o); setResp(responsable || new Set()); };
   const f = Object.fromEntries(Object.entries(filtros).filter(([, s]) => s.size).map(([k, s]) => [k, [...s]]));

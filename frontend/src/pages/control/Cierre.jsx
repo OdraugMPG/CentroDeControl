@@ -1,4 +1,4 @@
-// Informe de cierre de turno: producción + compromisos + dotación + entrega, con causas obligatorias
+// Informe de cierre de turno: producción + compromisos + dotación + entrega (causas de desvío suspendidas: meta.causasDesvio)
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
@@ -20,6 +20,7 @@ export default function Cierre() {
   if (!meta || !fecha) return <Cargando />;
   const I = inf.data;
   const umbral = meta.parametros.umbralDesvio ?? 0.85;
+  const conCausas = !!meta.causasDesvio;   // causas de desvío suspendidas hasta tener metas definidas (backend: CAUSAS_DESVIO)
   const estados = Object.fromEntries((rec.data || []).map(r => [r.fecha + '|' + r.turno, r.estado.toLowerCase()]));
 
   const accion = async (fn, ok) => {
@@ -47,8 +48,8 @@ export default function Cierre() {
       `Compromisos: ${I.tareasOk} de ${I.tareas.length} cerrados${tras ? `, ${tras} sin cerrar` : ''}.`,
       `Dotación: ${dot.presentes ?? 'sin confirmar'} de ${dot.requerida}.`, '',
       'Etapas bajo meta:', ...C.rows.filter(r => r.pct !== null && r.pct < 1).map(r => `- ${r.nombre}: ${pctf(r.pct)}, brecha ${N(Math.max(0, r.mAc - r.u))} un.`), '',
-      `Causas registradas (${I.devs.length - I.sinCausa} de ${I.devs.length} desvíos):`,
-      ...pe.filter(x => x.causa !== 'Sin causa registrada').map(x => `- ${x.causa}: ${N(x.brecha)} un. de brecha`),
+      ...(conCausas ? [`Causas registradas (${I.devs.length - I.sinCausa} de ${I.devs.length} desvíos):`,
+        ...pe.filter(x => x.causa !== 'Sin causa registrada').map(x => `- ${x.causa}: ${N(x.brecha)} un. de brecha`)] : []),
       ...(ho ? ['', `Situación: ${ho.situacion || '—'}`, `Riesgos: ${ho.riesgos || '—'}`] : [])].join('\n');
 
     return <>
@@ -72,8 +73,8 @@ export default function Cierre() {
         [`Salida de ${last.nombre}`, <>{N(last.u)} <small>de {N(last.mAc)}</small></>],
         ['Compromisos cerrados', <>{I.tareasOk} <small>de {I.tareas.length}</small></>, I.tareas.length && I.tareasOk < I.tareas.length ? 'warn' : I.tareas.length ? 'ok' : ''],
         ['Dotación presente', dot.registro ? <>{dot.presentes} <small>de {dot.requerida}</small></> : 'Sin confirmar', !dot.registro || dot.pct < 0.9 ? 'warn' : ''],
-        [`Desvíos bajo ${pctf(umbral)}`, <>{I.devs.length} <small>{I.sinCausa} sin causa</small></>, I.sinCausa ? 'warn' : ''],
-        ['Minutos perdidos registrados', N(I.minutos)]]} />
+        ...(conCausas ? [[`Desvíos bajo ${pctf(umbral)}`, <>{I.devs.length} <small>{I.sinCausa} sin causa</small></>, I.sinCausa ? 'warn' : ''],
+          ['Minutos perdidos registrados', N(I.minutos)]] : [])]} />
       <div className="grid">
         <Card className="s7" title="Compromisos productivos por etapa" hint="Meta del turno contra lo realizado. La brecha son las unidades que faltaron.">
           <div className="tscroll"><table>
@@ -99,7 +100,7 @@ export default function Cierre() {
           </div> : <p className="empty">El turno aún no se entrega. <Link to={`/continuidad/turno?fecha=${fecha}&turno=${turno}`}>Registrar entrega</Link></p>}
         </Card>
       </div>
-      <Card title="Desvíos y causas" hint={`Cada hora cerrada en que una etapa quedó bajo ${pctf(umbral)} de su meta. El jefe de turno registra la causa y los minutos perdidos; sin eso no se puede cerrar el turno.`}>
+      {conCausas && <Card title="Desvíos y causas" hint={`Cada hora cerrada en que una etapa quedó bajo ${pctf(umbral)} de su meta. El jefe de turno registra la causa y los minutos perdidos; sin eso no se puede cerrar el turno.`}>
         {!I.devs.length ? <p className="empty">{C.transcurridas > 1 ? `Ninguna etapa quedó bajo ${pctf(umbral)} en las horas cerradas.` : 'Aún no hay horas cerradas en este turno.'}</p> :
           <div className="tscroll"><table className="dev">
             <thead><tr><th>Etapa</th><th className="num">Real / meta</th><th className="num">Cumpl.</th><th className="num">Brecha</th><th>Causa</th><th className="num">Min. perdidos</th><th>Comentario</th></tr></thead>
@@ -122,28 +123,28 @@ export default function Cierre() {
                       onBlur={e => { if (e.target.value.trim() !== (d.comentario || '')) guardar({ comentario: e.target.value }); }} /></td></tr>;
                 })];
             })}</tbody></table></div>}
-      </Card>
+      </Card>}
       <div className="grid">
-        <Card className="s6" title="Pareto de causas" hint="Unidades de brecha por causa en este turno.">
+        {conCausas && <Card className="s6" title="Pareto de causas" hint="Unidades de brecha por causa en este turno.">
           {pe.length ? <Grafico label="Pareto de causas" datos={{ labels: pe.map(x => x.causa), datasets: [
             { type: 'line', label: '% acumulado', data: pe.map(x => Math.round((acc += x.brecha) / Math.max(1, tot) * 100)), borderColor: css('--ink'), backgroundColor: css('--ink'), yAxisID: 'y2', pointRadius: 3 },
             { label: 'Unidades de brecha', data: pe.map(x => x.brecha), yAxisID: 'y', borderRadius: 2, backgroundColor: pe.map(x => x.causa === 'Sin causa registrada' ? css('--empty') : css('--red')) }] }}
             opciones={{ scales: { x: { ticks: { autoSkip: false, maxRotation: 40 } }, y2: { position: 'right', min: 0, max: 100, grid: { display: false }, ticks: { callback: v => v + '%' } } } }} />
             : <p className="empty">Sin desvíos en este turno.</p>}
-        </Card>
-        <Card className="s6" title="Evidencia automática" hint="Datos del sistema para analizar por qué no se llegó a la meta.">
+        </Card>}
+        <Card className={conCausas ? 's6' : 's12'} title="Evidencia automática" hint="Datos del sistema para analizar por qué no se llegó a la meta.">
           <ul className="ev">{I.evidencia.map((e, i) => <li key={i} className={e.warn ? 'w' : ''}><b>{e.titulo}:</b> {e.texto}</li>)}</ul>
         </Card>
       </div>
       <Card title={`Comparativo de turnos del ${dmy(fecha)}`}>
         <div className="tscroll"><table>
-          <thead><tr><th>Turno</th><th>Jefe de turno</th><th>Estado</th><th className="num">Cumpl. productivo</th><th className="num">Compromisos</th><th className="num">Dotación</th><th className="num">Desvíos</th><th>Causa principal</th></tr></thead>
+          <thead><tr><th>Turno</th><th>Jefe de turno</th><th>Estado</th><th className="num">Cumpl. productivo</th><th className="num">Compromisos</th><th className="num">Dotación</th>{conCausas && <><th className="num">Desvíos</th><th>Causa principal</th></>}</tr></thead>
           <tbody>{(comp.data || []).map(r => r.estado === 'Por comenzar'
-            ? <tr key={r.turno}><td>{r.turno}</td><td colSpan={7} className="muted">Aún no comienza</td></tr>
+            ? <tr key={r.turno}><td>{r.turno}</td><td colSpan={conCausas ? 7 : 5} className="muted">Aún no comienza</td></tr>
             : <tr key={r.turno} className={`clic ${r.turno === turno ? 'selrow' : ''}`} onClick={() => set(fecha, r.turno)}>
               <td>{r.turno}</td><td>{r.jefe}</td><td><span className={`pill ${estadoPill(r.estado)}`}>{r.estado}</span></td>
               <td className={`num ${pctColor(r.pct, umbral)}`}>{pctf(r.pct)}</td><td className="num">{r.tareasOk} de {r.tareas}</td><td className="num">{pctf(r.dotacionPct)}</td>
-              <td className="num">{r.desvios}{r.sinCausa ? <span className="warn"> ({r.sinCausa} sin causa)</span> : ''}</td><td>{r.causaPrincipal || '—'}</td></tr>)}</tbody>
+              {conCausas && <><td className="num">{r.desvios}{r.sinCausa ? <span className="warn"> ({r.sinCausa} sin causa)</span> : ''}</td><td>{r.causaPrincipal || '—'}</td></>}</tr>)}</tbody>
         </table></div>
       </Card>
       <Card title="Resumen para enviar">

@@ -7,14 +7,15 @@ import { Kpis, Card, Cargando, Segmentador } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from './Recepcion.jsx';
 import { N, css, dmy, fechaHora } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const DIMS = [['cd', 'CD de salida'], ['depto', 'Depto'], ['tienda', 'Tienda'], ['estado', 'Estado']];
 const pc = (v, t) => (t ? `${((v / t) * 100).toFixed(1).replace('.', ',')} %` : '—');
 const hoy = () => new Date().toLocaleDateString('sv-SE');
 
 export default function TraspasosHistorico({ colorCd, pestañas }) {
-  const [filtros, setFiltros] = useState({});
-  const [rango, setRango] = useState(() => ({ fecha: 'salida', desde: `${hoy().slice(0, 8)}01`, hasta: hoy() }));
+  const [filtros, setFiltros] = useRecordado('traspasos:hist:filtros', {});
+  const [rango, setRango] = useRecordado('traspasos:hist:rango', () => ({ fecha: 'salida', desde: `${hoy().slice(0, 8)}01`, hasta: hoy() }));
   const qs = new URLSearchParams([
     ...Object.entries(filtros).filter(([, s]) => s.size).map(([k, s]) => [k, [...s].join(',')]),
     ['fecha', rango.fecha], ...(rango.desde ? [['desde', rango.desde]] : []), ...(rango.hasta ? [['hasta', rango.hasta]] : []),

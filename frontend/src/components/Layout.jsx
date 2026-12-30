@@ -1,6 +1,7 @@
 // Estructura general: inicio de sesión, barra con módulos y vistas según los permisos del rol, estado de datos y cuenta
-import { useEffect, useRef, useState } from 'react';
-import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useHayFiltros, limpiarFiltros } from '../lib/recordar.js';
 import { useApp } from '../lib/contexto.jsx';
 import { api } from '../lib/api.js';
 import { hhmm, fechaHora } from '../lib/fmt.js';
@@ -84,6 +85,11 @@ export default function Layout() {
   const { pathname } = useLocation();
   const [clave, setClave] = useState(false);
   useEffect(() => setClave(false), [pathname]);
+  // «Limpiar filtros»: borra los filtros recordados de la vista abierta (y los de la URL) y la vuelve a montar con sus valores iniciales
+  const hayFiltros = useHayFiltros();
+  const [montaje, setMontaje] = useState(0);
+  const navegar = useNavigate();
+  const limpiar = () => { limpiarFiltros(); navegar(pathname, { replace: true }); setMontaje((n) => n + 1); };
   // grupo desplegado del submenú: al navegar se abre el de la vista actual (y se cierra en una vista sin grupo, como Resumen)
   const [grupoAbierto, setGrupoAbierto] = useState(null);
   useEffect(() => setGrupoAbierto(GRUPOS[vistaDe(pathname)?.vista?.[0]] || null), [pathname]);
@@ -154,13 +160,14 @@ export default function Layout() {
               </span>;
             })
             : sub.map(([to, l]) => <NavLink key={to} to={to} end>{l}</NavLink>)}
+          {hayFiltros && <button type="button" className="subnav-limpiar" onClick={limpiar} title="Los filtros de cada vista se mantienen al cambiar de menú. Esto vuelve los de esta vista a sus valores iniciales.">✕ Limpiar filtros</button>}
         </nav>
       </header>
       <AlarmaCartones />
       <main className="wrap">
         {error &&<p className="msg err" role="alert">No se pudo actualizar ({error}). Se muestran los últimos datos recibidos y se reintentará en el próximo ciclo.</p>}
         {clave ? <CambiarClave onListo={() => setClave(false)} />
-          : permitido ? <Outlet />
+          : permitido ? <Fragment key={montaje}><Outlet /></Fragment>
           : destino && destino !== pathname ? <Navigate to={destino} replace />
           : <p className="msg" style={{ marginTop: 24 }}>Tu rol ({usuario.rolAcceso}) no tiene vistas asignadas. Pide al administrador que te dé permisos.</p>}
       </main>

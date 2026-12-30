@@ -7,6 +7,7 @@ import { Kpis, Card, Cargando } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from '../control/Recepcion.jsx';
 import { N, css, dmy, fechaHora } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const chico = (v) => <span style={{ fontSize: 12.5 }}>{v || '—'}</span>;
 const $ = (v) => `$${N(Math.round(v || 0))}`;
@@ -39,8 +40,8 @@ const tablaMontos = (filas, titulo, alClic) => <TablaOrden filas={filas} inicial
   ['k', titulo, false, chico], ['n', 'Registros', true, N], ['emitido', 'Emitido', true, $], ['recuperado', 'Recuperado', true, $], ['pendiente', 'Pendiente', true, (v) => <b>{$(v)}</b>], ['pct', '% pendiente', true, pct]]} />;
 
 export default function Cobros({ ver360 }) {
-  const [f, setF] = useState({ desde: '', hasta: '', empresa: '', motivo: '', buscar: '' });
-  const [busca, setBusca] = useState('');
+  const [f, setF] = useRecordado('auditoria:cobros:filtros', { desde: '', hasta: '', empresa: '', motivo: '', buscar: '' });
+  const [busca, setBusca] = useState(() => f.buscar || '');
   const q = aQs(f);
   const d = useCarga(() => api.get(`/auditoria/cobros?${q}`), [q]);
   const r = d.data;

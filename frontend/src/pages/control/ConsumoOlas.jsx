@@ -7,6 +7,7 @@ import { Kpis, Card, Cargando } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, pctf, css, dmy } from '../../lib/fmt.js';
 import { TablaOrden, Barra } from './Recepcion.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const COLOR_CLASE = { A: '--teal', B: '--yellow', C: '--red' };
 const MOTIVO = { 'FALTA EN OSR': ['Falta en OSR', '--red'], 'BAJO EL MINIMO EN OSR': ['Bajo el mínimo', '--yellow'], 'Y PICKEADO FUERA DE OSR': ['"Y" fuera de OSR', '--blue'] };
@@ -30,9 +31,9 @@ function descargar(filas, nombre) {
 
 // SKU de la ola: demanda en cada CD (con el stock de ese CD debajo), buscador por SKU o descripción y filtro por depto
 function TablaSkus({ datos, cds, osr }) {
-  const [buscar, setBuscar] = useState('');
-  const [depto, setDepto] = useState('');
-  const [soloFalta, setSoloFalta] = useState(false);
+  const [buscar, setBuscar] = useRecordado('olas:skus:buscar', '');
+  const [depto, setDepto] = useRecordado('olas:skus:depto', '');
+  const [soloFalta, setSoloFalta] = useRecordado('olas:skus:soloFalta', false);
   const deptos = [...new Set(datos.lista.map((x) => x.depto))].sort((a, b) => a.localeCompare(b));
   const b = buscar.trim().toUpperCase();
   const filas = datos.lista.filter((x) => (!depto || x.depto === depto) && (!soloFalta || x.faltante > 0) && (!b || x.sku.toUpperCase().includes(b) || x.desc.toUpperCase().includes(b)))
@@ -72,8 +73,8 @@ function TablaSkus({ datos, cds, osr }) {
 }
 
 export default function ConsumoOlas({ filtros, salida = null, cargaId }) {
-  const [minOsr, setMinOsr] = useState('');
-  const [incluirY, setIncluirY] = useState(false);
+  const [minOsr, setMinOsr] = useRecordado('olas:consumo:minOsr', '');
+  const [incluirY, setIncluirY] = useRecordado('olas:consumo:incluirY', false);
   const [ver, setVer] = useState(() => { try { return localStorage.getItem('olasConsumoVer') || 'u'; } catch { return 'u'; } });
   const elegir = (v) => { setVer(v); try { localStorage.setItem('olasConsumoVer', v); } catch { /* sin almacenamiento */ } };
   const [r, setR] = useState(null);

@@ -86,7 +86,7 @@ function Agenda({ d, depto, setDepto }) {
 function Cumplimiento({ qs }) {
   const [metodo, setMetodo] = useState('');
   const [dias, setDias] = useState(2);
-  const [estado, setEstado] = useState('');
+  const [estado, setEstado] = useRecordado('agendamiento:cumplimiento:estado', '');
   const d = useCarga(() => api.get(`/agenda/cumplimiento?${qs}&${new URLSearchParams({ metodo, dias })}`), [qs, metodo, dias]);
   if (!d.data) return <Cargando error={d.error} />;
   const r = d.data;
@@ -138,7 +138,7 @@ function Cumplimiento({ qs }) {
 
 function Variacion({ qs, versiones, carga }) {
   const [base, setBase] = useState('');
-  const [tipo, setTipo] = useState('');
+  const [tipo, setTipo] = useRecordado('agendamiento:variacion:tipo', '');
   const d = useCarga(() => api.get(`/agenda/variacion?${qs}&${new URLSearchParams({ base })}`), [qs, base]);
   if (!d.data) return <Cargando error={d.error} />;
   const r = d.data;
@@ -201,7 +201,7 @@ export default function Agendamiento() {
   const { puede } = useApp();
   const [vista, setVista] = useRecordado('agendamiento:vista', 'agenda');
   const [f, setF] = useRecordado('agendamiento:filtros', { carga: '', desde: '', hasta: '', flujo: '', origen: '', local: LOCAL_DEF, depto: '', buscar: '' });
-  const [busca, setBusca] = useState('');
+  const [busca, setBusca] = useState(() => f.buscar || '');
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
   const d = useCarga(() => api.get(`/agenda?${qs}`), [qs]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });

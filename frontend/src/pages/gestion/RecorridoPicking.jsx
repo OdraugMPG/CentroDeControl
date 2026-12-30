@@ -234,7 +234,7 @@ export default function RecorridoPicking() {
   const [orden, setOrden] = useState(['picks', -1]);
   const [r, setR] = useState(null);
   const [cargando, setCargando] = useState(false);
-  const [buscar, setBuscar] = useState('');
+  const [buscar, setBuscar] = useRecordado('recorrido:buscar', '');
   const detRef = useRef(null);
 
   useEffect(() => { if (op && !f.fecha) setF({ ...f, fecha: op.hasta ? diaAntes(op.hasta) : '' }); }, [op]);

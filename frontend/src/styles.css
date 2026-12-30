@@ -910,3 +910,27 @@ tfoot tr.fila-total td{border-top:2px solid var(--ink);font-weight:700;border-bo
 .ctl-falta{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.15}
 .ctl-falta small{font-size:11px;color:var(--muted);white-space:nowrap}
 .av-zona{border-left:4px solid var(--c);padding:2px 8px;font-weight:600}
+
+/* Limpiar filtros recordados de la vista abierta (barra de vistas) */
+.subnav-limpiar{margin-left:auto;align-self:center;flex:none;border:1px solid var(--line);background:transparent;color:var(--muted);font:inherit;font-size:12.5px;padding:3px 10px;border-radius:999px;white-space:nowrap;cursor:pointer}
+.subnav-limpiar:hover{color:var(--ink);border-color:var(--muted)}
+
+/* Stock general · dispersión de SKU dentro del CD y consolidación */
+.disp{margin-top:18px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.disp-graf{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:12px}
+.disp-panel{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.disp-panel h4{margin:0 0 8px;font-size:14px}.disp-panel h4 small{font-weight:400;color:var(--muted);margin-left:6px}
+.disp-bars{display:flex;flex-direction:column;gap:8px}
+.disp-fila{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:center}
+.disp-nivel{font-size:13px;font-weight:600;display:flex;gap:6px;align-items:center}.disp-nivel span{color:var(--muted)}
+.disp-pares{display:flex;flex-direction:column;gap:3px}
+.disp-barra{display:flex;align-items:center;gap:6px;height:16px}
+.disp-barra i{display:block;height:12px;min-width:2px;border-radius:0 4px 4px 0}
+.disp-barra b{font-size:12.5px;font-variant-numeric:tabular-nums}
+.disp-leyenda{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:4px}
+.disp-leyenda i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.disp-oport{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px;align-items:stretch}
+.disp-oport-t{display:flex;align-items:center;font-weight:700;font-size:14px;padding:10px 12px;border-radius:8px;background:var(--blue);color:#fff}
+.disp-oport-i{display:flex;flex-direction:column;padding:8px 12px;border:1px solid var(--line);border-radius:8px}
+.disp-oport-i b{font-size:22px;line-height:1.1}.disp-oport-i span{font-size:12.5px}.disp-oport-i small{color:var(--muted);font-size:11.5px;margin-top:2px}
+@media (max-width:560px){.disp-fila{grid-template-columns:1fr}}

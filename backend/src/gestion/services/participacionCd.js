@@ -617,7 +617,7 @@ export async function archivoParticipacion(params = {}) {
   const encSku = ['SKU', 'Descripción', 'Cod. depto', 'Depto', 'Temporada', 'Clase', 'Unid. vendidas', `Unid. ${cdObj}`, 'Unid. otros CD', 'CD principal', 'Estado', 'Logística OSR', `Stock ${cdObj}`, `Stock fuera ${cdObj}`];
   const fila = (x) => [x.sku, x.desc, x.cod, nomDep.get(x.dkey) || x.dkey, NOM_TEMP[x.temp], x.b?.matriz || '', x.u, x.uObj, x.otros, x.cdPrincipal, x.estado, x.b?.log || '', x.b ? x.b.osr : '', x.b ? x.b.fuera : ''];
   const sel = [[...encSku, 'Acumulado', `% ${cdObj} acumulado`], ...sim.sel.map((x) => [...fila(x), x.acum, r1(x.pctAcum)])];
-  const otros = [[...encSku, 'Seleccionado'], ...d.skus.filter((x) => x.otros > 0).sort((a, b) => b.otros - a.otros).map((x) => [...fila(x), d.selSet.has(x.sku) ? 'SI' : ''])];
+  const otros = [[...encSku, 'Seleccionado'], ...d.skus.filter((x) => x.otros > 0 && (!params.estado || x.estado === params.estado)).sort((a, b) => b.otros - a.otros).map((x) => [...fila(x), d.selSet.has(x.sku) ? 'SI' : ''])];
   const dia = [[d.fechaBase === 'salida' ? 'Fecha salida' : 'Fecha picking', 'Unidades', ...cdsCol.map((c) => `Unid. ${c}`), `% ${cdObj}`], ...d.porDia.map((x) => [x.fecha, x.u, ...cdsCol.map((c) => x.porCd[c] || 0), r1(x.pct)])];
   const anchos = [12, 40, 9, 26, 7, 11, 11, 11, 12, 22, 12, 11, 12, 11, 11];
   return {

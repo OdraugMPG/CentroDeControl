@@ -277,6 +277,11 @@ export async function archivoSimTraspaso(p = {}) {
   const orig = Array.isArray(p.tiendas) && p.tiendas.length ? p.tiendas.join(' | ') : 'Todos los orígenes';
   const cds = Array.isArray(p.cds) && p.cds.length ? p.cds.join(', ') : 'Todos los CD';
   const t = r.tot, cub = t.qty ? t.cubre / t.qty : 0;
+  // mismos filtros de la tabla de la pantalla (estado, clase, antigüedad y búsqueda): se aplican a las hojas de detalle
+  const bq = up(p.buscar || '');
+  const filtroTabla = [p.estado && `Estado ${p.estado}`, p.matriz && `Clase ${p.matriz}`, p.antig && `Antigüedad ${p.antig}`, bq && `Búsqueda «${p.buscar}»`].filter(Boolean).join(' · ');
+  const L = filtroTabla ? r.lista.filter((x) => (!r.modoOsr || x.stock > 0) && (!p.estado || x.estado === p.estado) && (!p.matriz || (x.matriz || 'Sin clase') === p.matriz)
+    && (!p.antig || x.tramoAlm === p.antig) && (!bq || x.sku.includes(bq) || up(x.desc).includes(bq))) : r.lista;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Centro de Control'; wb.created = new Date();
 
@@ -289,7 +294,7 @@ export async function archivoSimTraspaso(p = {}) {
   R.getCell('A2').font = { size: 10, color: { argb: `FF${TENUE}` } };
   // filtros aplicados
   let f = 4;
-  for (const [k, v] of [['Origen (Tienda · Tda)', orig], ['CD de donde sale', cds], ...(r.sale ? [['Vista', `Solo los SKU que en el plan salen de ${r.sale} (hoja «Por SKU» y tablas por clase y antigüedad)`]] : []), ['Cantidad solicitada', `Columna V «${r.nomSolicitado}»`]]) {
+  for (const [k, v] of [['Origen (Tienda · Tda)', orig], ['CD de donde sale', cds], ...(filtroTabla ? [['Filtros de la tabla', `${filtroTabla} (hojas «Por SKU», plan y sin stock)`]] : []), ...(r.sale ? [['Vista', `Solo los SKU que en el plan salen de ${r.sale} (hoja «Por SKU» y tablas por clase y antigüedad)`]] : []), ['Cantidad solicitada', `Columna V «${r.nomSolicitado}»`]]) {
     R.getCell(f, 1).value = k; R.getCell(f, 1).font = { bold: true, color: { argb: `FF${TENUE}` } };
     R.mergeCells(f, 2, f, 8); R.getCell(f, 2).value = v; f++;
   }
@@ -367,17 +372,17 @@ export async function archivoSimTraspaso(p = {}) {
     ['Ubicaciones a visitar', 11, F_N], ['Ubicaciones con stock', 11, F_N], ['Costo solicitado', 13, F_M], ['Antigüedad', 10, F_N], ['Rango', 10], ['Estado (base)', 10], ['Propuesta remate', 11], ['Revisión', 10], ['Marca TOP/NO ENVIAR', 12],
     [`ABC${r.cdUnico || r.sale ? ` (${r.cdUnico || r.sale})` : ''}`, 8], ['XYZ', 8], ['ABC-XYZ', 9], ['Ámbito de la clase', 13], ['Último almacenamiento', 13], ['Días desde el último almac.', 11, F_N], ['Fuente de la fecha', 10],
     ...(r.sale ? [[`Sale de ${r.sale} (u.)`, 11, F_N]] : []), ...(r.vistaOsr ? [['Totes OSR', 9, F_N], ['Compartimentos OSR', 11, F_N], ['Unidades OSR (KiSoft)', 11, F_N], ['Almacenamiento más antiguo OSR', 13]] : [])],
-  r.lista.filter((x) => !r.sale || x.toma[r.sale]).sort((a, z) => z.falta - a.falta || z.qty - a.qty).map((x) => [x.sku, x.desc, x.depto, x.temporada, x.marca, x.origenes.join(' | '), x.qty, x.stockTienda, ...r.cdsBase.map((cd) => x.unidades[cd] || 0),
+  L.filter((x) => !r.sale || x.toma[r.sale]).sort((a, z) => z.falta - a.falta || z.qty - a.qty).map((x) => [x.sku, x.desc, x.depto, x.temporada, x.marca, x.origenes.join(' | '), x.qty, x.stockTienda, ...r.cdsBase.map((cd) => x.unidades[cd] || 0),
     x.stock, x.cubre, x.falta, x.sobra, x.estado, x.nPlan, x.nUbic, Math.round(x.costo), x.antig, x.rango, x.estadoBase, x.propuesta, x.revision, x.top,
     x.abc, x.xyz, x.matriz, x.ambitoAbc, x.ultAlm ? new Date(`${x.ultAlm}T12:00:00Z`) : '', x.diasAlm ?? '', x.fuenteAlm,
     ...(r.sale ? [x.toma[r.sale] || 0] : []), ...(r.vistaOsr ? [x.totesOsr, x.compOsr, x.qtyOsr, x.primAlm ? new Date(`${x.primAlm}T12:00:00Z`) : ''] : [])]));
   // ---- Plan de extracción
   hojaDetalle(wb, 'Plan de extracción', 'Plan de extracción por ubicación (ordenado por CD, piso y ubicación para el recorrido)', [
     ['CD', 10], ['Piso', 10], ['Zona pasillo', 12], ['Ubicación', 18], ['SKU', 13], ['Descripción', 34], ['Tomar', 9, F_N], ['Unidades en la ubicación', 12, F_N], ['Solicitado del SKU', 11, F_N]],
-  r.lista.flatMap((x) => x.plan.map((u) => ({ ...u, sku: x.sku, desc: x.desc, sol: x.qty })))
+  L.flatMap((x) => x.plan.map((u) => ({ ...u, sku: x.sku, desc: x.desc, sol: x.qty })))
     .sort((a, z) => cmp(a.cd, z.cd) || cmp(a.piso, z.piso) || cmp(a.zp, z.zp) || cmp(a.ubic, z.ubic))
     .map((u) => [u.cd, u.piso, u.zp, u.ubic, u.sku, u.desc, u.tomar, u.qty, u.sol]));
-  const sinPlan = r.lista.filter((x) => !x.plan.length);
+  const sinPlan = L.filter((x) => !x.plan.length);
   if (sinPlan.length) hojaDetalle(wb, 'Sin stock', 'SKU solicitados sin stock en la Base', [['SKU', 13], ['Descripción', 34], ['Depto', 22], ['Solicitado', 11, F_N], ['Origen (Tienda · Tda)', 28]],
     sinPlan.map((x) => [x.sku, x.desc, x.depto, x.qty, x.origenes.join(' | ')]));
 

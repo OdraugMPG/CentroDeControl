@@ -67,7 +67,7 @@ function PorDia({ dias, med, cdOsr }) {
 }
 
 function Picking({ r }) {
-  const [med, setMed] = useState('u');
+  const [med, setMed] = useRecordado('headcountOsr:picking:medida', 'u');
   const O = r.osr, F = r.fuera;
   const y = r.porLog.find((g) => g.log === 'Y');
   // apertura de lo que sale fuera del OSR por Logística OSR (cuando el filtro deja más de un grupo)

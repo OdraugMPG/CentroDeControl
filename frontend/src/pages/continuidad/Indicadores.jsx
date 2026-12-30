@@ -6,6 +6,7 @@ import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { Indice } from './Panel.jsx';
 import { N, css, ymd, sum } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const pc = v => v === null || v === undefined ? '—' : `${v}%`;
 
@@ -19,7 +20,7 @@ function TablaResumen({ filas, primera, extra = [] }) {
 
 export default function Indicadores() {
   const { meta } = useApp();
-  const [dias, setDias] = useState(30);
+  const [dias, setDias] = useRecordado('indicadores:dias', 30);
   const hasta = meta?.fechaOperativa || ymd(new Date());
   const desde = ymd(new Date(new Date(hasta + 'T12:00:00').getTime() - dias * 86400000));
   const d = useCarga(async () => {
@@ -46,7 +47,7 @@ export default function Indicadores() {
       <Kpis items={[['Entregas de turno', ind.entregas], ['Confirmadas', pc(ind.pctConfirmadas)], ['Confirmadas a tiempo', pc(ind.pctATiempo), ind.pctATiempo !== null && ind.pctATiempo < 80 ? 'warn' : ''],
         ['Minutos promedio para confirmar', ind.minPromedio ?? '—'], ['Cumplimiento de compromisos', pc(ind.pctTareas), ind.pctTareas !== null && ind.pctTareas < 85 ? 'warn' : ''],
         ['Traspasadas al turno siguiente', ind.traspasadas, ind.traspasadas ? 'warn' : ''], ['Traspasadas 2 veces o más', ind.reincidentes, ind.reincidentes ? 'warn' : '']]} />
-      <div className="grid">
+      {meta.causasDesvio && <div className="grid">
         <Card className="s7" title="Causas de incumplimiento productivo" hint="Unidades de brecha registradas en los cierres de turno, por causa (Pareto).">
           {porCausa.length ? <Grafico label="Pareto de causas" datos={{ labels: porCausa.map(x => x[0]), datasets: [
             { type: 'line', label: '% acumulado', data: porCausa.map(x => Math.round((acc += x[1]) / Math.max(1, tot) * 100)), borderColor: css('--ink'), backgroundColor: css('--ink'), yAxisID: 'y2', pointRadius: 3 },
@@ -62,7 +63,7 @@ export default function Indicadores() {
               <td>{Object.entries(j.causas).sort((a, b) => b[1] - a[1])[0]?.[0]}</td></tr>)}</tbody>
           </table></div>
         </Card>
-      </div>
+      </div>}
       <Card title="Compromisos por turno"><TablaResumen primera="Turno" filas={ind.porTurno.map(r => ({ ...r, k: r.turno }))} /></Card>
       <Card title="Compromisos por responsable"><TablaResumen primera="Nombre" filas={ind.porPersona.map(r => ({ ...r, k: r.nombre }))} extra={[['Rol', r => r.rol], ['Turno', r => r.turno]]} /></Card>
       <Card title="Compromisos por categoría"><TablaResumen primera="Categoría" filas={ind.porCategoria.map(r => ({ ...r, k: r.categoria }))} /></Card>

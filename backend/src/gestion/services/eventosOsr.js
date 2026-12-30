@@ -213,7 +213,8 @@ const R = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const filaSim = (x) => [x.rank, x.sku, x.desc, x.depto, x.categoria, x.matriz, x.ventas, x.stock, x.osr, R(x.dBase, 2), R(x.fEv, 2), R(x.dDia, 2), R(x.dPer, 1),
   x.cob === null ? '' : R(x.cob, 1), x.riesgo, x.eleg ? 'SI' : 'NO', x.prior ? 'SI' : 'NO', x.sug, x.falt, x.prioridad ? `PRIORIDAD ${x.prioridad}` : '', R(x.score, 4)];
 
-export async function archivoEvento({ clave, escenario = 'Base' } = {}) {
+export async function archivoEvento({ clave, escenario = 'Base', riesgo = '', soloTop = false, categoria = '' } = {}) {
+  const top = soloTop === true || soloTop === '1' || soloTop === 'true';   // mismos filtros de la tabla de la pantalla
   const ctx = await contexto();
   const esc = ESCENARIOS.includes(escenario) ? escenario : 'Base';
   const r = simular(ctx, buscarEvento(ctx.cfg, clave), esc);
@@ -221,7 +222,7 @@ export async function archivoEvento({ clave, escenario = 'Base' } = {}) {
     [`${r.evento} | Escenario ${esc}`],
     [`Ventana ${fmtFecha(r.inicio)} a ${fmtFecha(r.fin)} | Horizonte ${r.horizonte} días | Iniciar preparación ${fmtFecha(r.inicioPrep)} | Generado ${fmtFecha(hoyIso())}`],
     [`SKU elegibles OSR con venta: ${r.elegibles} | Top ${r.topN} en riesgo de quiebre: ${r.quiebreTop} | Unidades sugeridas en OSR (top): ${r.sugTop} | Faltante por subir al OSR (top): ${r.faltTop}`],
-    ENC_SIM, ...r.out.map(filaSim),
+    ENC_SIM, ...r.out.filter((x) => (!riesgo || x.riesgo === riesgo) && (!top || x.prioridad) && (!categoria || x.categoria === categoria)).map(filaSim),
   ];
   return { buffer: libro([[`SIM_${r.clave}_${esc.slice(0, 4)}`.slice(0, 31), aoa, [6, 14, 40, 24, 20, 8, 10, 10, 10, 10, 9, 10, 10, 10, 11, 9, 9, 11, 10, 13, 12]]]),
     nombre: `Simulacion_${r.clave}_${esc}_${hoyIso()}.xlsx` };

@@ -9,6 +9,7 @@ import Grafico from '../../components/Grafico.jsx';
 import { TablaOrden } from './Recepcion.jsx';
 import SelDeptos from '../gestion/SelDeptos.jsx';
 import { N, css } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const COLOR = { pickdrop: '--red', medias: '--yellow', transito: '--violet', descuadre: '--blue', ina: '--slate', mermaina: '--teal', paletizado: '--teal', recibido: '--teal',
   salida: '--green', dividido: '--green', sinmov: '--slate', anterior: '--slate', otro: '--green' };
@@ -123,8 +124,8 @@ function Ficha({ q: buscar, cerrar }) {
 }
 
 export default function TrackingAlmacenar({ extra }) {
-  const [f, setF] = useState(VACIO);
-  const [busca, setBusca] = useState('');
+  const [f, setF] = useRecordado('porAlmacenar:tracking:filtros', VACIO);
+  const [busca, setBusca] = useRecordado('porAlmacenar:tracking:busca', '');
   const [medida, setMedida] = useState(() => { try { return localStorage.getItem('tracking:medida') || 'costo'; } catch { return 'costo'; } });
   const [ficha, setFicha] = useState('');
   const refFicha = useRef(null);

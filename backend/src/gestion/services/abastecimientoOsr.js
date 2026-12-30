@@ -668,6 +668,17 @@ export async function archivoAbastecimiento(params = {}) {
   const incluir = params.incluirNoAptos === true || params.incluirNoAptos === '1';
   const ab = abastecer(r.detalle, r.noAptos, incluir, ssDe(params), minDe(params));
   const rc = await recallOsr(r.detalle, ab.req, umbralDe(params));
+  // mismos filtros de la pantalla (depto, uno o varios, y estado): se aplican a las hojas de detalle, igual que en la simulación
+  const deps = new Set(txt(params.depto).split('|').map((x) => x.trim()).filter(Boolean)), est = txt(params.estado);
+  const enDep = (x) => !deps.size || deps.has(x.cat.nom);
+  const detF = r.detalle.filter((x) => enDep(x) && (!est || x.estado === est));
+  const noF = r.noAptos.filter((x) => enDep(x) && (!est || x.impacto === est));
+  const req = ab.req.filter((q2) => enDep(q2.x) && (!est || q2.estado === est));
+  const skusReq = new Set(req.map((q2) => q2.x.sku));
+  const pickF = ab.picking.filter((l) => skusReq.has(l.sku));
+  const rcF = rc.filas.filter((x) => !deps.size || deps.has(x.depto));
+  const sumR = (k) => req.reduce((s, q2) => s + (q2[k] || 0), 0);
+  const filtrado = deps.size > 0 || !!est;
   const { g, conf } = r, gen = `Generado ${fmtFecha(hoyIso())}`, pc = (v) => `${Math.round(v * 1000) / 10}%`;
   const R1 = (v) => Math.round(v * 10) / 10;
 
@@ -719,14 +730,14 @@ export async function archivoAbastecimiento(params = {}) {
   const det = [
     ['Prioridad', 'Departamento', 'SKU', 'Descripción', 'ABC', 'XYZ', 'ABC-XYZ', 'Ventas mes', 'Sell-through mes', 'Confianza XYZ', 'Particip. en depto', 'Motivo apto OSR', 'Stock en OSR',
       'Stock fuera OSR', 'Meta ideal', 'Meta OSR (unid.)', 'Carga previa', 'Subir antes del evento', 'Reponer durante evento', 'Excedente en OSR', 'Estado'],
-    ...(r.detalle.length ? r.detalle.map((x) => [x.prioridad, x.cat.nom, x.sku, x.desc, x.abc, x.xyz, x.matriz, x.vta, x.st, x.peso, x.partic, x.motivo, x.osr, x.fuera,
+    ...(detF.length ? detF.map((x) => [x.prioridad, x.cat.nom, x.sku, x.desc, x.abc, x.xyz, x.matriz, x.vta, x.st, x.peso, x.partic, x.motivo, x.osr, x.fuera,
       R1(x.ideal), x.meta, x.previa, x.antes, x.durante, x.exced, x.estado]) : [['No hay SKU aptos OSR en los departamentos de la proyección.']]),
   ];
 
   const no = [
     ['Prioridad', 'Departamento', 'SKU', 'Descripción', 'ABC', 'XYZ', 'ABC-XYZ', 'Ventas mes', '% venta del depto', 'Unid. proyectadas atribuibles', 'Stock total', 'Stock en OSR',
       'LOGISTICA_OSR', 'Aporte potencial a meta OSR', 'Impacto', 'Recomendación'],
-    ...(r.noAptos.length ? r.noAptos.map((x) => [x.prioridad, x.cat.nom, x.sku, x.desc, x.abc, x.xyz, x.matriz, x.vta, x.pctVenta, Math.round(x.unAtr), x.qty, x.osr,
+    ...(noF.length ? noF.map((x) => [x.prioridad, x.cat.nom, x.sku, x.desc, x.abc, x.xyz, x.matriz, x.vta, x.pctVenta, Math.round(x.unAtr), x.qty, x.osr,
       x.log || '(vacío)', Math.round(x.potAl), x.impacto, x.recomendacion]) : [['Todos los SKU de los departamentos proyectados son aptos para OSR.']]),
   ];
 
@@ -738,8 +749,9 @@ export async function archivoAbastecimiento(params = {}) {
     [],
     ['Prioridad', 'Departamento', 'SKU', 'Descripción', 'ABC-XYZ', 'Tipo', 'Meta OSR (unid.)', 'Stock en OSR (unid.)', 'Subir antes del evento (unid.)', 'Reponer durante evento (unid.)',
       'Total a abastecer (unid.)', 'Stock fuera OSR (unid.)', 'Asignado desde ubicaciones (unid.)', 'Bajo el mínimo a trasladar (unid.)', 'Retenido por stock de seguridad (unid.)', 'Faltante (unid.)', 'Ubicaciones origen', 'Estado'],
-    ...ab.req.map((q2) => [q2.prioridad, q2.x.depto, q2.x.sku, q2.x.desc, q2.x.matriz, q2.tipo, q2.meta, q2.x.osr, q2.antes, q2.durante, q2.total, q2.x.fuera, q2.asignado, q2.descartado, q2.retenido, q2.faltante, q2.nUb, q2.estado]),
-    ['TOTAL', '', '', '', '', '', ab.req.reduce((s, q2) => s + q2.meta, 0), ab.req.reduce((s, q2) => s + q2.x.osr, 0), t.antes, t.durante, t.total, ab.req.reduce((s, q2) => s + q2.x.fuera, 0), t.asignado, t.descartado, t.retenido, t.faltante, ab.req.reduce((s, q2) => s + q2.nUb, 0), ''],
+    ...req.map((q2) => [q2.prioridad, q2.x.depto, q2.x.sku, q2.x.desc, q2.x.matriz, q2.tipo, q2.meta, q2.x.osr, q2.antes, q2.durante, q2.total, q2.x.fuera, q2.asignado, q2.descartado, q2.retenido, q2.faltante, q2.nUb, q2.estado]),
+    ['TOTAL', '', '', '', '', '', req.reduce((s, q2) => s + q2.meta, 0), req.reduce((s, q2) => s + q2.x.osr, 0), filtrado ? sumR('antes') : t.antes, filtrado ? sumR('durante') : t.durante, filtrado ? sumR('total') : t.total, req.reduce((s, q2) => s + q2.x.fuera, 0),
+      filtrado ? sumR('asignado') : t.asignado, filtrado ? sumR('descartado') : t.descartado, filtrado ? sumR('retenido') : t.retenido, filtrado ? sumR('faltante') : t.faltante, req.reduce((s, q2) => s + q2.nUb, 0), filtrado ? `Filtro: ${[...deps].join(', ')}${est ? ` · ${est}` : ''}` : ''],
     [],
     ["Cómo leer: 'Total a abastecer' = unidades que deben llegar al OSR para cumplir la meta del SKU (antes del evento + reposición durante el evento). 'Faltante' = unidades que no existen hoy fuera del OSR: requieren compra, tránsito o redistribución. La lista de traslado ubicación por ubicación está en AB_Picking."],
   ];
@@ -750,9 +762,9 @@ export async function archivoAbastecimiento(params = {}) {
     [incluir && ab.req.some((q2) => q2.tipo === TIPOS.HABILITAR) ? "Las líneas con Tipo 'REQUIERE HABILITAR OSR' solo se mueven después de habilitar el SKU en LOGISTICA_OSR." : ''],
     [],
     ['Nro', 'Ola', 'CD origen', 'Ubicación origen', 'SKU', 'Descripción', 'Departamento', 'ABC-XYZ', 'Tipo', 'Unid. a mover', 'Stock en ubicación al retirar', 'Saldo en ubicación', 'Prioridad SKU', 'Movido (SI/NO)'],
-    ...(ab.picking.length ? ab.picking.map((l) => [l.nro, l.ola, l.cd, l.ubic, l.sku, l.desc, l.depto, l.matriz, l.tipo, l.unidades, l.stockAntes, l.saldo, l.prioridad, ''])
+    ...(pickF.length ? pickF.map((l) => [l.nro, l.ola, l.cd, l.ubic, l.sku, l.desc, l.depto, l.matriz, l.tipo, l.unidades, l.stockAntes, l.saldo, l.prioridad, ''])
       : [['No hay stock fuera del OSR para los SKU requeridos: todo el requerimiento queda como faltante (ver AB_Resumen).']]),
-    ...(ab.picking.length ? [['TOTAL', '', '', '', '', '', '', '', '', t.asignado]] : []),
+    ...(pickF.length ? [['TOTAL', '', '', '', '', '', '', '', '', filtrado ? pickF.reduce((s, l) => s + (l.unidades || 0), 0) : t.asignado]] : []),
   ];
 
   const rec = [
@@ -760,7 +772,7 @@ export async function archivoAbastecimiento(params = {}) {
     [`SKU: ${rc.skus}  ·  Stock en OSR tras el traslado: ${Math.round(rc.post)}  ·  Unidades que se extraen: ${Math.round(rc.libera)}${rc.totes !== null ? `  ·  Totes que se desocupan (estimado, ${rc.conTotes} SKU con distribución): ${Math.round(rc.totes)}` : ''}  |  ${gen}`],
     [],
     ['SKU', 'Descripción', 'Departamento', 'ABC-XYZ', 'Stock en OSR hoy', 'Traslado al OSR', 'Stock en OSR tras el traslado', 'Meta OSR (extracción proyectada)', '% de extracción', 'Queda en OSR al final', 'Unid. por tote', 'Totes que se desocupan'],
-    ...rc.filas.map((x) => [x.sku, x.desc, x.depto, x.matriz, x.osr, x.traslado, x.post, x.meta, Math.round(x.ext * 1000) / 10, x.queda, x.porTote ? R1(x.porTote) : '', x.totes !== null ? R1(x.totes) : '']),
+    ...rcF.map((x) => [x.sku, x.desc, x.depto, x.matriz, x.osr, x.traslado, x.post, x.meta, Math.round(x.ext * 1000) / 10, x.queda, x.porTote ? R1(x.porTote) : '', x.totes !== null ? R1(x.totes) : '']),
     [],
     ['Cómo leer: estos SKU vacían buena parte de su espacio durante el evento; ese espacio puede reservarse para reponer o ingresar más stock sin arriesgar la capacidad del OSR.'],
   ];

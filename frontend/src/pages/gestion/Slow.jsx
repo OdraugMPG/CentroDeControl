@@ -108,7 +108,7 @@ function ValidarListado() {
         <div className="row" style={{ gap: 8 }}>
           <IrACarga id="slow" etiqueta={hay ? 'Reemplazar listado (en Datos)' : 'Cargar listado (en Datos)'} />
           {hay && <button className="btn sm" onClick={quitar}>Quitar</button>}
-          {hay && <a className="btn primary" href={urlApi('/api/slow/validar/excel')}>Exportar a Excel</a>}
+          {hay && <a className="btn primary" href={urlApi('/api/slow/validar/excel' + qs(f))}>Exportar a Excel</a>}
         </div>
       </div>
       <p className="note" style={{ marginTop: -2 }}>Carga un Excel con las columnas <b>SKU</b> y <b>QTY</b> (si no tiene encabezados: columna A = SKU, B = QTY; los SKU repetidos se suman). Se cruza con la Base de stock vigente{hay ? ` (${fFecha(String(r.carga.fecha).slice(0, 10))})` : ''}: stock por CD, ubicaciones y diferencia contra el QTY del listado.</p>

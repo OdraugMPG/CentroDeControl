@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, qs, urlApi } from './api.js';
 import { useCarga, Tiles } from './ui.jsx';
 import TablaTareas from './TablaTareas.jsx';
+import { useRecordado } from '../../lib/recordar.js';
 
 const SUMAS = ['tareas', 'ejecutadas', 'parciales', 'noEjecutadas', 'pendientes', 'uAsig', 'uReal'];
 /** Suma los KPI de varios CD/turnos y recalcula los cumplimientos (igual que acumular() del backend). */
@@ -12,8 +13,8 @@ function sumarKpi(lista) {
 
 export default function MiTurno({ fecha }) {
   const [est] = useCarga(() => api.get('/api/estado' + qs({ fecha })), [fecha]);
-  const [sup, setSup] = useState('');
-  const [cdSel, setCdSel] = useState('');   // '' = todos los CD del supervisor
+  const [sup, setSup] = useRecordado('gd:miTurno:supervisor', '');
+  const [cdSel, setCdSel] = useRecordado('gd:miTurno:cd', '');   // '' = todos los CD del supervisor
   // asignaciones CD/turno de cada supervisor (Configuración: sup_t1..sup_t3 de cada CD activo)
   const asig = new Map();
   (est?.cds || []).filter((c) => c.activo).forEach((c) => [1, 2, 3].forEach((t) => {

@@ -7,6 +7,7 @@ import { api, qs, API_URL } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead, SelectorTurno, useTurnoSel, Segmentador } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { N, hh, hhmm, css, dmy, fechaHora } from '../../lib/fmt.js';
+import { useRecordado } from '../../lib/recordar.js';
 
 const COLOR_ZONA = { DZI: '--blue', ALM: '--violet', DZD: '--teal', '0INA': '--yellow', Otras: '--slate', Total: '--slate' };
 const FILTROS = [['zona', 'Zona'], ['origen', 'Origen'], ['responsable', 'Responsable'], ['cdDesde', 'CD desde']];
@@ -15,7 +16,7 @@ const signo = (v) => (v > 0 ? `+${N(v)}` : N(v));
 
 export default function AvancePendiente({ pestañas }) {
   const { fecha, turno, set } = useTurnoSel({ permitirDia: true });
-  const [sel, setSel] = useState({});
+  const [sel, setSel] = useRecordado('avancePendiente:filtros', {});
   const f = Object.fromEntries(Object.entries(sel).filter(([, s]) => s.size).map(([k, s]) => [k, [...s]]));
   const fj = JSON.stringify(f);
   const consulta = qs({ fecha, turno, ...(fj !== '{}' ? { f: fj } : {}) });
