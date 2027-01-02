@@ -88,6 +88,9 @@ Plantilla completa en `backend/.env.example`. **El `.env` no se versiona** y sol
 | `KISOFT_CARPETA` | No | Carpeta de los reportes de KiSoft (defecto `C:\CENCOSUD\Warehouse_Capacity`) |
 | `KISOFT_PROVIDER`, `KISOFT_SERVER` | No | Datos de la ventana de login de KiSoft (no son secretos) |
 | `ALM_SQL_*`, `PEND_SQL_*`, `PICK_SQL_*`, `TRASP_*`, `INV_SQL_*`, `CTL_SQL_*`, `OLAS_SQL_*` | No | Cambian base o vista de cada fuente; vacías usan el valor por defecto |
+| `CD_OSR` | No | Nombre del CD automatizado en la Base de stock (defecto `OSR`) |
+| `PG_BIN` | No | Carpeta `bin` del cliente de PostgreSQL si `pg_dump` / `pg_restore` no están en el PATH (p. ej. `C:\Program Files\PostgreSQL\16\bin`) |
+| `RESPALDOS_MANTENER` | No | Cuántos respaldos conserva `db:respaldar` (defecto 14) |
 
 Los valores de servidores, bases y vistas que funcionan hoy los entrega el dueño funcional de la aplicación (sin claves). Las claves las define TI con sus propias cuentas de servicio.
 
@@ -107,7 +110,7 @@ Scripts incluidos (usan `DATABASE_URL` del `.env` del equipo donde se ejecutan):
 2. En el servidor: crear la base vacía (`createdb`), detener el servicio y ejecutar `npm run db:restaurar --prefix backend -- <archivo.dump> --si`.
 3. Iniciar el servicio. Desde ese momento, **la base oficial es la del servidor**.
 
-Probado con el respaldo real (1.4 GB): la restauración en una base vacía terminó sin errores en ~19 minutos, con las mismas 105 tablas, 90 migraciones y usuarios que la base original.
+Probado con el respaldo real (1.4 GB): la restauración en una base vacía terminó sin errores en ~19 minutos, con las mismas 105 tablas, 90 migraciones y usuarios que la base original. Las migraciones posteriores (a la fecha, hasta la `094`) se aplican solas al arrancar el servicio, tanto en una base restaurada como en una nueva.
 
 **Respaldo diario recomendado** (tarea programada, 02:00):
 
@@ -179,3 +182,14 @@ El script respalda la base, hace `git pull`, instala dependencias, compila la we
 - [ ] Decisión sobre los robots (sección 7)
 - [ ] Respaldo diario programado
 - [ ] Responsable de TI del servicio
+
+## 11. Puesta en marcha funcional (dueño funcional, después de instalar)
+
+No requiere a TI; se hace en la web con un usuario administrador. Se deja aquí para que la entrega quede completa.
+
+| Paso | Dónde | Detalle |
+|---|---|---|
+| Personas externas | Administración → Configuración | Registrar a cada Jefe de Operaciones, Jefe de Turno y Supervisor de empresa externa con su empresa, turno y CD, y los turnos que opera cada empresa |
+| Usuarios externos | Administración → Usuarios | Crear el usuario con el rol **Jefe de Operaciones Externo**, **Jefe de Turno Externo** o **Supervisor Externo** y **vincularlo a su persona**: sin el vínculo no se aplica el alcance por empresa, turno y CD |
+| Supervisores Paris | Administración → Usuarios | Rol con el permiso «Monitorear» (Supervisor o Supervisor Paris), vinculado a su persona |
+| Reporte por cortes | Continuidad → Reporte del turno / Monitoreo | Cortes cada 2 h (parámetro `horasCorte`). Los indicadores por empresa se miden desde el primer corte reportado (o desde el parámetro `reporteDesde`) |
