@@ -110,7 +110,7 @@ Scripts incluidos (usan `DATABASE_URL` del `.env` del equipo donde se ejecutan):
 2. En el servidor: crear la base vacía (`createdb`), detener el servicio y ejecutar `npm run db:restaurar --prefix backend -- <archivo.dump> --si`.
 3. Iniciar el servicio. Desde ese momento, **la base oficial es la del servidor**.
 
-Probado con el respaldo real (1.4 GB): la restauración en una base vacía terminó sin errores en ~19 minutos, con las mismas 105 tablas, 90 migraciones y usuarios que la base original. Las migraciones posteriores (a la fecha, hasta la `094`) se aplican solas al arrancar el servicio, tanto en una base restaurada como en una nueva.
+Probado con el respaldo real (1.4 GB): la restauración en una base vacía terminó sin errores en ~19 minutos, con las mismas 105 tablas, 90 migraciones y usuarios que la base original. Las migraciones posteriores (a la fecha, hasta la `097`) se aplican solas al arrancar el servicio, tanto en una base restaurada como en una nueva.
 
 **Respaldo diario recomendado** (tarea programada, 02:00):
 
@@ -193,3 +193,7 @@ No requiere a TI; se hace en la web con un usuario administrador. Se deja aquí 
 | Usuarios externos | Administración → Usuarios | Crear el usuario con el rol **Jefe de Operaciones Externo**, **Jefe de Turno Externo** o **Supervisor Externo** y **vincularlo a su persona**: sin el vínculo no se aplica el alcance por empresa, turno y CD |
 | Supervisores Paris | Administración → Usuarios | Rol con el permiso «Monitorear» (Supervisor o Supervisor Paris), vinculado a su persona |
 | Reporte por cortes | Continuidad → Reporte del turno / Monitoreo | Cortes cada 2 h (parámetro `horasCorte`). Los indicadores por empresa se miden desde el primer corte reportado (o desde el parámetro `reporteDesde`) |
+| Plan de trabajo | Continuidad → Plan de trabajo | Viene cargado el plan «Operación unificada» en borrador: validarlo, asignar responsables del Equipo a cada actividad y pasarlo a «Vigente» |
+| Contingencia | Continuidad → Contingencia | Definir los roles críticos con titulares y respaldos, completar los pasos y el responsable de las seis fichas de escenario y registrar los simulacros |
+
+Guía funcional del módulo: [`docs/continuidad.md`](continuidad.md).

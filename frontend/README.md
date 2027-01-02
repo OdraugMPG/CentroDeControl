@@ -43,7 +43,9 @@ src/lib/contexto.jsx          Catálogos, foto en vivo cada 5 min, usuario y avi
 src/lib/ops.jsx               Cálculos del panel y alertas
 src/components/               Layout, gráficos, flujo de etapas, mapa de Chile, tareas
 src/pages/control/            Resumen, Recepción, Almacenamiento, Pedidos, Control por hora, Cierre, Mapa
-src/pages/continuidad/        Panel, Mi turno, Calendario, Asignar, Equipo, Dotación, Inventario, Indicadores
+src/pages/continuidad/        Panel, Reporte del turno, Monitoreo, Plan de trabajo, Contingencia, Mi turno, Calendario, Asignar,
+                              Equipo, Dotación, Inventario, Indicadores (ver docs/continuidad.md)
+src/lib/permisos.js           Menú por permisos y ayudas de usuario externo (esExterno, turnoPropio, quienSoy)
 src/pages/config/             Cargas de extracciones, Metas y calendario
 src/pages/gestion/            Gestión Diaria (proyecto GestionOperaciones): vistas originales, su cliente de API (/api/gestion)
                               y gestion.css, con los estilos limitados a .gd y los colores del centro de control

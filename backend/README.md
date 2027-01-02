@@ -47,6 +47,11 @@ src/import/                    Lectura de extracciones .xlsx/.csv y plantillas
 src/services/control.js        Control por hora (producción contra meta)
 src/services/cierre.js         Informe de cierre, causas, Pareto y evidencia
 src/services/continuidad.js    Estado de tareas, traspaso e indicadores
+src/services/reporteTurno.js   Reporte del turno por cortes, monitoreo, resumen para la entrega e indicadores por empresa
+src/services/planTrabajo.js    Plan de trabajo: ejes, actividades (Gantt), avance y seguimiento semanal
+src/services/planIndicadores.js Indicadores por eje del plan (fuentes automáticas y manuales)
+src/services/contingencia.js   Matriz de polivalencia, fichas de contingencia y simulacros
+src/lib/alcance.js             Alcance de los usuarios de empresas externas (empresa, turno y CD)
 src/services/snapshot.js       Foto en vivo para el panel
 src/routes/                    Rutas de la API
 src/gestion/                   Gestión Diaria: motor (engine/) y servicios, con su propio pool sobre el esquema "gestion"
@@ -72,6 +77,11 @@ data/muestra/                  Extracción real usada en la demostración (no se
 | `GET /api/cargas/plantilla/:tipo` | Plantilla Excel de recepción o almacenamiento |
 | `/api/gestion/*` | Gestión Diaria: Base de stock, asignación diaria, tareas, conciliación, cierre por tareas, slow moving, ABC/XYZ, optimización y configuración (mismas rutas del proyecto original, bajo `/api/gestion`) |
 | `/api/continuidad/*` | Personas, tareas, entregas de turno, dotación, asistencia, inventario e indicadores |
+| `/api/continuidad/reporte*` | Reporte del turno: cortes (`POST reporte/corte`), asistencia de la empresa (`PUT reporte/asistencia`) y resumen para la entrega (`GET reporte/resumen`) |
+| `/api/continuidad/monitoreo*` | Monitoreo del día y revisión de cortes (`POST monitoreo/revisar`); actividades: `POST tareas/:id/revisar` |
+| `/api/continuidad/indicadores/empresas` | Indicadores por empresa externa (`/excel` para el archivo) |
+| `/api/continuidad/planes*` | Plan de trabajo: planes, ejes, actividades, avance, reuniones, compromisos e indicadores |
+| `/api/continuidad/contingencia*` | Roles críticos y sus personas, fichas de contingencia y simulacros |
 | `/api/config/*` | Metas, calendario, causas y parámetros |
 
 Toda la API exige sesión, salvo `GET /api/salud` y las rutas de inicio de sesión (`/api/auth/*`). El nombre del usuario de la sesión queda registrado en cierres, cargas y tareas.
@@ -95,16 +105,20 @@ Toda la API exige sesión, salvo `GET /api/salud` y las rutas de inicio de sesi�
 
 **Continuidad.** Una tarea abierta pasa al turno siguiente cuando ese turno confirma la entrega, o cuando el siguiente también termina sin confirmación. La original queda como `traspasada` y se crea una copia con prioridad alta, para que cada turno conserve su cumplimiento. Un jefe de turno activo por turno.
 
+**Reporte de turnos por empresas externas.** Las empresas externas reportan cada corte de `horasCorte` horas (2 por defecto) por proceso. Un corte sin reporte 20 minutos después de su cierre queda atrasado. La cifra de Active del corte es del CD completo. El supervisor Paris valida u observa cada corte y cada actividad marcada; lo validado ya no se modifica y lo observado vuelve a la empresa. El alcance de cada usuario externo (su empresa, su turno y su CD) sale de su persona del Equipo y lo aplica `src/lib/alcance.js`. Detalle en `docs/continuidad.md`.
+
+**Plan de trabajo.** Una actividad está atrasada si pasó su fin sin completarse, y en riesgo si su avance está más de 25 puntos bajo el esperado (que crece parejo entre inicio y fin). El avance del plan se pondera por la duración de cada actividad. El avance lo actualiza el responsable (su persona del Equipo) o quien tiene `co.plan.editar`.
+
 **Gestión Diaria.** Sus tablas están en el esquema `gestion` de la misma base (migración `003_gestion_diaria.sql`), porque `cargas`, `parametros` y `tareas` ya existen en el centro de control con otra estructura. `src/gestion/db.js` abre un pool con `search_path=gestion`, así que el motor y los servicios se copiaron sin cambios desde GestionOperaciones. Lee Excel con `xlsx` 0.20.3 (desde cdn.sheetjs.com: la 0.18.5 de npm tiene vulnerabilidades conocidas). Sus turnos siguen siendo 1, 2 y 3, con sus propios horarios en la configuración del módulo.
 
 ## Seguridad
 
 **Inicio de sesión.** Cada persona entra con usuario y contraseña. Las contraseñas se guardan con scrypt (nunca en claro) y deben tener al menos 8 caracteres. La sesión es un token aleatorio en una cookie `httpOnly` y `SameSite=Lax` (en la base solo se guarda su hash). Dura 12 horas y se renueva mientras se use. Cinco contraseñas erradas bloquean la cuenta 15 minutos. El administrador entrega contraseñas temporales, que se deben cambiar al entrar. Al desactivar una cuenta o restablecer su contraseña, se cierran sus sesiones.
 
-**Roles y permisos.** Los permisos son uno por vista, más algunas acciones sensibles (registrar o reabrir el cierre de turno). Su catálogo está en `src/lib/permisos.js`, junto con los roles iniciales: Admin, Jefe de Operaciones, Supervisor y Gerente. Los roles se editan en Administración, Roles y permisos. Admin tiene siempre todo y no se puede borrar, y debe quedar al menos un administrador activo. El servidor aplica los permisos: las lecturas exigen sesión, y cada modificación exige el permiso de su vista según `REGLAS` en `src/lib/permisos.js`. Una modificación sin regla se rechaza, así que **al agregar una ruta que modifica datos, agrega su regla**.
+**Roles y permisos.** Los permisos son uno por vista, más algunas acciones sensibles (registrar o reabrir el cierre de turno). Su catálogo está en `src/lib/permisos.js`, junto con los roles iniciales: Admin, Jefe de Operaciones, Supervisor, Gerente y los de empresas externas (Jefe de Operaciones Externo, Jefe de Turno Externo y Supervisor Externo). Los roles se editan en Administración, Roles y permisos. Admin tiene siempre todo y no se puede borrar, y debe quedar al menos un administrador activo. El servidor aplica los permisos: las lecturas exigen sesión, y cada modificación exige el permiso de su vista según `REGLAS` en `src/lib/permisos.js`. Una modificación sin regla se rechaza, así que **al agregar una ruta que modifica datos, agrega su regla**.
 
 **CSRF.** Toda modificación debe traer el encabezado `X-CC: 1`, que el frontend envía siempre. Otro sitio no puede agregarlo sin pasar el control de CORS.
 
-**Persona del Equipo.** Una cuenta puede vincularse a una persona de Continuidad, Equipo: de ahí salen su turno y su función (Jefe de Turno o Supervisor) en «Mi turno». El vínculo no tiene clave foránea, para que `npm run db:demo` no borre las cuentas.
+**Persona del Equipo.** Una cuenta puede vincularse a una persona de Continuidad, Equipo: de ahí salen su turno y su función (Jefe de Turno o Supervisor) en «Mi turno», el nombre con que queda registrado lo que hace y, si es de una empresa externa, a qué empresa, turno y CD queda limitada. El vínculo no tiene clave foránea, para que `npm run db:demo` no borre las cuentas.
 
 Antes de exponer la aplicación fuera de la red interna: publícala con https, define `COOKIE_SECURE=true` y limita `CORS_ORIGIN` a los dominios reales.

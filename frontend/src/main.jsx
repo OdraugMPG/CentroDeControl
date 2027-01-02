@@ -34,6 +34,8 @@ import InventarioMovimientos from './pages/continuidad/InventarioMovimientos.jsx
 import Indicadores from './pages/continuidad/Indicadores.jsx';
 import Reporte from './pages/continuidad/Reporte.jsx';
 import Monitoreo from './pages/continuidad/Monitoreo.jsx';
+import PlanTrabajo from './pages/continuidad/PlanTrabajo.jsx';
+import Contingencia from './pages/continuidad/Contingencia.jsx';
 import Gerencial from './pages/gerencial/Gerencial.jsx';
 import EventoReporte from './pages/gerencial/EventoReporte.jsx';
 import Cargas from './pages/config/Cargas.jsx';
@@ -83,6 +85,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="continuidad/indicadores" element={<Indicadores />} />
             <Route path="continuidad/reporte" element={<Reporte />} />
             <Route path="continuidad/monitoreo" element={<Monitoreo />} />
+            <Route path="continuidad/plan" element={<PlanTrabajo />} />
+            <Route path="continuidad/contingencia" element={<Contingencia />} />
             <Route path="gestion/:vista?" element={<Gestion />} />
             <Route path="gerencial" element={<Gerencial />} />
             <Route path="gerencial/evento" element={<EventoReporte />} />

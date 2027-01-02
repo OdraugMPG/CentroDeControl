@@ -16,7 +16,9 @@ export const PERMISOS = [
     ['co.panel', 'Panel'], ['co.turno', 'Mi turno'], ['co.calendario', 'Calendario'], ['co.asignar', 'Asignar y gestionar tareas'],
     ['co.equipo', 'Equipo'], ['co.dotacion', 'Dotación'], ['co.indicadores', 'Indicadores'],
     ['co.reportar', 'Reportar el turno: asistencia, avance, cierre de actividades y entrega de turno (empresas externas)'],
-    ['co.monitorear', 'Monitorear y validar lo que reportan los turnos (supervisores Paris)']]],
+    ['co.monitorear', 'Monitorear y validar lo que reportan los turnos (supervisores Paris)'],
+    ['co.plan', 'Plan de trabajo: ver la carta Gantt y actualizar el avance de las actividades propias'],
+    ['co.plan.editar', 'Plan de trabajo: crear y editar planes, ejes, actividades y registrar el seguimiento semanal']]],
   ['Gestión de inventario', [
     ['co.inventario', 'Inventario CD (ver)'],
     ['co.inventario.cargar', 'Inventario CD: cargar programación de CE y resultado de la toma'], ['co.inventario.asignar', 'Inventario CD: asignar jefe de turno de la empresa y supervisor'],
@@ -100,6 +102,11 @@ export const REGLAS = [
   R('PUT', '/continuidad/reporte/asistencia', 'co.reportar'),           // asistencia de la empresa en el turno
   R('POST', '/continuidad/monitoreo/revisar', 'co.monitorear'),         // Paris valida u observa un corte
   R('POST', '/continuidad/tareas/[^/]+/revisar', 'co.monitorear'),      // Paris valida u observa una actividad
+  // Plan de trabajo: el responsable actualiza el avance de lo suyo (el servidor lo comprueba) y cierra compromisos; el resto es de quien edita
+  R('POST', '/continuidad/planes/actividades/[^/]+/avance', 'co.plan', 'co.plan.editar'),
+  R('PATCH', '/continuidad/planes/compromisos/[^/]+', 'co.plan', 'co.plan.editar'),
+  R('(POST|PUT|DELETE)', '/continuidad/planes(/.*)?', 'co.plan.editar'),
+  R('(POST|PUT|DELETE)', '/continuidad/contingencia(/.*)?', 'co.plan.editar'),   // matriz de polivalencia, fichas y simulacros
   R('POST', '/continuidad/inventario/importar', 'co.inventario.cargar'),
   R('POST', '/continuidad/inventario/sql(/actualizar)?', 'co.inventario.cargar'),   // resultado de la toma desde SQL
   R('PUT', '/continuidad/inventario/asignacion', 'co.inventario.asignar'),

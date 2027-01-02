@@ -36,7 +36,9 @@ npm run dev                 # http://localhost:5173
 
 Gestión diaria (plan diario, asignación, conciliación con stock, slow moving y ABC/XYZ) es un módulo más: ver `docs/gestion-diaria.md`.
 
-**Acceso.** La primera vez que se abre la aplicación pide crear la cuenta del administrador. Después, en **Administración** se crean los usuarios (con una contraseña temporal) y se define en una matriz qué vistas ve cada rol: Admin, Jefe de Operaciones, Supervisor, Gerente o los que se agreguen. Si el administrador pierde el acceso: `cd backend && npm run usuarios:clave -- <usuario> <contraseña temporal>`.
+Continuidad incluye el reporte de turnos por empresas externas con monitoreo de los supervisores Paris, el Plan de trabajo (carta Gantt, seguimiento semanal e indicadores por eje) y Contingencia (matriz de polivalencia, fichas por escenario y simulacros): ver [`docs/continuidad.md`](docs/continuidad.md).
+
+**Acceso.** La primera vez que se abre la aplicación pide crear la cuenta del administrador. Después, en **Administración** se crean los usuarios (con una contraseña temporal) y se define en una matriz qué vistas ve cada rol: Admin, Jefe de Operaciones, Supervisor, Gerente, los roles de empresas externas (Jefe de Operaciones, Jefe de Turno y Supervisor Externo) o los que se agreguen. Los usuarios externos deben vincularse a su persona del Equipo: de ahí sale a qué empresa, turno y CD quedan limitados. Si el administrador pierde el acceso: `cd backend && npm run usuarios:clave -- <usuario> <contraseña temporal>`.
 
 ## Paso a producción (TI)
 

@@ -26,6 +26,7 @@ export const MODULOS = [
     ['/inventario/movimientos', 'Movimientos de SKU', 'co.inventario.movimientos']]],
   ['cont', 'Continuidad', [
     ['/continuidad', 'Panel', 'co.panel'], ['/continuidad/reporte', 'Reporte del turno', 'co.reportar'], ['/continuidad/monitoreo', 'Monitoreo', 'co.monitorear'],
+    ['/continuidad/plan', 'Plan de trabajo', ['co.plan', 'co.plan.editar']], ['/continuidad/contingencia', 'Contingencia', ['co.plan', 'co.plan.editar']],
     ['/continuidad/turno', 'Mi turno', 'co.turno'], ['/continuidad/calendario', 'Calendario', 'co.calendario'],
     ['/continuidad/asignar', 'Asignar', 'co.asignar'], ['/continuidad/equipo', 'Equipo', 'co.equipo'], ['/continuidad/dotacion', 'Dotación', 'co.dotacion'],
     ['/continuidad/indicadores', 'Indicadores', 'co.indicadores']]],

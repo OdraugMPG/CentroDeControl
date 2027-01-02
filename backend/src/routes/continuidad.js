@@ -18,6 +18,9 @@ import { calendario, ubicacionesGrupo, reprogramar, quitar, restaurar, pasillosA
 import { ah, bad, fecha, turno, texto, usuarioDe } from './util.js';
 import { alcanceDe, exigirTurno } from '../lib/alcance.js';
 import { puede } from '../lib/auth.js';
+import { indicadoresPlan, guardarIndicador, borrarIndicador, registrarValor } from '../services/planIndicadores.js';
+import { contingencia, guardarRol, borrarRol, asignarPersonaRol, actualizarPersonaRol, quitarPersonaRol, guardarFicha, borrarFicha, registrarSimulacro, borrarSimulacro } from '../services/contingencia.js';
+import { planes, plan, guardarPlan, borrarPlan, guardarEje, borrarEje, guardarActividad, borrarActividad, registrarAvance, historialAvance, registrarReunion, estadoCompromiso } from '../services/planTrabajo.js';
 import { cortesTurno, empresasDelTurno, monitoreo, guardarCorte, guardarAsistenciaEmpresa, revisarCorte, resumenTurno, indicadoresEmpresas, archivoIndicadoresEmpresas } from '../services/reporteTurno.js';
 // quien registra es siempre el usuario de la sesión (no un nombre escrito): el de su persona del Equipo o el de su cuenta
 const quienEs = (req) => req.usuario?.persona?.nombre || req.usuario?.nombre || null;
@@ -322,6 +325,49 @@ r.get('/indicadores/empresas/excel', ah(async (req, res) => {
   res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
 }));
+// ---------- Plan de trabajo (carta Gantt y seguimiento semanal) ----------
+const editorPlan = (req) => puede(req.usuario, 'co.plan.editar');
+r.get('/planes', ah(async (req, res) => { exigir(req, 'co.plan', 'co.plan.editar'); res.json(await planes()); }));
+r.get('/planes/:id', ah(async (req, res) => {
+  exigir(req, 'co.plan', 'co.plan.editar');
+  res.json({ ...(await plan(+req.params.id)), editor: editorPlan(req), personaId: req.usuario?.persona?.id || null });
+}));
+r.post('/planes', ah(async (req, res) => { res.status(201).json(await guardarPlan(null, req.body || {}, quienEs(req))); }));
+r.put('/planes/:id', ah(async (req, res) => { res.json(await guardarPlan(+req.params.id, req.body || {}, quienEs(req))); }));
+r.delete('/planes/:id', ah(async (req, res) => { res.json(await borrarPlan(+req.params.id)); }));
+r.post('/planes/:id/ejes', ah(async (req, res) => { res.status(201).json(await guardarEje(+req.params.id, null, req.body || {})); }));
+r.put('/planes/ejes/:id', ah(async (req, res) => { res.json(await guardarEje(null, +req.params.id, req.body || {})); }));
+r.delete('/planes/ejes/:id', ah(async (req, res) => { res.json(await borrarEje(+req.params.id)); }));
+r.post('/planes/:id/actividades', ah(async (req, res) => { res.status(201).json(await guardarActividad(+req.params.id, null, req.body || {}, quienEs(req))); }));
+r.put('/planes/actividades/:id', ah(async (req, res) => { res.json(await guardarActividad(null, +req.params.id, req.body || {}, quienEs(req))); }));
+r.delete('/planes/actividades/:id', ah(async (req, res) => { res.json(await borrarActividad(+req.params.id)); }));
+r.get('/planes/actividades/:id/avance', ah(async (req, res) => { exigir(req, 'co.plan', 'co.plan.editar'); res.json(await historialAvance(+req.params.id)); }));
+r.post('/planes/actividades/:id/avance', ah(async (req, res) => {
+  res.json(await registrarAvance(+req.params.id, req.body || {}, { quien: quienEs(req), usuarioId: req.usuario?.id || null, personaId: req.usuario?.persona?.id || null, editor: editorPlan(req) }));
+}));
+r.post('/planes/:id/reuniones', ah(async (req, res) => { res.status(201).json(await registrarReunion(+req.params.id, req.body || {}, { quien: quienEs(req), usuarioId: req.usuario?.id || null })); }));
+r.patch('/planes/compromisos/:id', ah(async (req, res) => { res.json(await estadoCompromiso(+req.params.id, req.body?.estado, quienEs(req))); }));
+// ---------- Contingencia: matriz de polivalencia, fichas por escenario y simulacros ----------
+r.get('/contingencia', ah(async (req, res) => { exigir(req, 'co.plan', 'co.plan.editar'); res.json({ ...(await contingencia()), editor: editorPlan(req) }); }));
+r.post('/contingencia/roles', ah(async (req, res) => { res.status(201).json(await guardarRol(null, req.body || {})); }));
+r.put('/contingencia/roles/:id', ah(async (req, res) => { res.json(await guardarRol(+req.params.id, req.body || {})); }));
+r.delete('/contingencia/roles/:id', ah(async (req, res) => { res.json(await borrarRol(+req.params.id)); }));
+r.post('/contingencia/roles/:id/personas', ah(async (req, res) => { res.status(201).json(await asignarPersonaRol(+req.params.id, req.body || {})); }));
+r.put('/contingencia/asignaciones/:id', ah(async (req, res) => { res.json(await actualizarPersonaRol(+req.params.id, req.body || {})); }));
+r.delete('/contingencia/asignaciones/:id', ah(async (req, res) => { res.json(await quitarPersonaRol(+req.params.id)); }));
+r.post('/contingencia/fichas', ah(async (req, res) => { res.status(201).json(await guardarFicha(null, req.body || {}, quienEs(req))); }));
+r.put('/contingencia/fichas/:id', ah(async (req, res) => { res.json(await guardarFicha(+req.params.id, req.body || {}, quienEs(req))); }));
+r.delete('/contingencia/fichas/:id', ah(async (req, res) => { res.json(await borrarFicha(+req.params.id)); }));
+r.post('/contingencia/simulacros', ah(async (req, res) => { res.status(201).json(await registrarSimulacro(req.body || {}, { quien: quienEs(req), usuarioId: req.usuario?.id || null })); }));
+r.delete('/contingencia/simulacros/:id', ah(async (req, res) => { res.json(await borrarSimulacro(+req.params.id)); }));
+
+// indicadores por eje: automáticos (datos de la aplicación) o cargados a mano
+r.get('/planes/:id/indicadores', ah(async (req, res) => { exigir(req, 'co.plan', 'co.plan.editar'); res.json(await indicadoresPlan(+req.params.id)); }));
+r.post('/planes/:id/indicadores', ah(async (req, res) => { res.status(201).json(await guardarIndicador(+req.params.id, null, req.body || {})); }));
+r.put('/planes/indicadores/:id', ah(async (req, res) => { res.json(await guardarIndicador(null, +req.params.id, req.body || {})); }));
+r.delete('/planes/indicadores/:id', ah(async (req, res) => { res.json(await borrarIndicador(+req.params.id)); }));
+r.post('/planes/indicadores/:id/valores', ah(async (req, res) => { res.status(201).json(await registrarValor(+req.params.id, req.body || {}, { quien: quienEs(req), usuarioId: req.usuario?.id || null })); }));
+
 r.post('/monitoreo/revisar', ah(async (req, res) => {
   req.body.fecha = fecha(req.body.fecha); req.body.turno = await turno(req.body.turno);
   res.json(await revisarCorte(req.body, { quien: quienEs(req), usuarioId: req.usuario?.id || null }));
