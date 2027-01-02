@@ -31,6 +31,72 @@ function Clases({ r, f, alt }) {
   </>;
 }
 
+// Matriz ABC (columnas) × XYZ (filas) del volumen simulado, con el degradado de la matriz de Sloting (AX verde → CZ rojo)
+const tonoM = (k) => 'm-' + ('ABC'.indexOf(k[0]) + 'XYZ'.indexOf(k[1]));
+const DEMANDA = { A: 'alta demanda', B: 'demanda media', C: 'baja demanda' };
+
+/** Del total simulado: cuánto volumen solicitado cae en cada clase ABC / XYZ (clic en una celda para filtrar la tabla). */
+function MatrizVolumen({ r, f, alt }) {
+  const celdas = new Map(r.porAbc.map((x) => [x.k, x]));
+  const tot = r.porAbc.reduce((a, x) => ({ skus: a.skus + x.skus, qty: a.qty + x.qty, cubre: a.cubre + x.cubre }), { skus: 0, qty: 0, cubre: 0 });
+  if (!tot.qty) return null;
+  const sin = celdas.get('Sin clase');
+  const porAbc = ['A', 'B', 'C'].map((a) => {
+    const l = r.porAbc.filter((x) => x.k[0] === a && x.k !== 'Sin clase');
+    return { a, skus: l.reduce((s, x) => s + x.skus, 0), qty: l.reduce((s, x) => s + x.qty, 0), cubre: l.reduce((s, x) => s + x.cubre, 0) };
+  });
+  const ambito = r.cdUnico || r.sale ? `clasificación de ${r.cdUnico || r.sale}; si el SKU no está ahí, la consolidada` : 'clasificación consolidada de todos los CD';
+  return (
+    <div style={{ marginTop: 14 }}>
+      <h3 style={{ margin: '0 0 4px' }}>Volumen simulado por clase ABC / XYZ</h3>
+      <p className="note" style={{ marginTop: 0 }}>De las {fmt(tot.qty)} unidades solicitadas{r.sale ? ` que salen de ${r.sale}` : ''}: cuánto cae en cada clase ({ambito}). A = más venta; X = venta más estable o de mayor rotación. Clic en una celda para ver esos SKU.</p>
+      <div className="mtx-row">
+        <div className="mtx-wrap">
+          <div className="mtx-eje-y">XYZ</div>
+          <div>
+            <div className="mtx" style={{ gridTemplateColumns: '60px repeat(3, minmax(0, 1fr))' }}>
+              {['X', 'Y', 'Z'].map((z) => (
+                <React.Fragment key={z}>
+                  <div className="mtx-h"><b>{z}</b></div>
+                  {['A', 'B', 'C'].map((a) => {
+                    const k = a + z, c = celdas.get(k);
+                    if (!c) return <div key={k} className="mtx-c" style={{ background: 'var(--line, #e5e7eb)', opacity: 0.5, cursor: 'default' }}><b style={{ color: 'var(--muted)' }}>{k}</b><span>—</span></div>;
+                    return (
+                      <button key={k} type="button" className={'mtx-c ' + tonoM(k)} aria-pressed={f.matriz === k} onClick={() => alt('matriz', k)}
+                        title={`${k}: ${fmt(c.qty)} u. solicitadas en ${fmt(c.skus)} SKU · cubre ${fmt(c.cubre)} u.${c.falta ? ` · falta ${fmt(c.falta)} u.` : ''}`}>
+                        <b>{k}</b>
+                        <span>{pct(c.qty / tot.qty)} del volumen</span>
+                        <small>{fmt(c.qty)} u. · {fmt(c.skus)} SKU</small>
+                        <small>cubre {c.qty ? pct(c.cubre / c.qty) : '—'}</small>
+                      </button>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+              <div />
+              {['A', 'B', 'C'].map((a) => <div key={a} className="mtx-h"><b>{a}</b><small>{DEMANDA[a]}</small></div>)}
+            </div>
+            <div className="mtx-eje-x" style={{ marginLeft: 66 }}>Volumen de demanda (ABC)</div>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>Clase</th><th className="num">SKU</th><th className="num">Solicitado</th><th className="num">% del volumen</th><th className="num">Cubre</th><th className="num">% cubierto</th></tr></thead>
+          <tbody>
+            {porAbc.filter((x) => x.qty).map((x) => (
+              <tr key={x.a}><td><span className={'pill ' + tonoM(x.a + 'X')}>{x.a}</span> <span className="note">{DEMANDA[x.a]}</span></td><td className="num">{fmt(x.skus)}</td><td className="num">{fmt(x.qty)}</td>
+                <td className="num"><b>{pct(x.qty / tot.qty)}</b></td><td className="num">{fmt(x.cubre)}</td><td className="num">{x.qty ? pct(x.cubre / x.qty) : '—'}</td></tr>))}
+            {sin && <tr className={f.matriz === 'Sin clase' ? 'sel' : ''} style={{ cursor: 'pointer' }} onClick={() => alt('matriz', 'Sin clase')} title="SKU sin clasificación vigente en Sloting (clic para verlos)">
+              <td><span className="pill m-4">Sin clase</span></td><td className="num">{fmt(sin.skus)}</td><td className="num">{fmt(sin.qty)}</td>
+              <td className="num"><b>{pct(sin.qty / tot.qty)}</b></td><td className="num">{fmt(sin.cubre)}</td><td className="num">{sin.qty ? pct(sin.cubre / sin.qty) : '—'}</td></tr>}
+            <tr className="tot"><td><b>Total</b></td><td className="num"><b>{fmt(tot.skus)}</b></td><td className="num"><b>{fmt(tot.qty)}</b></td><td className="num"><b>100%</b></td>
+              <td className="num"><b>{fmt(tot.cubre)}</b></td><td className="num"><b>{pct(tot.cubre / tot.qty)}</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function SimTraspaso() {
   const [f, setF] = useRecordado('simTraspaso:filtros', F0);
   const [r, setR] = useState(null);
@@ -103,6 +169,7 @@ export default function SimTraspaso() {
           {r.modoOsr && <Clases r={r} f={f} alt={alt} />}
         </div>
         {r.sale === 'OSR' && <div className="viz-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', marginTop: 10 }}><Clases r={r} f={f} alt={alt} /></div>}
+        <MatrizVolumen r={r} f={f} alt={alt} />
 
         {r.porDepto.length > 1 && <details style={{ marginTop: 10 }}>
           <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Por depto ({fmt(r.porDepto.length)})</summary>

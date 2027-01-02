@@ -1,11 +1,11 @@
 // Panel de Continuidad: entregas por confirmar, asistencia y actividades del día
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp, useCarga } from '../../lib/contexto.jsx';
 import { api, qs } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Tareas from '../../components/Tareas.jsx';
 import { pctf, fechaHora, dmy, diaNombre } from '../../lib/fmt.js';
+import { quienSoy } from '../../lib/permisos.js';
 
 export function Indice({ valor }) {
   const color = valor === null ? 'var(--muted)' : valor >= 85 ? 'var(--green)' : valor >= 60 ? 'var(--yellow)' : 'var(--red)';
@@ -21,7 +21,8 @@ export function Indice({ valor }) {
 
 export function Entrega({ h, onConfirmada }) {
   const { usuario, avisar } = useApp();
-  const [nombre, setNombre] = useState(usuario?.nombre || '');
+  // recibe quien tiene la sesión abierta (el servidor usa el mismo nombre)
+  const nombre = quienSoy(usuario);
   const confirmar = async () => {
     try { const r = await api.post(`/continuidad/handovers/${h.id}/confirmar`, { nombre }); avisar(r.traspasadas ? `Recepción confirmada. ${r.traspasadas} tareas pendientes pasaron a tu turno con prioridad alta.` : 'Recepción confirmada.'); onConfirmada?.(); }
     catch (e) { avisar(e.message, 'err'); }
@@ -36,9 +37,11 @@ export function Entrega({ h, onConfirmada }) {
       {h.situacion && <p><b>Situación:</b> {h.situacion}</p>}
       {h.riesgos && <p><b>Riesgos:</b> {h.riesgos}</p>}
       {h.tareas?.length > 0 && <p><b>Pendientes registrados:</b> {h.tareas.map(t => t.titulo).join('; ')}</p>}
+      {h.cifras?.empresas?.length > 0 && <p className="muted" style={{ fontSize: 13 }}><b>Cifras al entregar:</b> {h.cifras.empresas.map(e => `${e.empresa} ${e.asistencia ? `${e.asistencia.presentes}/${e.asistencia.comprometida} pers.` : 'sin asistencia'}, cortes ${e.cortes.reportados}/${e.cortes.esperados}`).join(' · ')}
+        {' '}· actividades {h.cifras.actividades.hechas}/{h.cifras.actividades.total}</p>}
       {h.estado === 'pendiente'
-        ? <div className="row"><input type="text" value={nombre} onChange={e => setNombre(e.target.value)} placeholder="Jefe que recibe" style={{ maxWidth: 260 }} aria-label="Jefe que recibe" />
-            <button type="button" className="btn" disabled={!nombre.trim()} onClick={confirmar}>Confirmar recepción</button></div>
+        ? <div className="row"><button type="button" className="btn" disabled={!nombre} onClick={confirmar}>Confirmar recepción</button>
+            <span className="muted" style={{ fontSize: 13 }}>Queda a nombre de <b>{nombre}</b>.</span></div>
         : <p className="muted">Recibió {h.jefe_entrante}, {fechaHora(new Date(h.confirmado_en).getTime())}</p>}
     </div>
   );

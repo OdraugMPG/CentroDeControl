@@ -3,6 +3,9 @@ import { api, qs, urlApi } from './api.js';
 import { useCarga, Tiles } from './ui.jsx';
 import TablaTareas from './TablaTareas.jsx';
 import { useRecordado } from '../../lib/recordar.js';
+import { useApp } from '../../lib/contexto.jsx';
+import { quienSoy } from '../../lib/permisos.js';
+const norm = (s) => String(s || '').trim().toUpperCase();
 
 const SUMAS = ['tareas', 'ejecutadas', 'parciales', 'noEjecutadas', 'pendientes', 'uAsig', 'uReal'];
 /** Suma los KPI de varios CD/turnos y recalcula los cumplimientos (igual que acumular() del backend). */
@@ -23,7 +26,13 @@ export default function MiTurno({ fecha }) {
     asig.get(n).push({ k: `${c.cd}|${t}`, cd: c.cd, t });
   }));
   const nombres = [...asig.keys()].sort((a, b) => a.localeCompare(b, 'es'));
-  useEffect(() => { if (!asig.has(sup) && nombres.length) setSup(nombres[0]); }, [nombres.join('|')]);
+  // usuario vinculado a un supervisor de la lista: ve y registra solo lo suyo (sin elegir otro supervisor)
+  const { usuario } = useApp();
+  const yo = usuario?.persona ? nombres.find((n) => n.split(' / ').some((x) => norm(x) === norm(quienSoy(usuario)))) : null;
+  useEffect(() => {
+    if (yo && sup !== yo) setSup(yo);
+    else if (!yo && !asig.has(sup) && nombres.length) setSup(nombres[0]);
+  }, [nombres.join('|'), yo]);
   const mias = asig.get(sup) || [];
   const vista = mias.some((a) => a.k === cdSel) ? mias.filter((a) => a.k === cdSel) : mias;
   const claves = vista.map((a) => a.k).join(',');
@@ -38,7 +47,7 @@ export default function MiTurno({ fecha }) {
       <div className="top">
         <div><h1>Mi turno</h1><div className="sub">{uno ? `${uno.cd} · T${uno.t} ${est?.horarios?.[uno.t] || ''}` : `${vista.length} CD asignados · ${turnos.map((t) => `T${t} ${est?.horarios?.[t] || ''}`).join(' · ')}`} · el avance llega con el stock de cierre; aquí marcas las zonas contadas y registras lo que no se pudo hacer.</div></div>
         <div className="row">
-          <div><label className="lbl" htmlFor="s">Supervisor</label><select id="s" value={sup} onChange={(e) => elegirSup(e.target.value)}>{nombres.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+          <div><label className="lbl" htmlFor="s">Supervisor</label><select id="s" value={sup} disabled={!!yo} title={yo ? 'Tu usuario está vinculado a este supervisor' : ''} onChange={(e) => elegirSup(e.target.value)}>{nombres.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
           {uno && <a className="btn" href={urlApi('/api/archivos/turno' + qs({ fecha, cd: uno.cd, turno: uno.t }))}>Descargar .xlsx</a>}
         </div>
       </div>

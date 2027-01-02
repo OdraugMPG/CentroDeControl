@@ -2,7 +2,7 @@
 // la del día anterior. Resumen por día y CD, movimientos por categoría ABC / XYZ (con tiempo estimado y sugerencias),
 // SKU con más cambios y la historia de un SKU
 // (en qué ubicaciones estuvo cada día).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCarga } from '../../lib/contexto.jsx';
 import { api } from '../../lib/api.js';
 import { Card, Cargando, PageHead } from '../../components/ui.jsx';
@@ -231,9 +231,8 @@ function Flujo({ F, cds }) {
   );
 }
 
-/** Recorrido día a día: los flujos CD → CD de cada día y el stock con que quedó cada CD */
-function Recorrido({ h, cds }) {
-  const col = colorDe(cds);
+/** Días del recorrido (el más reciente primero) con sus flujos CD → CD agrupados y el stock con que quedó cada CD */
+function diasRecorrido(h) {
   const dias = new Map();
   for (const f of h.flujos) {
     if (!dias.has(f.fecha)) dias.set(f.fecha, { desde: f.desde, l: new Map() });
@@ -246,19 +245,244 @@ function Recorrido({ h, cds }) {
     for (const u of h.ubicaciones) if (u.qty[i]) m[u.cd] = (m[u.cd] || 0) + u.qty[i];
     return m;
   };
+  return {
+    dias: [...dias].sort(([a], [b]) => b.localeCompare(a)).map(([fecha, g]) => ({ fecha, desde: g.desde, movs: [...g.l.values()].sort((a, b) => b.q - a.q), st: stockCd(fecha) })),
+    ini: stockCd(h.fechas[0]),
+  };
+}
+const verDesde = (fecha, desde) => (Date.parse(fecha) - Date.parse(desde)) > 864e5 * 1.5;
+
+// ---------- Imagen para presentación: flujo entre CD a la izquierda y recorrido día a día a la derecha ----------
+const TINTA = '#1e293b', GRIS = '#64748b', LINEA = '#e2e8f0';
+/** El diagrama SVG en pantalla convertido a imagen, con los colores del tema y la letra resueltos */
+async function svgAImagen(svg) {
+  const vb = svg.viewBox.baseVal, cl = svg.cloneNode(true);
+  const fam = getComputedStyle(document.body).fontFamily.replace(/"/g, "'");
+  cl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  cl.setAttribute('width', vb.width); cl.setAttribute('height', vb.height); cl.removeAttribute('style');
+  cl.querySelectorAll('title').forEach((t) => t.remove());
+  cl.querySelectorAll('[fill],[stroke]').forEach((el) => {
+    for (const a of ['fill', 'stroke']) { const m = /^var\((--[\w-]+)\)$/.exec(el.getAttribute(a) || ''); if (m) el.setAttribute(a, css(m[1]) || GRIS); }
+  });
+  cl.querySelectorAll('text').forEach((t) => {
+    const nom = t.classList.contains('flujo-n');
+    // letra más grande que en pantalla para que se lea en la lámina; el nombre sube y las unidades bajan para no montarse
+    t.setAttribute('fill', nom ? TINTA : GRIS); t.setAttribute('font-family', fam); t.setAttribute('font-size', nom ? 17 : 14.5); t.setAttribute('font-weight', nom ? 700 : 500); t.removeAttribute('class');
+    t.setAttribute('y', (+t.getAttribute('y') || 0) + (nom ? -3 : 5));
+  });
+  const img = new Image();
+  await new Promise((ok, mal) => { img.onload = ok; img.onerror = () => mal(new Error('No se pudo dibujar el diagrama')); img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(cl))}`; });
+  return { img, w: vb.width, h: vb.height };
+}
+
+/**
+ * Dónde debe estar el SKU según su demanda (ABC / XYZ) y cómo está al cierre del período.
+ * El OSR guarda los SKU de mayor demanda (A); los B y C van fuera de OSR, cada uno en un solo CD.
+ */
+function segunDemanda(m, st) {
+  const cdsSt = Object.keys(st), osr = cdsSt.find((c) => /OSR/i.test(c)) || 'OSR';
+  const tot = cdsSt.reduce((t, c) => t + st[c], 0), enOsr = st[osr] || 0, pct = tot ? Math.round((enOsr / tot) * 100) : 0;
+  const fuera = cdsSt.filter((c) => c !== osr && st[c] > 0).sort((a, b) => st[b] - st[a]);
+  const lista = fuera.map((c) => `${c} ${N(st[c])} u.`).join(', ');
+  const abc = m?.[0], xyz = m?.[1];
+  const donde = !abc ? 'Sin clasificación vigente en Sloting: no se puede sugerir dónde debe estar.'
+    : abc === 'A' ? (xyz === 'Z' ? 'En OSR, por ser de alta demanda. Hoy no tiene rotación (sin venta o sin stock): revisar antes de abastecerlo.' : 'En OSR, por ser de alta demanda. Fuera de OSR solo la reserva para reabastecerlo, en un solo CD.')
+      : abc === 'B' ? 'Fuera de OSR, en un solo CD de picking (demanda media). Entra a OSR solo si queda espacio después de los SKU A.'
+        : 'Fuera de OSR, en un solo CD y en zona de baja rotación (reserva o niveles altos). No debe ocupar OSR.';
+  if (!tot) return { donde, hoy: 'Sin stock al cierre del período.', tono: '--slate' };
+  if (!abc) return { donde, hoy: `${N(tot)} u. al cierre del período${lista ? `: ${lista}` : ''}.`, tono: '--slate' };
+  const enOsrTxt = `${N(enOsr)} u. en OSR (${pct}% de su stock)`;
+  if (abc === 'A') {
+    if (!enOsr) return { donde, hoy: `Sin stock en OSR: sus ${N(tot)} u. están fuera (${lista}). Llevar a OSR.`, tono: '--red' };
+    return fuera.length > 1 ? { donde, hoy: `${enOsrTxt}. La reserva está repartida en ${fuera.length} CD (${lista}): consolidarla en ${fuera[0]}.`, tono: '--yellow' }
+      : { donde, hoy: `${enOsrTxt}${fuera.length ? `; reserva en ${lista}` : ''}. Correcto.`, tono: '--green' };
+  }
+  if (abc === 'C' && enOsr) return { donde, hoy: `Ocupa OSR: ${enOsrTxt}. Liberar ese espacio para SKU de alta demanda${fuera.length ? `; el resto está en ${lista}` : ''}.`, tono: '--red' };
+  if (fuera.length > 1) return { donde, hoy: `Repartido en ${fuera.length} CD (${lista}): consolidar en ${fuera[0]}.${enOsr ? ` Además, ${enOsrTxt}.` : ''}`, tono: '--yellow' };
+  return { donde, hoy: `${fuera.length ? `En ${lista}` : 'Solo en OSR'}${enOsr && fuera.length ? `; además ${enOsrTxt}` : ''}. ${enOsr && abc === 'B' ? 'Aceptable si sobra espacio en OSR.' : 'Correcto.'}`, tono: enOsr && abc === 'B' ? '--yellow' : '--green' };
+}
+
+/** PNG de la historia del SKU en una lámina 16:9 (1920 × 1080): flujo entre CD a la izquierda y el recorrido día a día como matriz a la derecha */
+async function imagenHistoria({ svg, sku, h, F, cds, nomT }) {
+  const col = colorDe(cds), color = (n) => css(col(n)) || GRIS;
+  const fam = getComputedStyle(document.body).fontFamily;
+  const W = 1920, H = 1080, M = 56, izqW = 640, derX = M + izqW + 56, derW = W - derX - M;
+  const { dias, ini } = diasRecorrido({ ...h, flujos: F });
+  // rutas origen → destino de mayor a menor; si no caben todas como columnas, las menores se suman en «Otras rutas»
+  const rutasM = new Map();
+  for (const f of F) {
+    const k = `${nodoO(f)}|${nodoD(f)}`, r = rutasM.get(k) || { k, o: nodoO(f), d: nodoD(f), q: 0 };
+    r.q += f.qty; rutasM.set(k, r);
+  }
+  let rutas = [...rutasM.values()].sort((a, b) => b.q - a.q);
+  const cdsSt = cds.filter((c) => ini[c] || dias.some((d) => d.st[c]));
+  const cF = 128, cTu = 120, cSt = 112, anchoRutas = derW - cF - cTu - cdsSt.length * cSt - 20;
+  const maxR = Math.max(1, Math.min(rutas.length, Math.floor(anchoRutas / 118)));
+  if (rutas.length > maxR) {
+    const resto = rutas.slice(maxR - 1);
+    rutas = [...rutas.slice(0, maxR - 1), { k: 'otras', o: 'Otras rutas', d: `${resto.length} rutas`, q: resto.reduce((t, r) => t + r.q, 0), otras: new Set(resto.map((r) => r.k)) }];
+  }
+  const cR = anchoRutas / Math.max(1, rutas.length);
+  const valor = (d, r) => d.movs.filter((x) => (r.otras ? r.otras.has(`${x.o}|${x.d}`) : `${x.o}|${x.d}` === r.k)).reduce((t, x) => t + x.q, 0);
+  const maxCol = new Map(rutas.map((r) => [r.k, Math.max(1, ...dias.map((d) => valor(d, r)))]));
+
+  // filas: tantos días como quepan con letra legible; los más antiguos que no caben igual suman en el total
+  const tabTop = 178, altoEnc = 62, pie = 1020, disp = pie - tabTop - altoEnc;
+  const cabe = Math.floor(disp / 27) - 2;
+  const filasDias = dias.slice(0, Math.max(1, cabe)), omitidos = dias.length - filasDias.length;
+  const rH = Math.min(42, disp / (filasDias.length + 2));
+  const fs = Math.round(Math.max(14, Math.min(20, rH * 0.5)));
+
+  const dg = svg ? await svgAImagen(svg) : null;
+  const S = 2, cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+  cv.width = W * S; cv.height = H * S;
+  ctx.scale(S, S); ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  const texto = (t, x, y, font, fill = TINTA, align = 'left') => { ctx.font = font; ctx.fillStyle = fill; ctx.textAlign = align; ctx.fillText(t, x, y); ctx.textAlign = 'left'; };
+  const punto = (x, y, c) => { ctx.beginPath(); ctx.roundRect(x, y - 6, 12, 12, 3); ctx.fillStyle = c; ctx.fill(); };
+
+  // encabezado
+  texto(`Historia del SKU ${sku}`, M, 56, `800 40px ${fam}`);
+  texto([h.desc, h.depto, `período ${dm(h.fechas[0])} al ${dm(h.fechas[h.fechas.length - 1])}`, nomT.replace(/^ · /, '')].filter(Boolean).join('  ·  '), M, 100, `20px ${fam}`, GRIS);
+  ctx.fillStyle = TINTA; ctx.fillRect(M, 126, W - 2 * M, 2.5);
+  texto('Flujo entre CD', M, 156, `700 24px ${fam}`);
+  texto('Recorrido día a día (unidades trasladadas por ruta)', derX, 156, `700 24px ${fam}`);
+
+  // izquierda: diagrama y cifras del período
+  const esc = dg ? Math.min(izqW / dg.w, 320 / dg.h) : 1, altoDg = dg ? dg.h * esc : 40;
+  if (dg) ctx.drawImage(dg.img, M + (izqW - dg.w * esc) / 2, tabTop + 8, dg.w * esc, altoDg);
+  else texto('Sin traslados en el período', M, tabTop + 30, `18px ${fam}`, GRIS);
+  const totU = F.reduce((t, f) => t + f.qty, 0), dentro = F.filter((f) => nodoO(f) === nodoD(f)).reduce((t, f) => t + f.qty, 0);
+  const cifras = [[N(totU), 'unidades trasladadas'], [N(F.length), 'movimientos'], [N(dias.length), 'días con traslados'], [totU ? `${Math.round((dentro / totU) * 100)}%` : '—', 'dentro del mismo CD']];
+  const yC = tabTop + altoDg + 34;
+  ctx.fillStyle = LINEA; ctx.fillRect(M, yC - 16, izqW, 1.5);
+  cifras.forEach(([v, t], i) => { const x = M + i * (izqW / 4); texto(v, x, yC + 16, `800 32px ${fam}`); texto(t, x, yC + 47, `15px ${fam}`, GRIS); });
+
+  // unidades por turno (el turno sale del registro de almacenamiento del WMS en la ubicación de destino)
+  const porTurno = (pares) => { const m = new Map(); for (const [t, q] of pares) m.set(t || null, (m.get(t || null) || 0) + q); return m; };
+  const barraTurnos = (m, x, yc, w, alto) => {
+    const tot = [...m.values()].reduce((a, b) => a + b, 0); if (!tot) return;
+    let xx = x;
+    for (const [t] of TURNOS) {
+      const v = m.get(t) || 0; if (!v) continue;
+      const ww = (w * v) / tot; ctx.fillStyle = css(tDe(t)[3]) || GRIS; ctx.fillRect(xx, yc - alto / 2, Math.max(1, ww - 2), alto); xx += ww;
+    }
+  };
+  const turTot = porTurno(F.map((f) => [f.turno, f.qty]));
+  const yTu = yC + 84;
+  texto('Por turno', M, yTu, `700 17px ${fam}`);
+  barraTurnos(turTot, M + 100, yTu, izqW - 100, 18);
+  let xL = M, yL = yTu + 32;
+  for (const [t, nom] of TURNOS) {
+    const v = turTot.get(t) || 0; if (!v) continue;
+    const etq = `${nom} ${N(v)} u. (${Math.round((v / Math.max(1, totU)) * 100)}%)`;
+    ctx.font = `16px ${fam}`; const wE = 18 + ctx.measureText(etq).width;
+    if (xL > M && xL + wE > M + izqW) { xL = M; yL += 26; }
+    punto(xL, yL, css(tDe(t)[3]) || GRIS); texto(etq, xL + 18, yL, `16px ${fam}`);
+    xL += wE + 22;
+  }
+
+  // clasificación ABC / XYZ, su significado y dónde debe estar según su demanda (contra el stock al cierre del período)
+  const mz = h.abc?.total || '', met = h.abc?.metodo || 'rotacion';
+  const stFin = {};
+  for (const u of h.ubicaciones) { const v = u.qty[h.fechas.length - 1]; if (v) stFin[u.cd] = (stFin[u.cd] || 0) + v; }
+  const rec = segunDemanda(mz, stFin);
+  const envolver = (t, font, maxW) => {
+    ctx.font = font; const out = []; let l = '';
+    for (const w of t.split(' ')) { const p = l ? `${l} ${w}` : w; if (l && ctx.measureText(p).width > maxW) { out.push(l); l = w; } else l = p; }
+    if (l) out.push(l); return out;
+  };
+  const pad = 22, lh = 23, colT = 112, fT = `17px ${fam}`, fH = `600 17px ${fam}`;
+  const significado = mz ? [`${mz[0]}: ${ABC_T[mz[0]] || ''}`, mz[1] && mz[1] !== '-' ? `${mz[1]}: ${XYZ_T[met]?.[mz[1]] || ''}` : 'sin XYZ'].join(' · ') : 'Sin clasificación vigente en Sloting';
+  const porCdTxt = h.abc ? Object.entries(h.abc.porCd || {}).map(([c, v]) => `${c} ${v || '—'}`).join('  ·  ') : '';
+  const lDonde = envolver(rec.donde, fT, izqW - 2 * pad - colT), lHoy = envolver(rec.hoy, fH, izqW - 2 * pad - colT);
+  const altoP = pad + 22 + 36 + (porCdTxt ? 26 : 0) + 16 + lDonde.length * lh + 12 + lHoy.length * lh + pad - 8;
+  const yP = Math.min(yL + 30, pie - 14 - altoP);
+  ctx.beginPath(); ctx.roundRect(M, yP, izqW, altoP, 10); ctx.fillStyle = '#f8fafc'; ctx.fill(); ctx.strokeStyle = LINEA; ctx.lineWidth = 1.5; ctx.stroke();
+  let yy = yP + pad + 20;
+  const tM = mz && mz[1] !== '-' ? TONO_ABC['ABC'.indexOf(mz[0]) + 'XYZ'.indexOf(mz[1])] : '--slate';
+  const cM = css(tM || '--slate') || GRIS;
+  ctx.font = `800 26px ${fam}`; const wM = ctx.measureText(mz || '—').width + 30;
+  ctx.beginPath(); ctx.roundRect(M + pad, yy - 20, wM, 40, 20); ctx.globalAlpha = 0.16; ctx.fillStyle = cM; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = cM; ctx.lineWidth = 2; ctx.stroke();
+  texto(mz || '—', M + pad + 15, yy + 1, `800 26px ${fam}`);
+  texto('Clasificación ABC / XYZ', M + pad + wM + 16, yy - 10, `700 19px ${fam}`);
+  texto(significado, M + pad + wM + 16, yy + 13, `16px ${fam}`, GRIS);
+  yy += 36;
+  if (porCdTxt) { yy += 4; texto(`Por CD: ${porCdTxt}`, M + pad, yy, `15px ${fam}`, GRIS); yy += 22; }
+  yy += 16;
+  texto('Debe estar', M + pad, yy, `700 17px ${fam}`);
+  lDonde.forEach((l, i) => texto(l, M + pad + colT, yy + i * lh, fT));
+  yy += lDonde.length * lh + 12;
+  texto('Hoy', M + pad, yy, `700 17px ${fam}`);
+  ctx.beginPath(); ctx.arc(M + pad + 52, yy, 7, 0, Math.PI * 2); ctx.fillStyle = css(rec.tono) || GRIS; ctx.fill();
+  lHoy.forEach((l, i) => texto(l, M + pad + colT, yy + i * lh, fH));
+  texto('El grosor de cada banda es proporcional a las unidades trasladadas.', M, pie + 4, `16px ${fam}`, GRIS);
+
+  // derecha: matriz día × ruta y stock al cierre por CD
+  const xRuta = (i) => derX + cF + cTu + i * cR, xSt = derX + cF + cTu + anchoRutas + 20, xTu = derX + cF;
+  let y = tabTop;
+  texto('Fecha', derX, y + altoEnc / 2, `700 17px ${fam}`, GRIS);
+  texto('Turno', xTu, y + 18, `700 16px ${fam}`);
+  texto('unidades por turno', xTu, y + 42, `14px ${fam}`, GRIS);
+  rutas.forEach((r, i) => {
+    const cx = xRuta(i) + cR / 2, c = r.otras ? GRIS : color(r.o);
+    ctx.font = `700 16px ${fam}`; const w = ctx.measureText(r.o).width;
+    punto(cx - (w + 18) / 2, y + 18, c); texto(r.o, cx - (w + 18) / 2 + 18, y + 18, `700 16px ${fam}`);
+    texto(r.otras ? r.d : r.o === r.d ? 'dentro del CD' : `→ ${r.d}`, cx, y + 42, `16px ${fam}`, r.otras || r.o === r.d ? GRIS : TINTA, 'center');
+  });
+  ctx.fillStyle = LINEA; ctx.fillRect(xSt - 10, y + 6, 1.5, altoEnc + (filasDias.length + 2) * rH - 6);
+  cdsSt.forEach((c, i) => {
+    const xr = xSt + (i + 1) * cSt;
+    texto('Stock', xr, y + 18, `16px ${fam}`, GRIS, 'right');
+    ctx.font = `700 16px ${fam}`; const w = ctx.measureText(c).width;
+    punto(xr - w - 18, y + 42, color(c)); texto(c, xr, y + 42, `700 16px ${fam}`, TINTA, 'right');
+  });
+  y += altoEnc;
+  ctx.fillStyle = TINTA; ctx.fillRect(derX, y - 2, derW, 2);
+  const fila = ({ fecha, sub, vals, st, total, tur }) => {
+    const yc = y + rH / 2, fB = `700 ${fs}px ${fam}`, fN = `${fs}px ${fam}`;
+    texto(fecha, derX, yc, fB);
+    if (tur) barraTurnos(tur, xTu, yc, cTu - 22, Math.max(10, rH * 0.42));
+    if (sub) { ctx.font = fB; texto(sub, derX + ctx.measureText(fecha).width + 8, yc + 1, `${fs - 4}px ${fam}`, GRIS); }
+    rutas.forEach((r, i) => {
+      const v = vals[i]; if (!v) return;
+      if (!total) {
+        ctx.globalAlpha = 0.1 + 0.4 * Math.min(1, v / maxCol.get(r.k));
+        ctx.beginPath(); ctx.roundRect(xRuta(i) + 6, y + 3, cR - 12, rH - 6, 5); ctx.fillStyle = r.otras ? GRIS : color(r.o); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      texto(N(v), xRuta(i) + cR / 2, yc, fB, TINTA, 'center');
+    });
+    cdsSt.forEach((c, i) => texto(st ? (st[c] ? N(st[c]) : '—') : '', xSt + (i + 1) * cSt, yc, total ? fB : fN, st && st[c] ? TINTA : GRIS, 'right'));
+    y += rH;
+    ctx.fillStyle = total ? TINTA : LINEA; ctx.fillRect(derX, total ? y - rH : y - 1, derW, total ? 2 : 1);
+  };
+  for (const d of filasDias) fila({ fecha: dm(d.fecha), sub: verDesde(d.fecha, d.desde) ? `desde ${dm(d.desde)}` : '', vals: rutas.map((r) => valor(d, r)), st: d.st, tur: porTurno(d.movs.flatMap((x) => [...x.tur])) });
+  fila({ fecha: dm(h.fechas[0]), sub: 'inicio', vals: [], st: ini });
+  fila({ fecha: 'Total', sub: omitidos ? 'período' : '', vals: rutas.map((r) => r.q), st: null, total: true, tur: turTot });
+  if (omitidos) texto(`Se muestran los ${N(filasDias.length)} días más recientes; ${N(omitidos)} días anteriores suman en el total.`, derX, pie + 4, `16px ${fam}`, GRIS);
+
+  texto('Centro de control CD · movimientos de SKU según la Base de stock diaria', W - M, H - 26, `14px ${fam}`, GRIS, 'right');
+  await new Promise((ok) => cv.toBlob((b) => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `historia_sku_${sku}.png`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); ok();
+  }, 'image/png'));
+}
+
+/** Recorrido día a día: los flujos CD → CD de cada día y el stock con que quedó cada CD */
+function Recorrido({ h, cds }) {
+  const col = colorDe(cds);
+  const { dias, ini } = diasRecorrido(h);
   const chip = (n) => <span className="flujo-chip" style={{ '--c': `var(${col(n)})` }}>{n === SALIDA ? 'Salida' : n}</span>;
-  const ini = stockCd(h.fechas[0]);
   // el día más reciente primero; el inicio del período queda al final
   return (
     <div className="flujo-wrap">
       <div className="flujo-enc" aria-hidden="true"><span>Fecha</span><span>Movimientos del día (origen → destino, unidades)</span><span>Stock al cierre por CD</span></div>
     <ol className="flujo-dias">
-      {[...dias].sort(([a], [b]) => b.localeCompare(a)).map(([fecha, g]) => {
-        const st = stockCd(fecha);
+      {dias.map(({ fecha, desde, movs, st }) => {
         return (
           <li key={fecha}>
-            <div className="flujo-f">{dm(fecha)}{(Date.parse(fecha) - Date.parse(g.desde)) > 864e5 * 1.5 && <small className="muted"> desde {dm(g.desde)}</small>}</div>
-            <div className="flujo-mov">{[...g.l.values()].sort((a, b) => b.q - a.q).map((x, i) => (
+            <div className="flujo-f">{dm(fecha)}{verDesde(fecha, desde) && <small className="muted"> desde {dm(desde)}</small>}</div>
+            <div className="flujo-mov">{movs.map((x, i) => (
               <div key={i}>{x.tipo === 'entrada' ? chip(ENTRADA) : chip(x.o)} <span className="muted">→</span> {x.tipo === 'salida' ? chip(SALIDA) : chip(x.d)}
                 {' '}<b>{N(x.q)} u.</b> <span className="muted">· {N(x.ub.size)} {x.ub.size === 1 ? 'ubicación' : 'ubicaciones'}{x.tipo === 'traslado' && x.o === x.d ? ' · reubicación dentro del CD' : ''}</span>
                 {[...x.tur].filter(([t]) => t).sort((a, b) => b[1] - a[1]).map(([t, u]) => <span key={t} className="flujo-chip" style={{ '--c': `var(${tDe(t)[3]})`, marginLeft: 6 }} title={horasTxt({ horas: x.horas.filter((r) => r.turno === t) })}>{tDe(t)[1]} {N(u)}</span>)}</div>))}</div>
@@ -273,13 +497,35 @@ function Recorrido({ h, cds }) {
 }
 
 // Historia de un SKU: trazabilidad (origen, destino y cantidad) y ubicaciones (filas) por día de foto (columnas)
-function Historia({ sku, desde, hasta, cerrar }) {
+function Historia({ sku, desde, hasta, alcance = '', cerrar }) {
   const d = useCarga(() => api.get(`/continuidad/inventario/movimientos/sku?${new URLSearchParams({ sku, desde, hasta })}`), [sku, desde, hasta]);
-  const h = d.data;
+  const h0 = d.data;
+  // filtro «Movimiento» de la página: con «Entre CD» quedan solo los traslados de un CD a otro; con «Dentro del mismo CD», las
+  // reubicaciones en el mismo CD. Las entradas y salidas no son traslados y se mantienen en la trazabilidad.
+  const pasaAlcance = (f) => f.tipo !== 'traslado' || !alcance || (alcance === 'entre') === (nodoO(f) !== nodoD(f));
+  const h = h0 && alcance ? { ...h0, flujos: h0.flujos.filter(pasaAlcance) } : h0;
+  const nomA = alcance === 'entre' ? ' entre CD' : alcance === 'mismo' ? ' dentro del mismo CD' : '';
   const [tSel, setTSel] = useRecordado('inventario:movimientos:tipo', 'todos');
+  const refFlujo = useRef(null);
+  const [generando, setGenerando] = useState(false);
+  // traslados del turno elegido: los usan el diagrama, el recorrido y la imagen para presentación
+  const cds = h ? [...new Set(h.ubicaciones.map((u) => u.cd))].sort() : [];
+  const todos = h ? h.flujos.filter((f) => f.tipo === 'traslado') : [];
+  // segmentación por turno: el turno sale del registro de almacenamiento del WMS en la ubicación de destino
+  const deT = (t) => (t === 'todos' ? todos : todos.filter((f) => (f.turno || null) === (t === 'sin' ? null : t)));
+  const traslados = deT(tSel);
+  const nomT = (nomA ? ` · solo traslados${nomA}` : '') + (tSel === 'todos' ? '' : tSel === 'sin' ? ' · sin registro de turno' : ` · turno ${tDe(tSel)[1]}`);
+  const bajarImagen = async () => {
+    setGenerando(true);
+    try { await imagenHistoria({ svg: refFlujo.current?.querySelector('svg'), sku, h, F: traslados, cds, nomT }); }
+    catch (e) { window.alert(`No se pudo generar la imagen: ${e.message}`); }
+    finally { setGenerando(false); }
+  };
   return (
     <Card title={`Historia del SKU ${sku}`} hint={h ? `${h.desc || ''}${h.depto ? ` · ${h.depto}` : ''} · ${N(h.ubicaciones.length)} ubicaciones en el período · ${N(h.cambios)} cambios de ubicación. ` : ''}
       actions={<div className="row" style={{ gap: 8 }}>
+        {h && traslados.length > 0 && <button type="button" className="ghost" onClick={bajarImagen} disabled={generando}
+          title="Imagen PNG con el flujo entre CD a la izquierda y el recorrido día a día a la derecha, con el turno elegido">{generando ? 'Generando…' : 'Descargar imagen'}</button>}
         {h && h.fechas.length > 0 && <button type="button" className="ghost" onClick={() => descargar([['CD', 'Ubicación', ...h.fechas], ...h.ubicaciones.map((u) => [u.cd, u.ubicacion, ...u.qty.map((v) => v ?? '')]), ['', 'Total', ...h.total]], `historia_sku_${sku}.csv`)}>Descargar CSV</button>}
         <button type="button" className="ghost" onClick={cerrar}>Cerrar</button></div>}>
       {!h ? <Cargando error={d.error} /> : !h.fechas.length ? <p className="empty">Sin fotos de stock en el período.</p> : <>
@@ -289,13 +535,6 @@ function Historia({ sku, desde, hasta, cerrar }) {
           <span className="hint" style={{ margin: 0 }}>· XYZ por {h.abc.metodo === 'historia' ? 'variabilidad mensual' : 'rotación (ventas / stock)'}; la clasificación vigente de Sloting, ABC / XYZ</span>
         </p>}
         {h.flujos.length > 0 && (() => {
-          const cds = [...new Set(h.ubicaciones.map((u) => u.cd))].sort();
-          // sin ventas ni entradas: solo lo que se movió de una ubicación a otra
-          const todos = h.flujos.filter((f) => f.tipo === 'traslado');
-          // segmentación por turno: el turno sale del registro de almacenamiento del WMS en la ubicación de destino
-          const deT = (t) => (t === 'todos' ? todos : todos.filter((f) => (f.turno || null) === (t === 'sin' ? null : t)));
-          const traslados = deT(tSel);
-          const nomT = tSel === 'todos' ? '' : tSel === 'sin' ? ' · sin registro de turno' : ` · turno ${tDe(tSel)[1]}`;
           return <>
             <div className="row spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <h4 className="dash-sub" style={{ margin: 0 }}>Flujo entre CD{nomT} <small>solo movimientos internos (traslados): de dónde a dónde y cuántas unidades; pasa el mouse por cada banda</small></h4>
@@ -308,7 +547,7 @@ function Historia({ sku, desde, hasta, cerrar }) {
                 })}
               </div>
             </div>
-            {traslados.length ? <Flujo key={tSel} F={traslados} cds={cds} /> : <p className="empty">{todos.length ? 'No hay traslados en este turno.' : 'El SKU no tuvo traslados en el período (solo entradas o salidas).'}</p>}
+            {traslados.length ? <div ref={refFlujo}><Flujo key={tSel} F={traslados} cds={cds} /></div> :<p className="empty">{todos.length ? 'No hay traslados en este turno.' : nomA ? `El SKU no tuvo traslados${nomA} en el período.` : 'El SKU no tuvo traslados en el período (solo entradas o salidas).'}</p>}
             <p className="hint" style={{ marginTop: 4 }}>El turno (AM 06–14 h, PM 14–22 h, Noche 22–06 h) sale del registro de almacenamiento del WMS en la ubicación de destino; {N(todos.filter((f) => f.turno).length)} de {N(todos.length)} traslados lo tienen. Los demás (reubicaciones que no pasan por almacenamiento) quedan en «Sin registro».</p>
             <h4 className="dash-sub" style={{ marginTop: 14 }}>Recorrido día a día{nomT} <small>traslados CD → CD de cada día y el stock con que quedó cada CD</small></h4>
             <Recorrido h={{ ...h, flujos: traslados }} cds={cds} />
@@ -417,7 +656,7 @@ export default function InventarioMovimientos() {
               ['almacenamiento', 'Almac.', true, N], ['vaciada', 'Vaciadas', true, N], ['ultimo', 'Último cambio', false, (v) => (v ? dm(v) : '—')]]} />
           </Card>
 
-          <div id="mov-historia">{sku && <Historia sku={sku} desde={r.desde} hasta={r.hasta} cerrar={() => setSku('')} />}</div>
+          <div id="mov-historia">{sku && <Historia sku={sku} desde={r.desde} hasta={r.hasta} alcance={filtro.alcance} cerrar={() => setSku('')} />}</div>
 
           <p className="hint">Resolución diaria: si un SKU se movió dos veces en el mismo día, se ve solo dónde quedó. La clase (cambio de ubicación, almacenamiento o vaciada) se deduce del stock total del SKU en todos los CD: {Object.values(CLASE).map(([t, , a]) => `${t}: ${a.charAt(0).toLowerCase()}${a.slice(1)}`).join(' ')}</p>
         </>}

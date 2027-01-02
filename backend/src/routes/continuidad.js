@@ -16,6 +16,11 @@ import { movimientosSku, historiaSku } from '../services/movimientosSku.js';
 import { previaPdf, aplicarPdf, cargasPdf, deshacerPdf } from '../services/inventarioPdf.js';
 import { calendario, ubicacionesGrupo, reprogramar, quitar, restaurar, pasillosAsignables, asignarPasillos, repartirTurnos, turnoPasillo, ajustarFechasOp } from '../services/inventarioCalendario.js';
 import { ah, bad, fecha, turno, texto, usuarioDe } from './util.js';
+import { alcanceDe, exigirTurno } from '../lib/alcance.js';
+import { puede } from '../lib/auth.js';
+import { cortesTurno, empresasDelTurno, monitoreo, guardarCorte, guardarAsistenciaEmpresa, revisarCorte, resumenTurno, indicadoresEmpresas, archivoIndicadoresEmpresas } from '../services/reporteTurno.js';
+// quien registra es siempre el usuario de la sesión (no un nombre escrito): el de su persona del Equipo o el de su cuenta
+const quienEs = (req) => req.usuario?.persona?.nombre || req.usuario?.nombre || null;
 
 const r = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });   // la programación de CE y el resultado de la toma pueden ser grandes
@@ -72,6 +77,9 @@ r.get('/tareas', ah(async (req, res) => {
   if (req.query.origen) { p.push(req.query.origen); w.push(`t.origen = $${p.length}`); }
   if (req.query.abiertas) w.push(`t.estado = 'abierta'`);
   if (!w.length) { p.push(addDias(fechaOperativa(Date.now(), await cat()), -14)); w.push(`t.fecha >= $1`); }
+  // empresa externa: solo los turnos de su alcance
+  const a = await alcanceDe(req.usuario);
+  if (a) { p.push(a.turnos); w.push(`t.turno_id = ANY($${p.length})`); }
   const { rows } = await q(`${SELECT_TAREAS} WHERE ${w.join(' AND ')} ORDER BY t.fecha, t.turno_id, t.prioridad DESC, t.categoria, t.id LIMIT 2000`, p);
   res.json(await conEstado(rows));
 }));
@@ -129,10 +137,21 @@ r.patch('/tareas/:id', ah(async (req, res) => {
   const t = (await q('SELECT * FROM tareas WHERE id = $1', [id])).rows[0];
   if (!t) throw bad('Tarea no encontrada.', 404);
   if (t.estado === 'traspasada') throw bad('Esta tarea ya se traspasó al turno siguiente; actualiza la copia de ese turno.', 409);
+  exigirTurno(await alcanceDe(req.usuario), t.turno_id);
+  // lo que no se pudo hacer: queda abierta (pasa al turno siguiente con la entrega) con su motivo
+  // un resultado nuevo queda a nombre de quien lo marca y vuelve a quedar por validar (la observación anterior se conserva)
+  if (b.resultado === 'no_ejecutada') {
+    const motivo = texto(b.motivo, 300); if (!motivo) throw bad('Indica el motivo por el que no se pudo hacer.');
+    await q(`UPDATE tareas SET resultado = 'no_ejecutada', motivo = $2, estado = 'abierta', cerrado_en = NULL, cerrado_por = NULL, cerrado_por_usuario = NULL,
+      resultado_usuario = $3, revision = NULL WHERE id = $1`, [id, motivo, req.usuario?.id || null]);
+  }
+  if (b.estado === 'cerrada') await q(`UPDATE tareas SET resultado = 'ejecutada', motivo = NULL, resultado_usuario = $2, revision = NULL WHERE id = $1`, [id, req.usuario?.id || null]);
+  if (b.estado === 'abierta') await q(`UPDATE tareas SET resultado = NULL, revision = NULL WHERE id = $1 AND resultado = 'ejecutada'`, [id]);
   if (b.estado) {
     if (!['abierta', 'cerrada'].includes(b.estado)) throw bad('Estado inválido.');
     await q(`UPDATE tareas SET estado = $2, cerrado_en = CASE WHEN $2 = 'cerrada' THEN now() END,
-      cerrado_por = CASE WHEN $2 = 'cerrada' THEN $3 END WHERE id = $1`, [id, b.estado, usuarioDe(req)]);
+      cerrado_por = CASE WHEN $2 = 'cerrada' THEN $3 END, cerrado_por_usuario = CASE WHEN $2 = 'cerrada' THEN $4::int END WHERE id = $1`,
+    [id, b.estado, quienEs(req), req.usuario?.id || null]);
   }
   if ('asignado_a' in b) {
     const nuevo = b.asignado_a ? +b.asignado_a : await jefeDe(t.turno_id);
@@ -160,10 +179,15 @@ r.get('/handovers', ah(async (req, res) => {
 r.post('/handovers', ah(async (req, res) => {
   const b = req.body;
   const f = fecha(b.fecha), t = await turno(b.turno);
-  const jefe = texto(b.jefe, 120); if (!jefe) throw bad('Ingresa el nombre del jefe de turno.');
+  const a = await alcanceDe(req.usuario);
+  exigirTurno(a, t);
+  // entrega quien tiene la sesión abierta
+  const jefe = quienEs(req) || texto(b.jefe, 120); if (!jefe) throw bad('Ingresa el nombre del jefe de turno.');
+  // foto de las cifras del turno al momento de entregarlo (si falla el cálculo, la entrega igual se registra)
+  const cifras = await resumenTurno(f, t).then((x) => x.cifras).catch(() => null);
   const h = await tx(async cl => {
-    const { rows: [h] } = await cl.query(`INSERT INTO handovers (fecha, turno_id, jefe, situacion, riesgos) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [f, t, jefe, texto(b.situacion, 4000), texto(b.riesgos, 4000)]);
+    const { rows: [h] } = await cl.query(`INSERT INTO handovers (fecha, turno_id, jefe, situacion, riesgos, entregado_por, empresa_id, cifras) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [f, t, jefe, texto(b.situacion, 4000), texto(b.riesgos, 4000), req.usuario?.id || null, a?.empresa_id || null, cifras]);
     for (const x of (b.tareas || [])) {
       const titulo = texto(x.titulo, 300); if (!titulo) continue;
       await cl.query(`INSERT INTO tareas (titulo, categoria, responsable, fecha, turno_id, estado, origen, handover_id, asignado_a, plazo, asignado_por)
@@ -176,9 +200,10 @@ r.post('/handovers', ah(async (req, res) => {
   res.status(201).json(h);
 }));
 r.post('/handovers/:id/confirmar', ah(async (req, res) => {
-  const nombre = texto(req.body.nombre, 120); if (!nombre) throw bad('Ingresa el nombre de quien recibe.');
-  const { rows: [h] } = await q(`UPDATE handovers SET estado = 'confirmado', jefe_entrante = $2, confirmado_en = now()
-    WHERE id = $1 AND estado = 'pendiente' RETURNING *`, [+req.params.id, nombre]);
+  // recibe quien tiene la sesión abierta
+  const nombre = quienEs(req) || texto(req.body.nombre, 120); if (!nombre) throw bad('Ingresa el nombre de quien recibe.');
+  const { rows: [h] } = await q(`UPDATE handovers SET estado = 'confirmado', jefe_entrante = $2, confirmado_en = now(), recibido_por = $3
+    WHERE id = $1 AND estado = 'pendiente' RETURNING *`, [+req.params.id, nombre, req.usuario?.id || null]);
   if (!h) throw bad('La entrega no existe o ya fue confirmada.', 409);
   const movidas = await autoTraspaso();
   res.json({ ...h, traspasadas: movidas });
@@ -215,14 +240,92 @@ r.get('/asistencia/dia', ah(async (req, res) => {
 }));
 r.put('/asistencia', ah(async (req, res) => {
   const f = fecha(req.body.fecha), t = await turno(req.body.turno);
-  const quien = texto(req.body.confirmado_por, 120); if (!quien) throw bad('Ingresa el nombre de quien confirma.');
+  exigirTurno(await alcanceDe(req.usuario), t);
+  // confirma quien tiene la sesión abierta
+  const quien = quienEs(req) || texto(req.body.confirmado_por, 120); if (!quien) throw bad('Ingresa el nombre de quien confirma.');
   const valores = Object.fromEntries(Object.entries(req.body.valores || {}).map(([k, v]) => [String(k).slice(0, 120), Math.max(0, parseInt(v, 10) || 0)]));
-  await q(`INSERT INTO asistencia (fecha, turno_id, valores, confirmado_por) VALUES ($1,$2,$3,$4)
-    ON CONFLICT (fecha, turno_id) DO UPDATE SET valores = $3, confirmado_por = $4, confirmado_en = now()`, [f, t, valores, quien]);
+  await q(`INSERT INTO asistencia (fecha, turno_id, valores, confirmado_por, usuario_id) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (fecha, turno_id) DO UPDATE SET valores = $3, confirmado_por = $4, usuario_id = $5, confirmado_en = now()`, [f, t, valores, quien, req.usuario?.id || null]);
   res.json(await dotacionTurno(f, t));
 }));
 
 r.get('/indicadores', ah(async (req, res) => { res.json(await indicadores(Math.min(180, +req.query.dias || 30))); }));
+
+// ---------- Reporte del turno (empresas externas) y monitoreo (supervisores Paris) ----------
+// empresa con la que trabaja el usuario: la suya si es externo; si no, la que elige (Paris puede ver o reportar por una empresa)
+async function empresaDe(req, pedida) {
+  const a = await alcanceDe(req.usuario);
+  if (a) { if (!a.empresa_id) throw bad('Tu persona del Equipo no tiene empresa: pide que la asignen en Administración → Configuración.', 403); return { a, id: a.empresa_id }; }
+  const id = +pedida || null;
+  if (!id) throw bad('Elige la empresa.');
+  return { a, id };
+}
+const exigir = (req, ...permisos) => { if (!puede(req.usuario, ...permisos)) throw bad('No tienes permiso para esta vista.', 403); };
+r.get('/reporte', ah(async (req, res) => {
+  exigir(req, 'co.reportar', 'co.monitorear');
+  const f = fecha(req.query.fecha), t = await turno(req.query.turno);
+  const a = await alcanceDe(req.usuario);
+  const todas = await empresasDelTurno(t);
+  const empresas = a ? todas.filter((e) => e.id === a.empresa_id) : todas;
+  const eid = a ? a.empresa_id : +req.query.empresa || empresas[0]?.id || null;
+  const sel = empresas.filter((e) => e.id === eid);
+  const base = sel.length ? await cortesTurno(f, t, sel) : null;
+  const tareas = await conEstado((await q(`${SELECT_TAREAS} WHERE t.fecha = $1 AND t.turno_id = $2 AND t.estado <> 'traspasada' ORDER BY t.prioridad DESC, t.categoria, t.id`, [f, t])).rows);
+  res.json({ fecha: f, turno: t, empresas, empresa: sel[0] || null, puedeRegistrar: puede(req.usuario, 'co.reportar') && (!a || a.turnos.includes(t)),
+    alcance: a, ...(base ? { horasCorte: base.horasCorte, procesos: base.procesos, causas: base.causas, inst: base.inst, ...base.porEmpresa[0] } : {}), tareas });
+}));
+r.post('/reporte/corte', ah(async (req, res) => {
+  const t = await turno(req.body.turno); req.body.fecha = fecha(req.body.fecha); req.body.turno = t;
+  const { a, id } = await empresaDe(req, req.body.empresa_id);
+  exigirTurno(a, t);
+  res.json(await guardarCorte(req.body, { empresaId: id, quien: quienEs(req), usuarioId: req.usuario?.id || null }));
+}));
+r.put('/reporte/asistencia', ah(async (req, res) => {
+  const t = await turno(req.body.turno); req.body.fecha = fecha(req.body.fecha); req.body.turno = t;
+  const { a, id } = await empresaDe(req, req.body.empresa_id);
+  exigirTurno(a, t);
+  res.json(await guardarAsistenciaEmpresa(req.body, { empresaId: id, quien: quienEs(req), usuarioId: req.usuario?.id || null }));
+}));
+r.get('/monitoreo', ah(async (req, res) => {
+  exigir(req, 'co.monitorear');
+  res.json(await monitoreo(fecha(req.query.fecha)));
+}));
+// cifras del turno para prellenar la entrega
+r.get('/reporte/resumen', ah(async (req, res) => {
+  exigir(req, 'co.turno', 'co.reportar', 'co.monitorear');
+  res.json(await resumenTurno(fecha(req.query.fecha), await turno(req.query.turno)));
+}));
+// el supervisor Paris valida u observa una actividad marcada (hecha o no se pudo); observarla la reabre para la empresa
+r.post('/tareas/:id/revisar', ah(async (req, res) => {
+  const id = +req.params.id, accion = req.body.accion;
+  if (!['validar', 'observar'].includes(accion)) throw bad('Acción inválida.');
+  const obs = texto(req.body.observacion, 300);
+  if (accion === 'observar' && !obs) throw bad('Escribe qué hay que corregir.');
+  const { rows: [t] } = await q(`UPDATE tareas SET revision = $2, revisado_por = $3, revisado_usuario = $4, revisado_en = now(),
+      observacion_rev = CASE WHEN $2 = 'observada' THEN $5 ELSE observacion_rev END,
+      estado = CASE WHEN $2 = 'observada' THEN 'abierta' ELSE estado END,
+      resultado = CASE WHEN $2 = 'observada' THEN NULL ELSE resultado END,
+      cerrado_en = CASE WHEN $2 = 'observada' THEN NULL ELSE cerrado_en END
+    WHERE id = $1 AND resultado IS NOT NULL AND estado <> 'traspasada' RETURNING id, revision`,
+  [id, accion === 'validar' ? 'validada' : 'observada', quienEs(req), req.usuario?.id || null, obs]);
+  if (!t) throw bad('La actividad no tiene un resultado para revisar.', 409);
+  res.json(t);
+}));
+// indicadores por empresa externa (puntualidad, revisión, asistencia, actividades) y su Excel
+r.get('/indicadores/empresas', ah(async (req, res) => {
+  exigir(req, 'co.indicadores', 'co.monitorear');
+  res.json(await indicadoresEmpresas(req.query || {}));
+}));
+r.get('/indicadores/empresas/excel', ah(async (req, res) => {
+  exigir(req, 'co.indicadores', 'co.monitorear');
+  const { buffer, nombre } = await archivoIndicadoresEmpresas(req.query || {});
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', `attachment; filename="${nombre}"`).send(Buffer.from(buffer));
+}));
+r.post('/monitoreo/revisar', ah(async (req, res) => {
+  req.body.fecha = fecha(req.body.fecha); req.body.turno = await turno(req.body.turno);
+  res.json(await revisarCorte(req.body, { quien: quienEs(req), usuarioId: req.usuario?.id || null }));
+}));
 
 // ---------- Inventario CD ----------
 r.get('/inventario', ah(async (req, res) => {

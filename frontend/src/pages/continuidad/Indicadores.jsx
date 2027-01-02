@@ -5,6 +5,7 @@ import { api, qs } from '../../lib/api.js';
 import { Kpis, Card, Cargando, PageHead } from '../../components/ui.jsx';
 import Grafico from '../../components/Grafico.jsx';
 import { Indice } from './Panel.jsx';
+import { IndicadoresEmpresas } from './Monitoreo.jsx';
 import { N, css, ymd, sum } from '../../lib/fmt.js';
 import { useRecordado } from '../../lib/recordar.js';
 
@@ -67,6 +68,7 @@ export default function Indicadores() {
       <Card title="Compromisos por turno"><TablaResumen primera="Turno" filas={ind.porTurno.map(r => ({ ...r, k: r.turno }))} /></Card>
       <Card title="Compromisos por responsable"><TablaResumen primera="Nombre" filas={ind.porPersona.map(r => ({ ...r, k: r.nombre }))} extra={[['Rol', r => r.rol], ['Turno', r => r.turno]]} /></Card>
       <Card title="Compromisos por categoría"><TablaResumen primera="Categoría" filas={ind.porCategoria.map(r => ({ ...r, k: r.categoria }))} /></Card>
+      <IndicadoresEmpresas />
     </>
   );
 }

@@ -19,6 +19,43 @@ const colorCd = (cd) => (cd === 'Sin asignar' ? css('--muted') : css(PAL[ORDEN_C
 const etapa = (a) => (a ? a.replace(/^\d+_/, '').replace(/_/g, ' ') : '(sin etapa)');
 const pc = (v, t) => (t ? `${((v / t) * 100).toFixed(1).replace('.', ',')} %` : '—');
 
+const SIN_STOCK = 'Sin stock en la Base';
+
+/** Asignación de CD para las líneas «Sin asignar» (sin ola): cada SKU al CD donde tiene stock en la Base de stock vigente. */
+function AsignacionSinCd({ a, colorCd }) {
+  if (!a) return null;
+  const col = (cd) => (cd === SIN_STOCK ? css('--red') : colorCd(cd));
+  const t = a.tot, cdsA = a.porCd.map((x) => x.cd);
+  const punto = (cd) => <span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: col(cd), marginRight: 6 }} />;
+  const graf = { labels: cdsA, datasets: [{ label: 'Unidades', data: a.porCd.map((x) => x.unidades), backgroundColor: cdsA.map(col), borderRadius: 4 }] };
+  const colsCd = cdsA.map((cd) => [`cd:${cd}`, cd, true, (v, x) => (x.cd[cd] ? <span title={pc(x.cd[cd], x.unidades)}>{N(x.cd[cd])}</span> : <span className="muted">—</span>)]);
+  return (
+    <Card className="s12" title="Asignación de CD para lo sin asignar"
+      hint={`Las ${N(t.unidades)} u. «Sin asignar» (${N(t.lineas)} líneas, ${N(t.skus)} SKU sin ola) repartidas al CD donde cada SKU tiene stock en la Base de stock del ${a.base ? dmy(a.base) : '—'}: primero el CD con más stock que cubre todo lo pedido, para no partir el SKU; si ninguno alcanza solo, se reparte desde el que más tiene. Es una estimación: la Base es la foto del inicio del día y no descuenta lo ya pickeado. Respeta los filtros de la página, salvo el de CD de salida.`}>
+      <div className="grid" style={{ marginBottom: 0 }}>
+        <div className="s5" style={{ minWidth: 0 }}>
+          <Grafico horizontal leyenda={false} alto={Math.max(150, 38 * cdsA.length)} label="Unidades sin asignar por CD sugerido" datos={graf} />
+          <TablaOrden filas={a.porCd.map((x) => ({ ...x, part: t.unidades ? x.unidades / t.unidades : 0 }))} inicial={['unidades', -1]} max={10} clave={(x) => x.cd} cols={[
+            ['cd', 'CD sugerido', false, (v) => <span>{punto(v)}{v === SIN_STOCK ? <span className="bad">{v}</span> : v}</span>],
+            ['unidades', 'Unidades', true, N], ['part', 'Participación', true, (v) => <b>{pc(v, 1)}</b>], ['skus', 'SKU', true, N], ['lineas', 'Líneas', true, N],
+            ['partidos', 'SKU partidos', true, (v) => (v ? <span title="SKU que ningún CD cubre solo: se reparten entre varios CD">{N(v)}</span> : '—')]]} />
+        </div>
+        <div className="s7" style={{ minWidth: 0 }}>
+          <TablaOrden filas={a.porDepto.map((x) => ({ ...x, ...Object.fromEntries(cdsA.map((cd) => [`cd:${cd}`, x.cd[cd] || 0])) }))} inicial={['unidades', -1]} max={12}
+            clave={(x) => x.depto} cols={[['depto', 'Depto', false, (v, x) => x.nombre || v], ['unidades', 'Unidades', true, N], ['skus', 'SKU', true, N], ...colsCd]} />
+        </div>
+      </div>
+      <details style={{ marginTop: 8 }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>SKU con más unidades sin asignar ({N(a.skus.length)}{t.skus > a.skus.length ? ` de ${N(t.skus)}` : ''})</summary>
+        <TablaOrden filas={a.skus} inicial={['unidades', -1]} max={50} clave={(x) => x.sku} cols={[
+          ['sku', 'SKU'], ['depto', 'Depto'], ['unidades', 'Unidades', true, N], ['lineas', 'Líneas', true, N], ['tiendas', 'Tiendas', true, N],
+          ['cdPrincipal', 'CD sugerido', false, (v, x) => <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>{Object.entries(x.asig).map(([cd, u]) => <span key={cd}>{punto(cd)}<b>{cd}</b> {N(u)}</span>)}</span>],
+          ['stock', 'Stock en la Base por CD', false, (v) => (Object.keys(v).length ? Object.entries(v).sort((p, q) => q[1] - p[1]).map(([cd, u]) => `${cd} ${N(u)}`).join(' · ') : <span className="bad">sin stock</span>)]]} />
+      </details>
+    </Card>
+  );
+}
+
 export default function Traspasos() {
   const [filtros, setFiltros] = useRecordado('traspasos:curso:filtros', {});
   const [rango, setRango] = useRecordado('traspasos:curso:rango', { fecha: 'compromiso', desde: '', hasta: '' });
@@ -31,6 +68,8 @@ export default function Traspasos() {
   const [verHist, setVerHist] = useState(() => { try { return localStorage.getItem('traspasos:vista') === 'hist'; } catch { return false; } });
   const elegir = (h) => { setVerHist(h); try { localStorage.setItem('traspasos:vista', h ? 'hist' : 'curso'); } catch { /* sin almacenamiento */ } };
   const [ver, setVer] = useState(0);
+  // asignación de CD para lo sin asignar (con los mismos filtros, salvo el de CD de salida)
+  const asig = useCarga(() => (verHist ? Promise.resolve(null) : api.get(`/traspasos/asignacion${qs ? `?${qs}` : ''}`)), [qs, ver, verHist]);
   const sql = <PedidosSql tipo="traspasos" compacto alCargar={() => { d.recargar(); setVer((x) => x + 1); }} />;
   const pestañas = (
     <div className="row" role="tablist" aria-label="Vistas de traspasos" style={{ gap: 6, margin: '0 0 10px' }}>
@@ -121,9 +160,11 @@ export default function Traspasos() {
               ['ordenes', 'Órdenes', true, N], ['tiendas', 'Tiendas', true, N], ['pcar', 'Cargado', true, (v) => pc(v, 1)]]} />
         </Card>
         <Card className="s7" title="Etapa del flujo por CD de salida" hint="Unidades en cada etapa del traspaso, desde «Sin ola» hasta «Cargado en camión», separadas por el CD que pickea.">
-          <Grafico apilado alto={330} label="Unidades por etapa y CD de salida" datos={flujo} />
+          {/* alto igual al de la tarjeta de participación (gráfico + tabla por CD), para que no quede espacio vacío abajo */}
+          <Grafico apilado alto={Math.max(330, Math.max(160, 40 * r.porCd.length) + 44 * (Math.min(10, r.porCd.length) + 1) - 10)} label="Unidades por etapa y CD de salida" datos={flujo} />
         </Card>
       </div>
+      {asig.data?.hay && <div className="grid"><AsignacionSinCd a={asig.data} colorCd={colorCd} /></div>}
       <div className="grid">
         <Card className="s12" title={`Tienda solicitante (${N(r.porTienda.length)})`} hint="Cada tienda con lo que pidió, cuánto ya se cargó en camión, lo que aún no se pickea y lo vencido (compromiso anterior a hoy sin cargar). Las columnas por CD muestran desde dónde sale.">
           <TablaOrden filas={conCd(r.porTienda.map((x) => ({ ...x, part: t.unidades ? x.unidades / t.unidades : 0, pcar: x.unidades ? x.cargadas / x.unidades : 0 })))} inicial={['unidades', -1]} max={15}

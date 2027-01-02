@@ -14,7 +14,9 @@ export const PERMISOS = [
     ['gd.optimizacion', 'Optimización ABC'], ['gd.layout', 'Layout: simulación de almacenamiento en SHELVING 3'], ['gd.recorrido', 'Recorrido de picking: cómo se mueve cada picker en CD1, CD2 y SHELVING 3 (Active)'], ['gd.osr', 'Abastecimiento OSR'], ['gd.participacion', 'Participación por CD']]],
   ['Continuidad', [
     ['co.panel', 'Panel'], ['co.turno', 'Mi turno'], ['co.calendario', 'Calendario'], ['co.asignar', 'Asignar y gestionar tareas'],
-    ['co.equipo', 'Equipo'], ['co.dotacion', 'Dotación'], ['co.indicadores', 'Indicadores']]],
+    ['co.equipo', 'Equipo'], ['co.dotacion', 'Dotación'], ['co.indicadores', 'Indicadores'],
+    ['co.reportar', 'Reportar el turno: asistencia, avance, cierre de actividades y entrega de turno (empresas externas)'],
+    ['co.monitorear', 'Monitorear y validar lo que reportan los turnos (supervisores Paris)']]],
   ['Gestión de inventario', [
     ['co.inventario', 'Inventario CD (ver)'],
     ['co.inventario.cargar', 'Inventario CD: cargar programación de CE y resultado de la toma'], ['co.inventario.asignar', 'Inventario CD: asignar jefe de turno de la empresa y supervisor'],
@@ -36,8 +38,16 @@ const de = pref => [...CLAVES].filter(c => c.startsWith(pref));
 export const ROLES_BASE = [
   ['Admin', 'Administra usuarios y roles. Tiene acceso a todo.', [...CLAVES], true],
   ['Jefe de Operaciones', 'Opera y configura el CD: todas las vistas, sin administrar usuarios.', [...CLAVES].filter(c => c !== 'ad.usuarios'), false],
-  ['Supervisor', 'Opera su turno: control, cierre, mi turno, inventario y cargas de extracciones.',
-    [...de('op.'), 'gd.turno', 'gd.cierre', 'co.panel', 'co.turno', 'co.calendario', ...de('co.inventario'), 'da.cargas'].filter(c => c !== 'op.cierre.reabrir'), false],
+  ['Supervisor', 'Supervisor Paris: monitorea y valida lo que reportan los turnos; control, cierre, inventario y cargas de extracciones.',
+    [...de('op.'), 'gd.turno', 'gd.cierre', 'co.panel', 'co.turno', 'co.calendario', 'co.monitorear', ...de('co.inventario'), 'da.cargas'].filter(c => c !== 'op.cierre.reabrir'), false],
+  // Empresas externas: informan el avance de su turno. Lo que ven y registran se limita a su empresa, turno y CD (lib/alcance.js),
+  // según la persona del Equipo vinculada al usuario.
+  ['Jefe de Operaciones Externo', 'Empresa externa: reporta y sigue todos los turnos que opera su empresa.',
+    ['op.resumen', 'op.control', 'op.cierre', 'op.almacenamiento', 'op.avanceAlm', 'gd.turno', 'gd.cierre', 'co.panel', 'co.turno', 'co.calendario', 'co.indicadores', 'co.reportar'], false],
+  ['Jefe de Turno Externo', 'Empresa externa: reporta su turno (asistencia, avance, actividades) y entrega el turno.',
+    ['op.resumen', 'op.control', 'op.cierre', 'op.almacenamiento', 'op.avanceAlm', 'gd.turno', 'co.panel', 'co.turno', 'co.calendario', 'co.reportar'], false],
+  ['Supervisor Externo', 'Empresa externa: reporta las actividades de su CD y turno.',
+    ['op.control', 'op.almacenamiento', 'op.avanceAlm', 'gd.turno', 'co.turno', 'co.calendario', 'co.reportar'], false],
   ['Gerente', 'Consulta resultados e indicadores, sin cargar ni modificar la operación.',
     ['ge.dashboard', ...de('op.'), 'gd.cierre', 'gd.slow', 'gd.abc', 'gd.optimizacion', 'gd.osr', 'gd.participacion', 'co.panel', 'co.calendario', 'co.indicadores', 'ad.actualizaciones'].filter(c => !['op.cierre.registrar', 'op.cierre.reabrir'].includes(c)), false]
 ];
@@ -80,12 +90,16 @@ export const REGLAS = [
   // Continuidad
   R('(POST|DELETE)', '/continuidad/personas(/[^/]+)?', 'co.equipo'),
   R('POST', '/continuidad/tareas(/grupo)?', 'co.asignar'),
-  R('PATCH', '/continuidad/tareas/[^/]+', 'co.asignar', 'co.turno', 'co.panel'),
+  R('PATCH', '/continuidad/tareas/[^/]+', 'co.asignar', 'co.turno', 'co.panel', 'co.reportar'),
   R('DELETE', '/continuidad/tareas/[^/]+', 'co.asignar'),
-  R('POST', '/continuidad/handovers', 'co.turno'),
-  R('POST', '/continuidad/handovers/[^/]+/confirmar', 'co.turno', 'co.panel'),
+  R('POST', '/continuidad/handovers', 'co.turno', 'co.reportar'),
+  R('POST', '/continuidad/handovers/[^/]+/confirmar', 'co.turno', 'co.panel', 'co.reportar'),
   R('PUT', '/continuidad/dotacion', 'co.dotacion'),
-  R('PUT', '/continuidad/asistencia', 'co.turno', 'co.dotacion'),
+  R('PUT', '/continuidad/asistencia', 'co.turno', 'co.dotacion', 'co.reportar'),
+  R('POST', '/continuidad/reporte/corte', 'co.reportar'),               // avance por corte (empresa externa)
+  R('PUT', '/continuidad/reporte/asistencia', 'co.reportar'),           // asistencia de la empresa en el turno
+  R('POST', '/continuidad/monitoreo/revisar', 'co.monitorear'),         // Paris valida u observa un corte
+  R('POST', '/continuidad/tareas/[^/]+/revisar', 'co.monitorear'),      // Paris valida u observa una actividad
   R('POST', '/continuidad/inventario/importar', 'co.inventario.cargar'),
   R('POST', '/continuidad/inventario/sql(/actualizar)?', 'co.inventario.cargar'),   // resultado de la toma desde SQL
   R('PUT', '/continuidad/inventario/asignacion', 'co.inventario.asignar'),

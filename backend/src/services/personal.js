@@ -12,7 +12,8 @@ import { addDias, fechaOperativa } from '../lib/turnos.js';
 import { validarPosiciones, legalParams } from '../lib/jornadaLegal.js';
 
 export const GRUPOS = { SUP_PARIS: 'Supervisores Paris', JEFE_EMPRESA: 'Jefes de turno de empresa externa', SUP_EMPRESA: 'Supervisores de empresa externa' };
-export const ROL_GRUPO = { Supervisor: 'SUP_PARIS', 'Jefe de Turno Empresa': 'JEFE_EMPRESA', 'Supervisor Empresa': 'SUP_EMPRESA' };
+// el Jefe de Operaciones de empresa externa no tiene turno (ve todos los que opera su empresa): usa la regla de su empresa
+export const ROL_GRUPO = { Supervisor: 'SUP_PARIS', 'Jefe de Operaciones Empresa': 'JEFE_EMPRESA', 'Jefe de Turno Empresa': 'JEFE_EMPRESA', 'Supervisor Empresa': 'SUP_EMPRESA' };
 const ROLES = Object.keys(ROL_GRUPO);
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const txt = (v, n = 120) => String(v ?? '').trim().slice(0, n);

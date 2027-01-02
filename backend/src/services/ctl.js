@@ -37,6 +37,39 @@ async function leer(fresco) {
   return cache;
 }
 
+/**
+ * CD al que corresponde lo que está en la foto de pendientes por almacenar, por ASN y SKU:
+ *  1. stock: el SKU se almacena donde ya tiene stock, el CD con más unidades del SKU en la Base de stock vigente;
+ *  2. depto: SKU nuevo (sin stock), el CD asignado a su depto, el CD con más unidades del depto en la Base (sin el OSR,
+ *     que se abastece por demanda);
+ *  3. active: si no hay ninguno de los dos, la columna CD de la foto de pendientes, si viene.
+ * Devuelve Map asn → [{ cd, u, fuentes: { stock, depto, active, sin } }] de mayor a menor (unidades por fuente).
+ */
+const OSR_CD = () => (process.env.CD_OSR || 'OSR').toUpperCase();
+async function cdsPendientes(asns) {
+  if (!asns.length) return new Map();
+  const { rows: P } = await q(`SELECT asn, sku, NULLIF(trim(cd), '') AS cd, substring(coalesce(depto, desc_depto, '') from '^[0-9]+') AS dep, SUM(qty)::int AS u
+     FROM alm_pendiente WHERE carga_id = (SELECT max(id) FROM cargas WHERE tipo = 'pendiente') AND asn = ANY($1) GROUP BY 1, 2, 3, 4`, [asns]);
+  const skus = [...new Set(P.map((x) => x.sku).filter(Boolean))];
+  const ultima = `(SELECT id FROM gestion.cargas WHERE tipo = 'INICIO' ORDER BY fecha DESC, id DESC LIMIT 1)`;
+  const vacio = { rows: [] };
+  const [{ rows: S }, { rows: D }] = await Promise.all([
+    skus.length ? q(`SELECT DISTINCT ON (sku) sku, cd FROM (SELECT sku, cd, SUM(qty) AS u FROM gestion.stock WHERE carga_id = ${ultima} AND sku = ANY($1) AND qty > 0 GROUP BY 1, 2) s
+      ORDER BY sku, u DESC`, [skus]).catch(() => vacio) : vacio,
+    q(`SELECT DISTINCT ON (dep) dep, cd FROM (SELECT substring(depto from '^[0-9]+') AS dep, cd, SUM(qty) AS u FROM gestion.stock
+        WHERE carga_id = ${ultima} AND qty > 0 AND upper(cd) <> $1 GROUP BY 1, 2) s WHERE dep IS NOT NULL ORDER BY dep, u DESC`, [OSR_CD()]).catch(() => vacio),
+  ]);
+  const cdSku = new Map(S.map((x) => [x.sku, x.cd])), cdDep = new Map(D.map((x) => [x.dep, x.cd]));
+  const out = new Map();
+  for (const x of P) {
+    const [cd, fuente] = cdSku.has(x.sku) ? [cdSku.get(x.sku), 'stock'] : x.dep && cdDep.has(x.dep) ? [cdDep.get(x.dep), 'depto'] : x.cd ? [x.cd, 'active'] : ['Sin CD', 'sin'];
+    const m = out.get(x.asn) || out.set(x.asn, new Map()).get(x.asn);
+    const o = m.get(cd) || m.set(cd, { cd, u: 0, fuentes: {} }).get(cd);
+    o.u += x.u || 0; o.fuentes[fuente] = (o.fuentes[fuente] || 0) + (x.u || 0);
+  }
+  return new Map([...out].map(([asn, m]) => [asn, [...m.values()].sort((a, b) => b.u - a.u)]));
+}
+
 export async function ctlPendientes({ fresco = false } = {}) {
   const L = await leer(fresco);
   const ahora = Date.now();
@@ -55,6 +88,7 @@ export async function ctlPendientes({ fresco = false } = {}) {
        WHERE carga_id = (SELECT max(id) FROM cargas WHERE tipo = 'pendiente') AND asn = ANY($1) GROUP BY 1`, [asns]),
   ]) : [{ rows: [] }, { rows: [] }];
   const alm = new Map(A.map((x) => [x.asn, x])), pen = new Map(P.map((x) => [x.asn, x]));
+  const pendCd = await cdsPendientes(asns);
   const filas = base.map((x) => {
     const a = alm.get(x.asn), p = pen.get(x.asn);
     const uA = a?.u || 0, uP = p?.u || 0;
@@ -62,7 +96,7 @@ export async function ctlPendientes({ fresco = false } = {}) {
     // por almacenar = lo que falta del ASN (unidades − almacenado); de eso, parte está en la foto de pendientes y el resto no aparece en Active
     const faltaU = Math.max(0, x.u - uA);
     return { ...x, almU: uA, almLpn: a?.lpn || 0, almUlt: a?.ult || null, penU: uP, penIlpn: p?.ilpn || 0, penZonas: p?.zonas || null,
-      faltaU, enPendU: Math.min(uP, faltaU), sinRastroU: Math.max(0, faltaU - uP), sit };
+      faltaU, enPendU: Math.min(uP, faltaU), sinRastroU: Math.max(0, faltaU - uP), sit, pendCd: pendCd.get(x.asn) || [] };
   }).sort((a, b) => (b.horas ?? 0) - (a.horas ?? 0));
 
   const agrupar = (clave) => {
@@ -80,7 +114,14 @@ export async function ctlPendientes({ fresco = false } = {}) {
     const o = porCtl.get(x.ctl) || porCtl.set(x.ctl, { ctl: x.ctl, tipo: x.tipo, bodega: x.bodega, locales: new Set(), usuarios: new Set(), asn: 0, u: 0, almU: 0, penU: 0, faltaU: 0, enPendU: 0, sinRastroU: 0, fecha: x.fecha, horas: x.horas, sit: {} }).get(x.ctl);
     o.asn++; o.u += x.u; o.almU += Math.min(x.almU, x.u); o.penU += x.penU; o.faltaU += x.faltaU; o.enPendU += x.enPendU; o.sinRastroU += x.sinRastroU; o.locales.add(x.localOrigen); o.usuarios.add(x.usuario); o.sit[x.sit] = (o.sit[x.sit] || 0) + 1;
     if (x.fecha && (!o.fecha || x.fecha < o.fecha)) { o.fecha = x.fecha; o.horas = x.horas; }
+    // CD de lo pendiente: suma de los CD de sus ASN
+    o.cdMap ||= new Map();
+    for (const c of x.pendCd) {
+      const e = o.cdMap.get(c.cd) || o.cdMap.set(c.cd, { cd: c.cd, u: 0, fuentes: {} }).get(c.cd);
+      e.u += c.u; for (const [f, u] of Object.entries(c.fuentes)) e.fuentes[f] = (e.fuentes[f] || 0) + u;
+    }
   }
+  for (const o of porCtl.values()) { o.pendCd = [...o.cdMap.values()].sort((a, b) => b.u - a.u); delete o.cdMap; }
   const tot = { asn: filas.length, ctl: porCtl.size, u: filas.reduce((s, x) => s + x.u, 0), horasMax: filas[0]?.horas ?? null,
     sit: Object.fromEntries(SITUACIONES.map(([k]) => [k, { asn: filas.filter((x) => x.sit === k).length, u: filas.filter((x) => x.sit === k).reduce((s, x) => s + x.u, 0) }])) };
   return {

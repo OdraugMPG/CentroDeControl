@@ -13,7 +13,7 @@ import { estadoPedidosSql, configurarPedidosSql, actualizarPedidosSql } from '..
 import { estadoPendienteSql, configurarPendienteSql, actualizarPendienteSql } from '../import/pendienteSql.js';
 import { estadoAlmacenadoSql, configurarAlmacenadoSql, actualizarAlmacenadoSql } from '../import/almacenadoSql.js';
 import { estadoTraspasosSql, configurarTraspasosSql, actualizarTraspasosSql } from '../import/traspasosSql.js';
-import { dashboardTraspasos } from '../services/traspasos.js';
+import { dashboardTraspasos, asignacionSinCd } from '../services/traspasos.js';
 import { historicoTraspasos } from '../services/traspasosHist.js';
 import { importarRecepcion } from '../import/recepcion.js';
 import { importarAlmacenamiento } from '../import/almacenamiento.js';
@@ -229,6 +229,7 @@ r.post('/almacenado/sql/actualizar', ah(async (req, res) => { res.json(await act
 
 // ---------- Traspasos a tiendas (foto de TRASPASOS_100 desde SQL Server) ----------
 r.get('/traspasos', ah(async (req, res) => { res.json(await dashboardTraspasos(req.query || {})); }));
+r.get('/traspasos/asignacion', ah(async (req, res) => { res.json(await asignacionSinCd(req.query || {})); }));
 r.get('/traspasos/historico', ah(async (req, res) => { res.json(await historicoTraspasos(req.query || {})); }));
 r.get('/traspasos/sql', ah(async (req, res) => { res.json(await estadoTraspasosSql()); }));
 r.post('/traspasos/sql', ah(async (req, res) => { res.json(await configurarTraspasosSql({ activo: req.body?.activo, cadaMin: req.body?.cadaMin }, usuarioDe(req))); }));

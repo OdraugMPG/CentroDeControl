@@ -25,7 +25,8 @@ export const MODULOS = [
     // Movimientos de SKU: su ruta sigue en /inventario y con su permiso de Gestión de inventario
     ['/inventario/movimientos', 'Movimientos de SKU', 'co.inventario.movimientos']]],
   ['cont', 'Continuidad', [
-    ['/continuidad', 'Panel', 'co.panel'], ['/continuidad/turno', 'Mi turno', 'co.turno'], ['/continuidad/calendario', 'Calendario', 'co.calendario'],
+    ['/continuidad', 'Panel', 'co.panel'], ['/continuidad/reporte', 'Reporte del turno', 'co.reportar'], ['/continuidad/monitoreo', 'Monitoreo', 'co.monitorear'],
+    ['/continuidad/turno', 'Mi turno', 'co.turno'], ['/continuidad/calendario', 'Calendario', 'co.calendario'],
     ['/continuidad/asignar', 'Asignar', 'co.asignar'], ['/continuidad/equipo', 'Equipo', 'co.equipo'], ['/continuidad/dotacion', 'Dotación', 'co.dotacion'],
     ['/continuidad/indicadores', 'Indicadores', 'co.indicadores']]],
   ['inv', 'Gestión de inventario', [
@@ -48,6 +49,15 @@ export const GRUPOS = {
 // (Resumen) son la portada del módulo: se abren al hacer clic en el módulo
 
 export const puede = (u, ...permisos) => !!u && permisos.flat().some(p => u.permisos?.includes(p));
+
+// Empresas externas (persona del Equipo vinculada al usuario): reportan su turno; el servidor limita lo que ven y registran
+// (backend/src/lib/alcance.js). El Jefe de Operaciones de la empresa ve todos los turnos que opera su empresa.
+export const ROLES_EXTERNOS = ['Jefe de Operaciones Empresa', 'Jefe de Turno Empresa', 'Supervisor Empresa'];
+export const esExterno = u => !!u?.persona && ROLES_EXTERNOS.includes(u.persona.rol);
+/** Turno al que está limitado el usuario externo (null = sin límite de turno en el navegador) */
+export const turnoPropio = u => (esExterno(u) && u.persona.rol !== 'Jefe de Operaciones Empresa' ? u.persona.turno_id || '' : null);
+/** Nombre con que queda registrado lo que hace el usuario: el de su persona del Equipo o el de su cuenta */
+export const quienSoy = u => u?.persona?.nombre || u?.nombre || '';
 export const vistasDe = (u, modulo) => MODULOS.find(m => m[0] === modulo)[2].filter(v => puede(u, v[2]));
 export const abreVista = (u, v) => puede(u, v[3] || v[2]);
 

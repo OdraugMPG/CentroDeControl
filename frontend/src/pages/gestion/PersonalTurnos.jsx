@@ -5,7 +5,8 @@ import React, { useEffect, useState } from 'react';
 import { api, fFecha } from './api.js';
 import { toast, useCarga } from './ui.jsx';
 
-const TIPOS = [['Supervisor', 'Supervisores Paris', 'SUP_PARIS'], ['Jefe de Turno Empresa', 'Jefes de turno de empresa externa', 'JEFE_EMPRESA'],
+const TIPOS = [['Supervisor', 'Supervisores Paris', 'SUP_PARIS'], ['Jefe de Operaciones Empresa', 'Jefes de operaciones de empresa externa (sin turno: ven todos los que opera su empresa)', 'JEFE_EMPRESA'],
+  ['Jefe de Turno Empresa', 'Jefes de turno de empresa externa', 'JEFE_EMPRESA'],
   ['Supervisor Empresa', 'Supervisores de empresa externa', 'SUP_EMPRESA']];
 const COLOR = ['--yellow', '--blue', '--ink'];
 const dm = (iso) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}`;
@@ -217,7 +218,7 @@ function RotacionEmpresa({ e, d, recargar }) {
       <FormEmpresa e={e} d={d} onGuardar={guardar} boton="Guardar" />
       {lista.length > 0 ? <div className="tbl" style={{ marginTop: 8 }}><table>
         <thead><tr><th>Nombre</th><th>Cargo</th><th>CD</th>{d.semanas.map((s, i) => <th key={s} className="c" style={i === 0 ? { background: 'var(--band)' } : undefined}>{i === 0 ? 'Esta semana' : `Sem. ${dm(s)}`}</th>)}</tr></thead>
-        <tbody>{lista.map((p) => <tr key={p.id}><td>{p.nombre}{!p.rota && <span className="note"> (fijo)</span>}</td><td>{p.rol === 'Jefe de Turno Empresa' ? 'Jefe de turno' : 'Supervisor'}</td><td>{p.cd || 'Todos'}</td>
+        <tbody>{lista.map((p) => <tr key={p.id}><td>{p.nombre}{!p.rota && <span className="note"> (fijo)</span>}</td><td>{p.rol === 'Jefe de Turno Empresa' ? 'Jefe de turno' : p.rol === 'Jefe de Operaciones Empresa' ? 'Jefe de operaciones' : 'Supervisor'}</td><td>{p.cd || 'Todos'}</td>
           {p.calendario.map((t, i) => <td key={i} className="c" style={i === 0 ? { background: 'var(--band)' } : undefined}><Turno t={t} turnos={d.turnos} /></td>)}</tr>)}</tbody>
       </table></div> : <p className="note" style={{ margin: '6px 0 0' }}>Sin jefes de turno ni supervisores registrados en esta empresa.</p>}
     </div>

@@ -88,3 +88,56 @@ export async function dashboardTraspasos(p = {}) {
     porCompromiso: porComp, opciones,
   };
 }
+
+export const SIN_STOCK = 'Sin stock en la Base';
+/**
+ * Asignación de CD para lo «Sin asignar» (líneas sin ola, por eso sin CD): cada SKU sale del CD donde tiene stock en la Base de
+ * stock vigente. Primero el CD con más stock que cubre todo lo solicitado (para no partir el SKU); si ninguno alcanza solo, se reparte
+ * desde el CD con más stock hacia abajo y lo que falta queda «Sin stock en la Base». Respeta los filtros de la página salvo el de CD.
+ * Es una estimación: la Base es la foto del inicio del día y no descuenta lo que ya se pickeó ni lo reservado por otras olas.
+ */
+export async function asignacionSinCd(p = {}) {
+  const d = donde(p, 'cd');
+  const w = d.w ? `${d.w} AND cd IS NULL` : 'WHERE cd IS NULL';
+  const { rows: dem } = await q(`SELECT item, sum(qty)::int AS u, count(*)::int AS lineas, count(DISTINCT instalacion)::int AS tiendas,
+      max(coalesce(depto, '(sin depto)')) AS depto FROM traspaso_linea ${w} GROUP BY 1`, d.params);
+  if (!dem.length) return { hay: false };
+  const items = dem.map((x) => x.item).filter(Boolean);
+  const [{ rows: st }, { rows: carga }, nombres] = await Promise.all([
+    q(`SELECT sku, cd, sum(qty)::int AS u FROM gestion.stock WHERE carga_id = (SELECT id FROM gestion.cargas WHERE tipo = 'INICIO' ORDER BY fecha DESC, id DESC LIMIT 1)
+        AND qty > 0 AND sku = ANY($1) GROUP BY 1, 2`, [items]),
+    q(`SELECT fecha::text AS fecha FROM gestion.cargas WHERE tipo = 'INICIO' ORDER BY fecha DESC, id DESC LIMIT 1`),
+    q(`SELECT DISTINCT ON (depto) depto, desc_depto FROM alm_pendiente WHERE depto IS NOT NULL AND desc_depto IS NOT NULL ORDER BY depto`).then((r) => r.rows).catch(() => []),
+  ]);
+  const stock = new Map();
+  for (const x of st) (stock.get(x.sku) || stock.set(x.sku, []).get(x.sku)).push({ cd: x.cd, u: x.u });
+  const nomDepto = Object.fromEntries(nombres.map((x) => [x.depto, x.desc_depto]));
+
+  const porCd = new Map(), porDep = new Map(), skus = [];
+  const sumar = (cd, u, x, principal) => {
+    const o = porCd.get(cd) || porCd.set(cd, { cd, unidades: 0, skus: 0, lineas: 0, partidos: 0 }).get(cd);
+    o.unidades += u; o.skus++; if (principal) o.lineas += x.lineas;
+    const dp = porDep.get(x.depto) || porDep.set(x.depto, { depto: x.depto, nombre: nomDepto[x.depto] || null, unidades: 0, skus: 0, cd: {} }).get(x.depto);
+    dp.cd[cd] = (dp.cd[cd] || 0) + u;
+  };
+  for (const x of dem) {
+    const l = (stock.get(x.item) || []).sort((a, b) => b.u - a.u);
+    const asig = {};
+    const entero = l.find((c) => c.u >= x.u);
+    if (entero) asig[entero.cd] = x.u;
+    else { let resta = x.u; for (const c of l) { if (resta <= 0) break; const t = Math.min(resta, c.u); asig[c.cd] = t; resta -= t; } if (resta > 0) asig[SIN_STOCK] = resta; }
+    const ents = Object.entries(asig).sort((a, b) => b[1] - a[1]);
+    ents.forEach(([cd, u], i) => sumar(cd, u, x, i === 0));
+    if (ents.length > 1) porCd.get(ents[0][0]).partidos++;
+    const dp = porDep.get(x.depto); dp.unidades += x.u; dp.skus++;
+    skus.push({ sku: x.item, depto: x.depto, unidades: x.u, lineas: x.lineas, tiendas: x.tiendas, asig, stock: Object.fromEntries(l.map((c) => [c.cd, c.u])), cdPrincipal: ents[0][0], partido: ents.length > 1 });
+  }
+  const tot = { unidades: dem.reduce((s, x) => s + x.u, 0), lineas: dem.reduce((s, x) => s + x.lineas, 0), skus: dem.length,
+    sinStock: porCd.get(SIN_STOCK)?.unidades || 0, partidos: skus.filter((x) => x.partido).length };
+  return {
+    hay: true, base: carga[0]?.fecha || null, tot,
+    porCd: [...porCd.values()].sort((a, b) => (a.cd === SIN_STOCK) - (b.cd === SIN_STOCK) || b.unidades - a.unidades),
+    porDepto: [...porDep.values()].sort((a, b) => b.unidades - a.unidades),
+    skus: skus.sort((a, b) => b.unidades - a.unidades).slice(0, 300),
+  };
+}

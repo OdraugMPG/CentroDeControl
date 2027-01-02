@@ -32,6 +32,8 @@ import InventarioValidacion from './pages/continuidad/InventarioValidacion.jsx';
 import InventarioComparacion from './pages/continuidad/InventarioComparacion.jsx';
 import InventarioMovimientos from './pages/continuidad/InventarioMovimientos.jsx';
 import Indicadores from './pages/continuidad/Indicadores.jsx';
+import Reporte from './pages/continuidad/Reporte.jsx';
+import Monitoreo from './pages/continuidad/Monitoreo.jsx';
 import Gerencial from './pages/gerencial/Gerencial.jsx';
 import EventoReporte from './pages/gerencial/EventoReporte.jsx';
 import Cargas from './pages/config/Cargas.jsx';
@@ -79,6 +81,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="inventario/movimientos" element={<InventarioMovimientos />} />
             <Route path="continuidad/inventario" element={<Navigate to="/inventario" replace />} />
             <Route path="continuidad/indicadores" element={<Indicadores />} />
+            <Route path="continuidad/reporte" element={<Reporte />} />
+            <Route path="continuidad/monitoreo" element={<Monitoreo />} />
             <Route path="gestion/:vista?" element={<Gestion />} />
             <Route path="gerencial" element={<Gerencial />} />
             <Route path="gerencial/evento" element={<EventoReporte />} />

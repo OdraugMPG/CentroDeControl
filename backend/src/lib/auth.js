@@ -80,9 +80,10 @@ async function usuarioDeSesion(req) {
   const t = leerCookie(req);
   if (!t) return null;
   const { rows: [u] } = await q(`SELECT s.expira, u.id, u.usuario, u.nombre, u.cambiar_clave, u.persona_id,
-      r.nombre AS rol, r.sistema, r.permisos, p.rol AS persona_rol, p.turno_id AS persona_turno
+      r.nombre AS rol, r.sistema, r.permisos, p.rol AS persona_rol, p.turno_id AS persona_turno,
+      p.nombre AS persona_nombre, p.empresa_id AS persona_empresa_id, e.nombre AS persona_empresa, p.cd AS persona_cd
     FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id JOIN roles r ON r.id = u.rol_id
-    LEFT JOIN personas p ON p.id = u.persona_id AND p.activo
+    LEFT JOIN personas p ON p.id = u.persona_id AND p.activo LEFT JOIN empresas e ON e.id = p.empresa_id
     WHERE s.token_hash = $1 AND s.expira > now() AND u.activo`, [sha(t)]);
   if (!u) return null;
   // Renovación: si quedan menos de 6 h, la sesión se extiende otras 12 h
@@ -90,7 +91,8 @@ async function usuarioDeSesion(req) {
   return {
     id: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol, sistema: u.sistema, cambiarClave: u.cambiar_clave,
     permisos: new Set(u.sistema ? CLAVES : u.permisos.filter(c => CLAVES.has(c))),
-    persona: u.persona_rol ? { id: u.persona_id, rol: u.persona_rol, turno_id: u.persona_turno } : null
+    persona: u.persona_rol ? { id: u.persona_id, rol: u.persona_rol, turno_id: u.persona_turno, nombre: u.persona_nombre,
+      empresa_id: u.persona_empresa_id, empresa: u.persona_empresa, cd: u.persona_cd } : null
   };
 }
 
